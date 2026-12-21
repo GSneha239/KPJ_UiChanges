@@ -189,8 +189,8 @@ public class TelemedicineRegistration extends DevHisBase {
         boolean onlyBlankKinForm = kin && missing.matches(".*\\((?:(?:auto-kin-title|rk-[a-z0-9]+)(?:, )?)+\\)$");
         step(page, "Required fields", "Screen's own required-field counter", "Nothing missing",
                 missing.isEmpty() ? "No required field missing"
-                        : onlyBlankKinForm ? "UI observation: the blank NOK entry form is still counted after the kin was added - " + missing : missing,
-                missing.isEmpty() ? "PASS" : onlyBlankKinForm ? "MANUAL" : "FAIL");
+                        : onlyBlankKinForm ? "DEFECT: the blank NOK entry form is still counted as missing after the kin was added - " + missing : missing,
+                missing.isEmpty() ? "PASS" : "FAIL");
 
         // 8) Save -> confirm
         reg.clickSave();
@@ -198,7 +198,8 @@ public class TelemedicineRegistration extends DevHisBase {
         step(page, "Click Save", "Click Save", "'Do you want to Save?' confirmation", reg.popups(), asked ? "PASS" : "FAIL");
         if (!asked) { addSummary("Result", "Save blocked: " + reg.popups()); return; }
         reg.confirmSave();
-        Matcher mrn = Pattern.compile("Saved: MRN (\\d+)").matcher("");
+        // The MRN now has letters and dashes (for example PRN-01-1340437), not only digits.
+        Matcher mrn = Pattern.compile("Saved: MRN ([A-Za-z0-9][A-Za-z0-9-]*)").matcher("");
         for (int i = 0; i < 60 && !mrn.reset(reg.popups()).find(); i++) page.waitForTimeout(500);
         boolean saved = mrn.reset(reg.popups()).find();
         step(page, "Confirm Save", "Press Save on 'Do you want to Save?'", "Patient saved with a new MRN",
@@ -206,12 +207,9 @@ public class TelemedicineRegistration extends DevHisBase {
         if (!saved) { addSummary("Result", "Not saved"); return; }
         addSummary("MRN", mrn.group(1));
 
-        // 9) Consent Details popup
-        boolean consent = reg.waitDialog(20000) && reg.dialog().innerText().contains("Consent Details");
-        step(page, "Consent Details popup", "After Save the 'Consent Details' popup appears", "Popup for the saved patient",
-                consent ? "Consent Details popup shown" : "Popup did not appear", consent ? "PASS" : "FAIL");
+        final String mrnNo = mrn.group(1);
 
-        // 10) Registration Report tab
+        // 9) Registration Report tab (opens by itself right after Save)
         RegistrationPage old = new RegistrationPage(page);
         Page report = null;
         for (int i = 0; i < 40 && (report = old.findTab("RegistrationReport")) == null; i++) page.waitForTimeout(500);
@@ -223,21 +221,61 @@ public class TelemedicineRegistration extends DevHisBase {
             step(old.captureReportTab(report), "Registration Report tab", "Save auto-opens the Registration Report", "Report opens",
                     broken.isEmpty() ? "Report opened: " + report.url() : "Failed to load - " + broken, broken.isEmpty() ? "PASS" : "FAIL");
         }
+
+        // 10) Consent Details popup. The new screen does NOT show it after Save any more (checked live: only "Saved: MRN ..." appears).
+        //     It opens from the Consent/Forms button, which is enabled only once the saved patient is loaded by MRN.
+        try { page.bringToFront(); } catch (Exception ignore) { }
+        reg.dismissPopups();
+        String loaded = reg.searchPatient("MRN No.", mrnNo);
+        com.microsoft.playwright.Locator consentBtn = page.locator("button:has-text('Consent/Forms')").first();
+        boolean consent = false;
+        String consentNote;
+        try {
+            for (int i = 0; i < 20 && consentBtn.isDisabled(); i++) page.waitForTimeout(500);
+            if (consentBtn.isDisabled()) {
+                consentNote = "Consent/Forms stays disabled after loading MRN " + mrnNo + " (" + loaded + ")";
+            } else {
+                consentBtn.click();
+                consent = reg.waitDialog(15000) && reg.dialog().innerText().contains("Consent Details");
+                consentNote = consent ? "Consent/Forms opened the Consent Details popup for MRN " + mrnNo : "Consent/Forms clicked, no Consent Details popup: " + reg.popups();
+            }
+        } catch (Exception e) {
+            consentNote = "Consent/Forms button not usable: " + e.getMessage().split("\\R")[0];
+        }
+        step(page, "Consent Details popup", "Load the saved patient by MRN, click Consent/Forms", "Consent Details popup opens", consentNote, consent ? "PASS" : "FAIL");
         if (!consent) { addSummary("Result", report != null ? "Registered; consent popup missing" : "Registered; no report"); return; }
 
-        // 11) Consent form: the popup is locked to the PDPA notice; Save opens the form in the document application.
-        step(page, "Consent form in popup", "The popup names the form", "PERSONAL DATA NOTICE & CONSENT",
-                reg.dialog().innerText().replaceAll("\\s+", " "), "MANUAL");
-        Page form = null;
+        // 11) Consent form: pick PERSONAL DATA NOTICE & CONSENT in the popup (date stays at today's default); Save opens the form in the document application.
         try {
-            form = page.context().waitForPage(new com.microsoft.playwright.BrowserContext.WaitForPageOptions().setTimeout(30000),
-                    () -> reg.dialog().locator("button:has-text('Save')").click());
+            reg.dialog().locator("#cf-form").selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("PERSONAL DATA NOTICE & CONSENT"));
+            page.waitForTimeout(800);
         } catch (Exception e) {
-            System.out.println("No consent form tab: " + e.getMessage().split("\\R")[0] + " | " + reg.popups());
+            System.out.println("Consent form list: " + e.getMessage().split("\\R")[0]);
+        }
+        String chosenForm = String.valueOf(reg.dialog().locator("#cf-form").evaluate("e => (e.selectedOptions[0] || {}).textContent || ''")).trim();
+        step(page, "Consent form in popup", "The popup lists the form and it is chosen", "PERSONAL DATA NOTICE & CONSENT",
+                "Chosen form: " + chosenForm, chosenForm.toUpperCase().contains("PERSONAL DATA NOTICE") ? "PASS" : "FAIL");
+        Page form = null;
+        // The screen answers a failed Save with a toast that is gone after about 5 seconds (checked live: "The document generation service is not
+        // configured."), so read the screen right after the click, while the new tab is still awaited.
+        final String[] saveMsg = {""};
+        try {
+            form = page.context().waitForPage(new com.microsoft.playwright.BrowserContext.WaitForPageOptions().setTimeout(15000),
+                    () -> {
+                        reg.dialog().locator("button:has-text('Save')").click();
+                        for (int i = 0; i < 10; i++) {
+                            page.waitForTimeout(400);
+                            String t = reg.popups();
+                            if (t.toLowerCase().matches(".*(not configured|could not|failed|error|not allowed|please).*")) { saveMsg[0] = t; break; }
+                        }
+                    });
+        } catch (Exception e) {
+            System.out.println("No consent form tab: " + e.getMessage().split("\\R")[0] + " | " + saveMsg[0]);
         }
         if (form == null) {
+            String shown = saveMsg[0].isEmpty() ? reg.popups() : saveMsg[0];
             step(page, "Consent form tab", "Press Save on Consent Details", "Form opens in the document application",
-                    "No form tab opened. " + reg.popups(), "FAIL");
+                    "DEFECT: no form tab opened after Save on Consent Details. Screen message: " + shown, "FAIL");
             addSummary("Result", "Registered MRN " + mrn.group(1) + "; consent form not opened");
             return;
         }

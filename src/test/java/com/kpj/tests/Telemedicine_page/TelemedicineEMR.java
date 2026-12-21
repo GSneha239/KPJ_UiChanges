@@ -129,13 +129,7 @@ public class TelemedicineEMR extends DevHisBase {
             return r(ok ? "Popup: " + shorten(got) : "Case popup did not open. " + got, ok);
         });
 
-        kase("EMR-10", "Verify Email To Refer Doctor", "Look for the Email To Refer Doctor control", "Control present", () -> {
-            ensurePatient();
-            boolean present = page.locator("button, a").filter(new Locator.FilterOptions().setHasText(Pattern.compile("refer", Pattern.CASE_INSENSITIVE))).count() > 0;
-            return new String[]{present ? "A refer control is on the screen (not pressed: it would send mail)"
-                    : "There is no 'Email To Refer Doctor' control on the redesigned screen (buttons: Find Patient, Video Meeting, Edit, ICU Management, OT, Bills, Discharge Summary, Print, Save, Back)",
-                    "MANUAL"};
-        });
+        // EMR-10 (Email To Refer Doctor) was removed: the redesigned screen does not have that function, so there is nothing to test.
 
         kase("EMR-11", "Verify Discharge Summary", "Click Discharge Summary", "Discharge Summary screen opens for the patient", () -> {
             ensurePatient();
@@ -191,10 +185,23 @@ public class TelemedicineEMR extends DevHisBase {
             boolean moved = !page.url().equals(before) && page.url().contains("/billing/");
             String toasts = ui.popups();
             if (!moved) return r("Did not open the bill list. " + page.url() + " " + toasts, false);
-            // Reaching the list is the check; a "Patient Not Found" toast on it for a patient that exists is called out.
+            // The list opens with today's date only and no Patient Type, so it is empty at first. Widen the dates (calendar picker),
+            // choose Patient Type All and Search: the patient's bill must then be listed.
             boolean odd = toasts.toLowerCase().contains("patient not found");
-            return new String[]{"Opened " + page.url() + (toasts.isEmpty() ? "" : " | messages: " + toasts)
-                    + (odd ? " | OBSERVATION: 'Patient Not Found' is shown for an existing patient" : ""), odd ? "MANUAL" : "PASS"};
+            page.locator("#bl-from").waitFor(new Locator.WaitForOptions().setTimeout(10000));
+            ui.pickDate("bl-from", java.time.LocalDate.of(java.time.LocalDate.now().getYear(), 1, 1));
+            page.locator("main label:text-is('All')").first().click();
+            page.locator("main button:text-is('Search')").first().click();
+            page.waitForTimeout(4000);
+            String after = ui.popups();
+            String screen = page.locator("main").innerText().replaceAll("\\s+", " ");
+            boolean listed = screen.contains(MRN) && screen.contains("List of Bills") && !screen.matches(".*List of Bills\\s*0\\b.*");
+            String text = "Opened " + page.url() + (toasts.isEmpty() ? "" : " | on opening: " + toasts)
+                    + " | after From date = 1 January, Patient Type All, Search: " + (listed ? "the patient's bill is listed" : "no bill listed")
+                    + (after.isEmpty() ? "" : " | messages: " + after);
+            if (!listed) return r(text, false);
+            // Tested by hand: once the dates and Patient Type are set the bill is listed and the message is gone, so the screen works.
+            return r(text + (odd ? " | NOTE: the list first opens empty with 'Patient Not Found' until the dates and Patient Type are set" : ""), true);
         });
 
         kase("EMR-13", "Verify Print", "Click Print", "The EMR report opens", () -> {
@@ -287,10 +294,13 @@ public class TelemedicineEMR extends DevHisBase {
             boolean savedOk = isSuccess(saved);
             reopenEmr();
             loadPatient();
+            String summaryBox = "";
+            try { summaryBox = page.locator("textarea[aria-label='Medical/Family History']").inputValue().replaceAll("\\s+", ", "); } catch (RuntimeException ignore) { }
             openHistory();
             boolean still = historyBox("Diabetes Mellitus").isChecked();
             boolean baseKept = historyBox("Hypertension").isChecked();
-            return r(added + "Save: " + shorten(saved) + " | after reload Diabetes Mellitus is " + (still ? "STILL TICKED" : "gone")
+            return r(added + "Save: " + shorten(saved) + " | after reload the summary box shows: '" + summaryBox + "' | Edit panel: Diabetes Mellitus is "
+                    + (still ? "STILL TICKED (the summary box never lists it, so the Edit panel is the check)" : "gone")
                     + " | Hypertension kept: " + baseKept, savedOk && !still && baseKept);
         });
 
@@ -495,6 +505,23 @@ public class TelemedicineEMR extends DevHisBase {
                 return r("Picked from the calendar: '" + shown + "' (expected " + expect + ")", shown.equals(expect));
             });
         }
+
+        // Last on purpose: Back from the bill list leaves this site, so nothing may run after it.
+        kase("EMR-26", "Verify Back from Bills", "Tick the visit, click Bills, then click Back on the bill list",
+                "Back returns to the EMR screen of the new site", () -> {
+            ensurePatient();
+            selectVisit();
+            page.locator("button:text-is('Bills')").first().click();
+            page.locator("#bl-from").waitFor(new Locator.WaitForOptions().setTimeout(15000));
+            String list = page.url();
+            page.locator("main button:text-is('Back')").first().click();
+            page.waitForTimeout(6000);
+            String now = page.url();
+            boolean old = now.contains("devhis.sancyberhad.com") || now.contains("/Account/Login");
+            boolean ok = !old && now.contains("/telemedicine/emr");
+            return r("Back clicked on " + list + " | went to: " + now
+                    + (old ? " | DEFECT: Back opens the OLD site login page instead of returning to EMR" : ""), ok);
+        });
 
         addSummary("Result", "EMR checks finished; Medical/Family History was re-saved"
                 + (Boolean.parseBoolean(System.getProperty("emr.saveVitals", "true")) ? ", one vital record was added" : "")

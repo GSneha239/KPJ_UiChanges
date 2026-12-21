@@ -71,17 +71,32 @@ public class RegistrationPageUi {
         }
     }
 
+    /** A field can be disabled for a moment while the screen reacts to the previous choice (e.g. NRIC after the ID type): wait before calling it locked. */
+    private boolean enabledSoon(String id) {
+        // A disabled field that already HOLDS a value was prefilled and locked (Appointment List): do not wait for it.
+        // A disabled EMPTY field is only not ready yet (it opens after the screen finishes its lookups): wait for it as before.
+        Object holds = page.evaluate("id => { const e=document.getElementById(id); return !!e && e.disabled && !!(e.value||'').trim(); }", id);
+        if (Boolean.TRUE.equals(holds)) return false;
+        try {
+            page.waitForFunction("id => { const e=document.getElementById(id); return !!e && !e.disabled; }", id,
+                    new Page.WaitForFunctionOptions().setTimeout(30000));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private void type(String id, String value) {
         Locator f = page.locator("#" + id);
         // Opened from the Appointment List the patient's name / NRIC are prefilled and LOCKED: keep what the appointment gave.
-        if (!f.isEnabled()) { System.out.println("RegistrationPageUi: #" + id + " is locked (prefilled from the appointment) - left as it is"); return; }
+        if (!enabledSoon(id)) { System.out.println("RegistrationPageUi: #" + id + " is locked (prefilled from the appointment) - left as it is"); return; }
         f.fill(value);
         f.press("Tab");
     }
 
     /** Selects the option with this exact (trimmed) text. */
     private void select(String id, String label) {
-        if (!page.locator("#" + id).isEnabled()) { System.out.println("RegistrationPageUi: #" + id + " is locked - left as it is"); return; }
+        if (!enabledSoon(id)) { System.out.println("RegistrationPageUi: #" + id + " is locked - left as it is"); return; }
         waitOptions(id);
         // Exact text first; else "<label> (CODE)" - e.g. the Nationality list shows "Malaysia (MYS)" on nhistestl2.
         Object value = page.evaluate("([id,l]) => { const lo=l.toLowerCase(); const all=[...document.getElementById(id).options];"
@@ -126,12 +141,18 @@ public class RegistrationPageUi {
 
     // ---- sections ---------------------------------------------------------
     public void fillPatientInformation(PatientProfile p, Path photo) {
+        // NRIC FIRST: once an ID type is chosen the screen locks the NRIC box, and choosing the ID type also resets the Nationality.
+        // Typing the NRIC with the ID type still empty fills Date of Birth and Gender by itself; the values stay when the type is chosen afterwards.
+        type("rg-nric", p.nric);
+        page.waitForTimeout(1500);
         // The ID type list differs between the screens ("MyKad / Old IC" on one, "Malaysia Identity Card" / "Old IC" on the registration opened from the list).
         selectAny("rg-idt", "MyKad / Old IC", "Malaysia Identity Card", "Old IC");
-        select("rg-nat", "Malaysia");
+        page.waitForTimeout(800);
+        // With an ID type chosen the screen also requires "Other Identification No." (Save says "ReferenceNo, Other Identification No."): the same number.
+        if (page.locator("#rg-oid").count() > 0 && value("rg-oid").isEmpty()) type("rg-oid", p.nric);
+        select("rg-nat", "Malaysia");    // after the ID type, which resets it
         selectTitle(titleId(), p.prefix);
         type("rg-first", p.fullName);
-        type("rg-nric", p.nric);
         page.waitForTimeout(800);
         if (page.locator("#rg-gen").isEnabled()) select("rg-gen", p.gender);
         // Date of Birth is derived from the MyKad NRIC; dates are never typed, so nothing is entered here.
@@ -216,11 +237,17 @@ public class RegistrationPageUi {
         type("rk-mob", p.kinMobile);
         type("rk-mail", p.kinEmail);
         type("rk-tin", p.tin);
-        page.getByLabel("Same As Patient Address").evaluate("e => { if (!e.checked) e.click(); }");
+        // The kin's own address (not "Same As Patient Address", which locks the dropdowns): city code CT0001 = Ajil, Dki Jakarta, Indonesia (ID).
+        // Choosing the City fills the postcode by itself. Country first, then State, then City: each list follows the one before.
+        page.getByLabel("Same As Patient Address").evaluate("e => { if (e.checked) e.click(); }");
         page.waitForTimeout(1000);
         if (value("rk-a1").isEmpty()) type("rk-a1", p.houseNo + ", " + p.street);
-        if (selected("rk-st").isEmpty()) select("rk-st", firstState("rk-st"));
-        pickFirst("rk-city");
+        select("rk-cty", "Indonesia");
+        page.waitForTimeout(1500);
+        select("rk-st", "Dki Jakarta");
+        page.waitForTimeout(1500);
+        select("rk-city", "Ajil");
+        page.waitForTimeout(800);
         kinSection().locator("button:text-is('Add')").click();
         page.waitForTimeout(1500);
         return kinGrid().contains(p.kinName.toLowerCase());
