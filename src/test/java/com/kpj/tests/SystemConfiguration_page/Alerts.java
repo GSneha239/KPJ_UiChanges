@@ -5,14 +5,14 @@ import com.kpj.pages.LoginPage;
 import com.kpj.pages.SystemConfiguration_page.AlertsPage;
 
 /**
- * System Configuration &gt; <b>Alerts</b> ({@code #/AlertsConfiguration}).
+ * System Configuration &gt; <b>Alerts</b> ({@code /config/alerts}) - redesigned UI.
  *
  * <ol>
  *   <li>Open <b>System Configuration</b> → <b>Alerts</b>.</li>
  *   <li>Select <b>Location Name*</b>.</li>
  *   <li>In <b>Alerts and notifications</b>, select the <b>Event</b>.</li>
- *   <li>Tick a channel checkbox (SMS / WhatsApp / Email).</li>
- *   <li>Click <b>Add</b> ({@code AddAlertConfig}), then <b>Save</b> ({@code fnSaveAlertsConfig}).</li>
+ *   <li>Tick a channel checkbox (SMS / WhatsApp / E-mail).</li>
+ *   <li>Click <b>Add</b>, then <b>Save</b> (the form's <b>Save changes</b> button).</li>
  *   <li>The toast must be a SUCCESS message — any other message fails the step.</li>
  * </ol>
  */
@@ -61,7 +61,7 @@ public class Alerts extends DevHisBase {
 
         String added = al.clickAdd();
         boolean addOk = added.startsWith("Add clicked") && !added.endsWith("=0") && !added.endsWith("=-1");
-        step(page, "Click Add", "Click Add (AddAlertConfig) to commit the alert row",
+        step(page, "Click Add", "Click Add to commit the alert row",
                 "The alert row is added to the list", added, addOk ? "PASS" : "FAIL");
 
         String toast = al.saveAndGetToast();
@@ -71,17 +71,17 @@ public class Alerts extends DevHisBase {
         String actual = toast == null || toast.isEmpty() ? "No toast appeared"
                 : (ok ? toast : "WRONG MESSAGE - expected a success message but the app showed: \"" + toast + "\"");
         if (al.toastPng != null && al.toastPng.length > 0) {
-            step(al.toastPng, "Click Save & success toast", "Click Save (fnSaveAlertsConfig); wait for the success toast",
+            step(al.toastPng, "Click Save & success toast", "Click Save; wait for the success toast",
                     "A '... saved successfully' success toast is shown", actual, ok ? "PASS" : "FAIL");
         } else {
-            step(page, "Click Save & success toast", "Click Save (fnSaveAlertsConfig); wait for the success toast",
+            step(page, "Click Save & success toast", "Click Save; wait for the success toast",
                     "A '... saved successfully' success toast is shown", actual, ok ? "PASS" : "FAIL");
         }
 
         addSummary("Location Name", al.lastLocation);
         addSummary("Event", al.lastEvent);
         addSummary("Channel", al.lastChannel);
-        addSummary("Route", "#/AlertsConfiguration");
+        addSummary("Route", "/config/alerts");
         addSummary("Result", ok ? toast
                 : "FAILED - the app did not show a success message: " + (toast == null || toast.isEmpty() ? "(no toast)" : "\"" + toast + "\""));
     }

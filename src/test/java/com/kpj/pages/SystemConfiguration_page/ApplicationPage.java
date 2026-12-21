@@ -4,347 +4,531 @@ import com.kpj.pages.BasePage;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Response;
+import com.microsoft.playwright.options.AriaRole;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
- * System Access Configuration &gt; <b>Application</b> ({@code #/ApplicationConfiguration}) - Page Object.
+ * System Configuration &gt; <b>Application Configuration</b> ({@code /config/app-settings}) - Page Object for the
+ * redesigned nHIS UI: five sections (General, Nursing Station, Investigation, Ancillary, HL7/FTP) stacked on ONE
+ * scrolling page, with a left section list ({@code #nursing}, {@code #investigation}, {@code #ancillary},
+ * {@code #hl7}) that scrolls to each one.
  *
- * <p>Built from a manual walk-through of devhis on 2026-11-19 (build v2026.11.18.491):</p>
- * <ul>
- *   <li>One AngularJS form, controller {@code ApplicationConfigurationController}. View
- *       {@code GET /Billing/Load/ApplicationConfiguration}; data loaded by four POSTs to
- *       {@code /api/ApplicationConfiguration/Fetch...} and {@code /GetPhoto}.</li>
- *   <li>Top of form: <b>Location*</b> (select2, ng-model {@code conffapp1.locationid1}, pre-selected to the
- *       login hospital) and <b>Hospital Logo</b> (file input {@code #PhotoData}).</li>
- *   <li>Bootstrap accordion {@code #accordion1}: General, Nursing Station, Investigation, Ancillary, HL7/FTP.
- *       Only one is open at a time (opening Nursing Station closes General). Ancillary holds a nested
- *       accordion: Blood Bank, Equipment, CSSD, Linen, DMS, MRD, Ambulance, Vital.</li>
- *   <li>Buttons: <b>Save</b> ({@code fnSaveconfigapp()}) and <b>Clear</b> ({@code ClearForm()}).</li>
- *   <li>Save runs client-side checks first and shows a toastr warning (JAlert appends "!"). Only when all of
- *       them pass does it POST {@code /api/ApplicationConfiguration/IUD}.</li>
- * </ul>
+ * <p>The field tables below were taken from screenshots of the live screen (labels are copied exactly as shown,
+ * including the screen's own spellings such as "Default Payament Mode", "QC Manger", "LAB Manger",
+ * "Default Payble Time slot"). Only what was visible is listed; what was cut off in the screenshots is NOT listed
+ * (see {@link #UNSEEN}). The accessible names / roles behind the labels could not be read in a browser (the screen
+ * holds password-type boxes and the inspection browser locks on them), so each control is located by role + name,
+ * then by label, then by the label's position in the page - and its kind (dropdown / text / time / checkbox) is
+ * reported as found.</p>
  *
- * <p><b>Safety:</b> this screen holds the hospital-wide configuration. {@link #blockSaveRequests()} aborts every
- * call to the save endpoint, so the validation checks cannot change live data even if a validation is
- * missing. {@link #saveAttempts()} reports whether the screen tried to save.</p>
+ * <p><b>Safety:</b> nothing here saves or edits. {@link #blockSaveRequests()} aborts every write to the API.
+ * Values of {@link #SENSITIVE} fields (TIN numbers, FTP login / password / path, the DMS folder path, the report
+ * delivery password) are never read, logged or returned, and {@link #maskSensitive()} hides them on screen (display
+ * only) before any screenshot.</p>
  */
 public class ApplicationPage extends BasePage {
 
     public ApplicationPage(Page page) { super(page); }
 
-    public static final String ROUTE = "#/ApplicationConfiguration";
-    public static final String ROOT = "[ng-controller='ApplicationConfigurationController']";
-    public static final String VIEW_URL_PART = "/Billing/Load/ApplicationConfiguration";
-    public static final String SAVE_API_PATH = "/api/ApplicationConfiguration/IUD";
-    /** Every call under this prefix is aborted unless it is one of the screen's read calls (Fetch... / GetPhoto). */
-    private static final java.util.regex.Pattern CONFIG_API = java.util.regex.Pattern.compile("/api/ApplicationConfiguration/", java.util.regex.Pattern.CASE_INSENSITIVE);
-    private static final java.util.regex.Pattern CONFIG_READ = java.util.regex.Pattern.compile("(?i)/api/ApplicationConfiguration/(Fetch[A-Za-z0-9]*|GetPhoto)(\\?|$)");
+    public static final String ROUTE = "/config/app-settings";
+    public static final String HEADING = "Application Configuration";
+    public static final String SUBHEADING = "Hospital-wide defaults and options for each location.";
 
-    public static final String LOCATION = "[ng-model='conffapp1.locationid1']";
-    public static final String LOGO_FILE = "#PhotoData";
-    public static final String SAVE_BTN = ROOT + " button[ng-click='fnSaveconfigapp();']";
-    public static final String CLEAR_BTN = ROOT + " button[ng-click='ClearForm()']";
+    /** Kinds: dropdown (searchable custom dropdown), text, time, checkbox, any (control not seen in the screenshots). */
+    private static String[] f(String label, String kind) { return new String[]{label, kind}; }
 
-    // ng-models of the fields that Save validates (all inside General / #collapseOne1)
-    public static final String REFILLING_DAYS = "conffapp.refillingdays";
-    public static final String ALT_DRUG_ACK_HRS = "conffapp.alternatedrugacknowledgmenthrs";
-    public static final String PREGNANCY_WEEKS = "conffapp.pregnancyreviewgestationalweeks";
-    public static final String PROGRESS_NOTES_HRS = "conffapp.progressnotesapprovaltimelimithrs";
-    public static final String OP_ORDER_HRS = "conffapp.opordertimelimithrs";
-    public static final String IP_ORDER_HRS = "conffapp.ipordertimelimithrs";
-    public static final String EOL_DAYS = "conffapp.eolvalidityperioddays";
-    public static final String DNR_DIL_DAYS = "conffapp.dnrdilvalidityperioddays";
+    public static final String GENERAL = "General";
+    public static final String NURSING = "Nursing Station";
+    public static final String INVESTIGATION = "Investigation";
+    public static final String ANCILLARY = "Ancillary";
+    public static final String HL7 = "HL7/FTP";
 
-    /** Top-level accordion: title -> collapse id, plus the first label seen live in each section. */
+    /** Section -> {nav hash, first field label}. */
     public static final Map<String, String[]> SECTIONS = new LinkedHashMap<>();
-    /** Nested accordion inside Ancillary. */
-    public static final Map<String, String[]> ANCILLARY = new LinkedHashMap<>();
-    static {
-        SECTIONS.put("General",         new String[]{"collapseOne1",   "Default Sponsor Type"});
-        SECTIONS.put("Nursing Station", new String[]{"collapseFour4",  "Drug Admin Time Before"});
-        SECTIONS.put("Investigation",   new String[]{"collapseTwo2",   "Default Normal Test Type"});
-        SECTIONS.put("Ancillary",       new String[]{"collapseThree3", "Blood Bank Store"});
-        SECTIONS.put("HL7/FTP",         new String[]{"collapseThree4", "FileServerType"});
+    /** Section (non-Ancillary) -> {label, kind} rows in screen order. */
+    public static final Map<String, List<String[]>> FIELDS = new LinkedHashMap<>();
+    /** Ancillary sub-section (heading) -> {label, kind} rows. */
+    public static final Map<String, List<String[]>> ANCILLARY_PARTS = new LinkedHashMap<>();
+    /** Radio groups on Investigation: title -> options. */
+    public static final Map<String, String[]> RADIO_GROUPS = new LinkedHashMap<>();
 
-        ANCILLARY.put("Blood Bank", new String[]{"BloodBank", "Blood Bank Store"});
-        ANCILLARY.put("Equipment",  new String[]{"Equipment", "Equip Group"});
-        ANCILLARY.put("CSSD",       new String[]{"CSSD",      "CSSD Group"});
-        ANCILLARY.put("Linen",      new String[]{"Linen",     "Linen Group"});
-        ANCILLARY.put("DMS",        new String[]{"DMS",       "Default Images Path for search"});
-        ANCILLARY.put("MRD",        new String[]{"MRD",       "Mrd Department"});
-        ANCILLARY.put("Ambulance",  new String[]{"Ambulance", "Vehicle Type"});
-        ANCILLARY.put("Vital",      new String[]{"Vital",     "Height"});
+    /** Controls that were cut off in the screenshots - labels only, or not seen at all. Reported, never assumed. */
+    public static final String[] UNSEEN = {
+        "General: controls of Default Mobile No. Digit / Default Civil ID Digit / Default Postal Code Digit / Default Password Digit, and anything below them",
+        "Investigation: the options of 'Radiology Charging based on:' and anything below it",
+        "Ancillary > DMS: fields below 'Server Folder Path'; Ancillary > MRD: all fields; Ambulance heading and any field above 'Vehicle Type'",
+        "Save / Update control, validation messages and notifications (none visible; Save may appear only after an edit)",
+        "Show / Hide password toggle (none visible; the FTP password box shows its text in the screenshot)"
+    };
+
+    /** Fields whose value is never read or logged. */
+    private static final Set<String> SENSITIVE = Set.copyOf(Arrays.asList(
+        "Default TIN Number (Malaysian)", "Default TIN Number (Foreign)", "Default Report Delivery Password",
+        "Default Password Digit", "Server Folder Path", "Ftp Login Name", "Ftp Password", "Ftp Physical Path"));
+
+    static {
+        SECTIONS.put(GENERAL,       new String[]{"general", "Default Sponsor Type"});
+        SECTIONS.put(NURSING,       new String[]{"nursing", "Drug Admin Time Before(min.)"});
+        SECTIONS.put(INVESTIGATION, new String[]{"investigation", "Default Normal Test Type"});
+        SECTIONS.put(ANCILLARY,     new String[]{"ancillary", "Blood Bank Store"});
+        SECTIONS.put(HL7,           new String[]{"hl7", "FileServerType"});
+
+        List<String[]> g = new ArrayList<>();
+        for (String l : new String[]{"Default Sponsor Type", "Default Self Sponsor", "DefaultSelfPricingPolicyName",
+                "Default Department Name", "Default Billing Department"}) g.add(f(l, "dropdown"));
+        g.add(f("Default TIN Number (Malaysian)", "text"));
+        g.add(f("Default TIN Number (Foreign)", "text"));
+        for (String l : new String[]{"Deposit/Receipt Against", "Default Provider Name", "Default Pathology Group",
+                "Default Radiology Group", "Default Doctor Payable", "Default Employee Payable", "Default Supplier Payable",
+                "Default Pathologist Payable Type", "Default Radiologist Payable Type", "Default Registration Service",
+                "Default Consultation Service", "Default Followup Service", "Default Appointment Service",
+                "Payable GST License Type", "Default Patient Source", "Default OT Medicine Charge", "Default OPD Class",
+                "Default Payament Mode", "Default Currency", "Default Encounter Type",
+                "Staff Advance Utilization Type"}) g.add(f(l, "dropdown"));
+        for (String l : new String[]{"Default OT Slot", "Default Decimal Digit", "Default Country Code No. Digit",
+                "Default Country Code"}) g.add(f(l, "text"));
+        for (String l : new String[]{"Default Mobile No. Digit", "Default Civil ID Digit", "Default Postal Code Digit",
+                "Default Password Digit"}) g.add(f(l, "any"));
+        FIELDS.put(GENERAL, g);
+
+        List<String[]> n = new ArrayList<>();
+        n.add(f("Drug Admin Time Before(min.)", "text"));
+        n.add(f("Drug Admin Time After(min.)", "text"));
+        n.add(f("Default Kitchen Store", "dropdown"));
+        n.add(f("Dialysis Start Time", "time"));
+        n.add(f("Dialysis End Time", "time"));
+        n.add(f("Dialysis Time Slot(min.)", "text"));
+        n.add(f("Intake Start Time", "time"));
+        n.add(f("Intake End Time", "time"));
+        n.add(f("Intake Time slot(In mins)", "text"));
+        n.add(f("Frequency", "dropdown"));
+        n.add(f("Drug Contra Indication Required", "checkbox"));
+        FIELDS.put(NURSING, n);
+
+        List<String[]> inv = new ArrayList<>();
+        for (String l : new String[]{"Default Normal Test Type", "Default Dummy Test Type", "Pathologist Store",
+                "Default Medicine Charge"}) inv.add(f(l, "dropdown"));
+        inv.add(f("Default Payble Time slot", "text"));
+        inv.add(f("Default Report Delivery Password", "text"));
+        inv.add(f("QC Manger", "dropdown"));
+        inv.add(f("LAB Manger", "dropdown"));
+        inv.add(f("Default AutoCharges Added Hours", "text"));
+        for (String l : new String[]{"Default Medicine Item Group", "Quality Control Patient", "Default Radiology Store"}) inv.add(f(l, "dropdown"));
+        inv.add(f("Token Message", "text"));
+        for (String l : new String[]{"Default Lab Payable", "SampleChargeService", "SurchargeService"}) inv.add(f(l, "dropdown"));
+        inv.add(f("MaxCapping", "text"));
+        inv.add(f("Is Token Generation Before Sample Coll.", "checkbox"));
+        inv.add(f("Enable Due to Expire Notification", "checkbox"));
+        inv.add(f("Notification Trigger Window (Hours)", "text"));
+        inv.add(f("Result Entry Compulsory For All Parameter", "checkbox"));
+        inv.add(f("Is Medication Order Req.", "checkbox"));
+        inv.add(f("Generate Unique Sample Number Per Lab Sub-Department", "checkbox"));
+        inv.add(f("Sample No as Accession No", "checkbox"));
+        FIELDS.put(INVESTIGATION, inv);
+
+        RADIO_GROUPS.put("OPD Investigation", new String[]{"PRE Billing", "Post Billing", "Both"});
+        RADIO_GROUPS.put("IPD Investigation", new String[]{"PRE Billing", "Post Billing", "Both"});
+        RADIO_GROUPS.put("Investigation Charges on", new String[]{"Work Order", "Sample Collection", "Sample Acceptance"});
+
+        ANCILLARY_PARTS.put("Blood Bank", rows("dropdown", "Blood Bank Store", "Blood Bank Camp Type", "Blood Bag Type",
+                "Whole Bloodbag Component", "Blood Bag Charge"));
+        List<String[]> eq = new ArrayList<>();
+        eq.add(f("Equip Group", "dropdown"));
+        eq.add(f("Equip amc Alert in Months", "text"));
+        eq.add(f("Equip Insurance Alert in Months", "text"));
+        eq.add(f("Equip Warranty expiry Alert in Months", "text"));
+        eq.add(f("Equip Consumable Subgroup", "dropdown"));
+        eq.add(f("Near Expiry Months", "text"));
+        eq.add(f("Is MRP Required On GRN", "checkbox"));
+        ANCILLARY_PARTS.put("Equipment", eq);
+        ANCILLARY_PARTS.put("CSSD", rows("dropdown", "CSSD Group", "CSSD Wrapper Subgroup", "CSSD Indicator Subgroup", "CSSD Set Subgroup"));
+        ANCILLARY_PARTS.put("Linen", rows("dropdown", "Linen Group", "Linen Store"));
+        ANCILLARY_PARTS.put("DMS", rows("text", "Server Folder Path"));
+        ANCILLARY_PARTS.put("MRD", new ArrayList<>());
+        ANCILLARY_PARTS.put("Ambulance", rows("dropdown", "Vehicle Type", "Nurse Payable Type", "Driver Payable Type", "Ambulance Charge"));
+        ANCILLARY_PARTS.put("Vital", rows("dropdown", "Height", "Weight", "BMI", "Temperature"));
+
+        List<String[]> h = new ArrayList<>();
+        h.add(f("FileServerType", "dropdown"));
+        h.add(f("Ftp Login Name", "text"));
+        h.add(f("Ftp Password", "text"));
+        h.add(f("Ftp Physical Path", "text"));
+        h.add(f("Generate HL7 msg", "checkbox"));
+        for (String l : new String[]{"Appointment", "Registration", "Visit", "Admission", "Transfer", "Discharge",
+                "Pathology Work Order", "Pathology Result Entry", "Radiology Work Order", "Radiology Result Entry",
+                "OPD Bill", "IPD Bill", "CPOE", "Prescription", "Vitals", "Diagnosis", "Patient Demographic Update",
+                "Patient Merge", "Radiology Order Cancellation", "Lab Order Cancellation"}) h.add(f(l, "checkbox"));
+        FIELDS.put(HL7, h);
     }
 
+    private static List<String[]> rows(String kind, String... labels) {
+        List<String[]> out = new ArrayList<>();
+        for (String l : labels) out.add(f(l, kind));
+        return out;
+    }
+
+    // Playwright turns a java.util.regex.Pattern into a JavaScript RegExp: use the CASE_INSENSITIVE FLAG, never an
+    // inline "(?i)" (valid in Java, "Invalid group" in JavaScript). WRITE_API goes to page.route(); READ_CALL is
+    // matched in Java only.
+    private static final Pattern WRITE_API = Pattern.compile("/api/", Pattern.CASE_INSENSITIVE);
+    private static final Pattern READ_CALL = Pattern.compile("/(fetch|get|list|search|query|load|read|view|lookup|options)[A-Za-z0-9_-]*(\\?|/|$)", Pattern.CASE_INSENSITIVE);
+
     private final AtomicInteger saveAttempts = new AtomicInteger();
-    private final AtomicInteger iudResponses = new AtomicInteger();
     private final AtomicInteger apiWrites = new AtomicInteger();
     private volatile int viewStatus = -1;
-    /** Screenshot taken while the last toast was still on screen (toastr auto-dismisses). */
-    public byte[] toastPng;
 
-    private static String model(String ngModel) { return ROOT + " [ng-model='" + ngModel + "']"; }
+    private Locator main() { return page.locator("main").first(); }
+
+    private static boolean visible(Locator l) {
+        try { return l.first().isVisible(); } catch (Exception e) { return false; }
+    }
+
+    public static boolean isSensitive(String label) { return SENSITIVE.contains(label); }
 
     // ---- safety + diagnostics -------------------------------------------
 
-    /**
-     * Abort every write call to the configuration API for the rest of this page's life and count the attempts.
-     * Allow-list: only {@code Fetch...} and {@code GetPhoto} (the screen's read calls) pass; {@code IUD} and anything
-     * else under {@code /api/ApplicationConfiguration/} is aborted in the browser, before it reaches the server.
-     */
+    /** Abort every non-read /api/ call (save, update, upload, delete) for this page's life and count them. */
     public void blockSaveRequests() {
-        page.route(CONFIG_API, route -> {
+        page.route(WRITE_API, route -> {
+            String m = route.request().method();
             String url = route.request().url();
-            if (CONFIG_READ.matcher(url).find()) { route.resume(); return; }
+            if ("GET".equalsIgnoreCase(m) || "HEAD".equalsIgnoreCase(m) || "OPTIONS".equalsIgnoreCase(m) || READ_CALL.matcher(url).find()) {
+                route.resume();
+                return;
+            }
             saveAttempts.incrementAndGet();
-            System.out.println("ApplicationPage: BLOCKED " + route.request().method() + " " + url);
-            route.abort();
+            route.abort();   // URL only, never the body: bodies hold configuration values
         });
         page.onResponse((Response r) -> {
-            if (r.url().contains(VIEW_URL_PART)) viewStatus = r.status();
-            if (r.url().toLowerCase().contains(SAVE_API_PATH.toLowerCase())) iudResponses.incrementAndGet();
+            if (viewStatus < 0 && "GET".equalsIgnoreCase(r.request().method()) && r.url().toLowerCase(Locale.ROOT).contains("app-settings")) viewStatus = r.status();
         });
         page.onRequest(r -> {
-            String u = r.url().toLowerCase();
-            if (u.contains("/api/") && !"GET".equalsIgnoreCase(r.method())) apiWrites.incrementAndGet();
+            if (r.url().toLowerCase(Locale.ROOT).contains("/api/") && !"GET".equalsIgnoreCase(r.method())) apiWrites.incrementAndGet();
         });
     }
 
-    /** Responses received from the save endpoint. Must stay 0: a response means a save reached the server. */
-    public int iudResponses() { return iudResponses.get(); }
-    /** Non-GET /api/ requests the page started (aborted ones included). Used to prove Clear sends nothing. */
     public int apiWrites() { return apiWrites.get(); }
-
     public int saveAttempts() { return saveAttempts.get(); }
-    /** HTTP status of the screen's view request (-1 if not seen). 500 = server-side failure. */
+    /** HTTP status of the first read of the screen's data, or -1 if none was seen. */
     public int viewStatus() { return viewStatus; }
 
     // ---- navigation ------------------------------------------------------
 
-    /** Left menu: System Configuration -> Application. Waits for the form and its data to load. */
+    /** Side menu: Toggle menu -&gt; System Configuration -&gt; Application Configuration. */
     public boolean navigateViaMenu() {
         for (int attempt = 0; attempt < 3 && !onScreen(); attempt++) {
-            try {
-                page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/^\\s*system\\s*configuration\\s*$/i.test(a.textContent||'') && a.offsetParent!==null)",
-                        null, new Page.WaitForFunctionOptions().setTimeout(15000));
-            } catch (Exception ignore) { }
-            page.evaluate("() => { const a=[...document.querySelectorAll('a')].find(x=>/^\\s*system\\s*configuration\\s*$/i.test(x.textContent||'') && x.offsetParent!==null); if(a) a.click(); }");
-            waitForAngular(1200);
-            Locator link = page.locator("a[href='" + ROUTE + "']").first();
-            try { link.click(new Locator.ClickOptions().setTimeout(6000)); }
-            catch (Exception e) { page.evaluate("() => { const a=document.querySelector(\"a[href='" + ROUTE + "']\"); if(a) a.click(); }"); }
+            Locator link = page.locator("a[href='" + ROUTE + "']");
+            if (!visible(link)) {
+                Locator group = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("System Configuration").setExact(true));
+                if (!visible(group)) {
+                    try { page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Toggle menu"))
+                            .first().click(new Locator.ClickOptions().setTimeout(6000)); } catch (Exception ignore) { }
+                    waitForAngular(600);
+                }
+                try { group.first().click(new Locator.ClickOptions().setTimeout(6000)); } catch (Exception ignore) { }
+                waitForAngular(600);
+            }
+            try { link.first().click(new Locator.ClickOptions().setTimeout(6000)); } catch (Exception e) {
+                System.out.println("ApplicationPage.navigateViaMenu: " + String.valueOf(e.getMessage()).split("\\n")[0]);
+            }
             waitForLoaded(30000);
         }
         return onScreen();
     }
 
-    /** Form rendered AND its data bound (Location chosen, Refilling Days filled). */
+    /** On the route with the page heading shown. */
     public boolean waitForLoaded(int timeoutMs) {
         try {
-            page.waitForFunction("() => { const r=document.querySelector(\"" + ROOT + "\"); if(!r) return false;"
-                    + " const loc=r.querySelector(\"[ng-model='conffapp1.locationid1']\");"
-                    + " const rd=r.querySelector(\"[ng-model='conffapp.refillingdays']\");"
-                    + " return !!loc && loc.selectedIndex>0 && !!rd && rd.value!==''; }",
-                    null, new Page.WaitForFunctionOptions().setTimeout(timeoutMs));
+            page.waitForURL(Pattern.compile(".*/config/app-settings/?(\\?.*)?(#.*)?$"), new Page.WaitForURLOptions().setTimeout(timeoutMs));
+            main().getByText(HEADING, new Locator.GetByTextOptions().setExact(true)).first()
+                    .waitFor(new Locator.WaitForOptions().setTimeout(timeoutMs));
             waitForAngular(800);
             return true;
         } catch (Exception e) {
-            System.out.println("ApplicationPage.waitForLoaded: " + e.getMessage());
+            System.out.println("ApplicationPage.waitForLoaded: " + String.valueOf(e.getMessage()).split("\\n")[0]);
             return false;
         }
     }
 
     public boolean onScreen() {
-        return page.url().contains("ApplicationConfiguration") && page.locator(ROOT).count() > 0;
+        return page.url().matches(".*/config/app-settings/?(\\?.*)?(#.*)?$") && visible(main());
     }
 
     public String currentScreen() {
-        Object t = page.evaluate("() => document.title");
-        return (t == null ? "(no title)" : t.toString()) + " @ " + page.url();
+        return page.url().replaceAll("^https?://[^/]+", "").replaceAll("#.*$", "") + " | heading shown: " + headingShown();
     }
 
-    // ---- read-only checks ------------------------------------------------
+    // ---- header area -----------------------------------------------------
 
-    /** Location* label, selected value and option count. */
-    public String locationInfo() {
-        Object r = page.evaluate("() => { const s=document.querySelector(\"" + LOCATION + "\"); if(!s) return '(no Location field)';"
-                + " const g=s.closest('.form-group,.row,div'); const lab=[...document.querySelectorAll(\"" + ROOT + " label\")].map(l=>l.textContent.trim()).find(t=>/^location/i.test(t))||'';"
-                + " return 'label='+lab+' | selected='+(s.options[s.selectedIndex]||{}).text+' | options='+s.options.length; }");
-        return r == null ? "" : r.toString();
+    public boolean headingShown() { return visible(main().getByText(HEADING, new Locator.GetByTextOptions().setExact(true))); }
+
+    public boolean subheadingShown() { return visible(main().getByText(SUBHEADING, new Locator.GetByTextOptions().setExact(true))); }
+
+    private Locator location() {
+        Pattern p = Pattern.compile("^\\s*Location\\s*\\*?\\s*$", Pattern.CASE_INSENSITIVE);
+        Locator c = main().getByRole(AriaRole.COMBOBOX, new Locator.GetByRoleOptions().setName(p));
+        return c.count() > 0 ? c : main().getByLabel(p);
     }
 
-    public boolean locationSelected() {
-        return Boolean.TRUE.equals(page.evaluate("() => { const s=document.querySelector(\"" + LOCATION + "\"); return !!s && s.selectedIndex>0; }"));
+    public boolean locationShown() { return visible(location()); }
+
+    /** True when the label carries the required marker "*" (or aria-required). */
+    public boolean locationRequired() {
+        return visible(main().getByText(Pattern.compile("^\\s*Location\\s*\\*\\s*$"))) || "true".equals(attr(location(), "aria-required"));
     }
 
-    public boolean logoUploadPresent() {
-        return page.locator(LOGO_FILE).count() > 0;
-    }
-
-    /** Titles of every accordion heading that is rendered (top level + Ancillary sub-sections). */
-    public List<String> sectionTitles() {
-        @SuppressWarnings("unchecked")
-        List<String> l = (List<String>) page.evaluate("() => [...document.querySelectorAll(\"" + ROOT + " .panel-heading h4\")].map(h=>h.textContent.replace(/\\s+/g,' ').trim())");
-        return l == null ? new ArrayList<>() : l;
-    }
-
-    public boolean isExpanded(String collapseId) {
-        return Boolean.TRUE.equals(page.evaluate("(id) => { const b=document.getElementById(id); return !!b && b.classList.contains('in') && b.offsetHeight>0; }", collapseId));
-    }
-
-    /** Click a section heading (real click) and wait for the Bootstrap collapse to open. */
-    public boolean expand(String collapseId) {
-        if (isExpanded(collapseId)) return true;
-        Locator head = page.locator(ROOT + " a[data-target='#" + collapseId + "']").first();
+    /** Selected hospital name (a location, not a configuration value). */
+    public String locationSelectedText() {
+        Locator l = location();
+        if (l.count() == 0) return "";
         try {
-            head.scrollIntoViewIfNeeded();
-            head.click(new Locator.ClickOptions().setTimeout(6000));
-        } catch (Exception e) {
-            System.out.println("ApplicationPage.expand(" + collapseId + "): " + e.getMessage());
-            page.evaluate("(id) => { const a=document.querySelector(\"a[data-target='#\"+id+\"']\"); if(a) a.click(); }", collapseId);
+            String v = l.first().inputValue();
+            if (v != null && !v.isBlank()) return v.trim();
+        } catch (Exception ignore) { }
+        try { return String.valueOf(l.first().textContent()).replaceAll("\\s+", " ").trim(); } catch (Exception e) { return ""; }
+    }
+
+    public boolean logoSectionShown() { return visible(main().getByText("Hospital Logo", new Locator.GetByTextOptions().setExact(true))); }
+
+    public boolean logoUploadControlPresent() {
+        return main().locator("input[type=file]").count() > 0 || visible(main().getByRole(AriaRole.BUTTON,
+                new Locator.GetByRoleOptions().setName(Pattern.compile("upload|choose|browse|change", Pattern.CASE_INSENSITIVE))));
+    }
+
+    private static String attr(Locator l, String name) {
+        try { return l.count() == 0 ? null : l.first().getAttribute(name); } catch (Exception e) { return null; }
+    }
+
+    // ---- sections --------------------------------------------------------
+
+    /** The left section list entry: link to {@code #hash}, else a link / button / tab named after the section. */
+    private Locator navEntry(String section) {
+        String hash = SECTIONS.get(section)[0];
+        Locator byHref = page.locator("a[href$='#" + hash + "']");
+        if (byHref.count() > 0) return byHref.first();
+        Pattern p = Pattern.compile("^\\s*" + Pattern.quote(section) + "\\s*$", Pattern.CASE_INSENSITIVE);
+        for (AriaRole r : new AriaRole[]{AriaRole.LINK, AriaRole.BUTTON, AriaRole.TAB}) {
+            Locator l = page.getByRole(r, new Page.GetByRoleOptions().setName(p));
+            if (l.count() > 0) return l.first();
         }
+        return byHref;
+    }
+
+    /** Click the section in the left list and wait until its first field is on screen. */
+    public boolean openSection(String section) {
+        String[] s = SECTIONS.get(section);
+        if (s == null) return false;
+        Locator nav = navEntry(section);
+        if (nav.count() == 0) { System.out.println("ApplicationPage.openSection(" + section + "): section list entry not found"); return false; }
         try {
-            page.waitForFunction("(id) => { const b=document.getElementById(id); return !!b && b.classList.contains('in') && !b.classList.contains('collapsing') && b.offsetHeight>0; }",
-                    collapseId, new Page.WaitForFunctionOptions().setTimeout(8000));
-        } catch (Exception ignore) { }
-        waitForAngular(400);
-        return isExpanded(collapseId);
-    }
-
-    /** First non-empty visible labels inside a section body. */
-    public List<String> visibleLabels(String collapseId, int max) {
-        @SuppressWarnings("unchecked")
-        List<String> l = (List<String>) page.evaluate("(a) => { const b=document.getElementById(a.id); if(!b) return [];"
-                + " return [...b.querySelectorAll('label')].filter(x=>x.offsetParent!==null).map(x=>x.textContent.replace(/\\s+/g,' ').trim()).filter(Boolean).slice(0,a.max); }",
-                Map.of("id", collapseId, "max", max));
-        return l == null ? new ArrayList<>() : l;
-    }
-
-    /** min / max / type of a numeric field, e.g. "type=number min=1 max=720". */
-    public String numberRange(String ngModel) {
-        Object r = page.evaluate("(m) => { const e=document.querySelector(\"" + ROOT + " [ng-model='\"+m+\"']\"); if(!e) return '(field not found)';"
-                + " return 'type='+e.type+' min='+e.getAttribute('min')+' max='+e.getAttribute('max'); }", ngModel);
-        return r == null ? "" : r.toString();
-    }
-
-    public String value(String ngModel) {
-        Locator l = page.locator(model(ngModel)).first();
-        return l.count() == 0 ? null : l.inputValue();
-    }
-
-    public boolean saveVisibleAndEnabled() {
-        Locator s = page.locator(SAVE_BTN).first();
-        return s.count() > 0 && s.isVisible() && s.isEnabled();
-    }
-
-    public boolean clearVisible() {
-        Locator c = page.locator(CLEAR_BTN).first();
-        return c.count() > 0 && c.isVisible();
-    }
-
-    // ---- validation (Save is blocked) -------------------------------------
-
-    /**
-     * Put {@code value} in one field, click Save, return the toast, then put the original value back.
-     * The original is restored in the form only; nothing is sent because {@link #blockSaveRequests()} is active.
-     */
-    public String saveWithValue(String ngModel, String value) {
-        expand(SECTIONS.get("General")[0]);
-        Locator f = page.locator(model(ngModel)).first();
-        if (f.count() == 0) return "(field " + ngModel + " not found)";
-        String original = f.inputValue();
-        f.scrollIntoViewIfNeeded();
-        f.fill(value);
-        f.blur();
-        waitForAngular(300);
-        String toast = clickSaveAndGetToast();
-        f.fill(original == null ? "" : original);
-        f.blur();
-        waitForAngular(300);
-        return toast;
-    }
-
-    /** Click Save and capture the toastr message text (title excluded). */
-    public String clickSaveAndGetToast() {
-        if (page.locator(SAVE_BTN).count() == 0) return "(Save button not found)";
-        armToastCapture();
-        Locator save = page.locator(SAVE_BTN).first();
-        try {
-            save.scrollIntoViewIfNeeded();
-            save.click(new Locator.ClickOptions().setTimeout(6000));
+            nav.scrollIntoViewIfNeeded();
+            nav.click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) {
-            System.out.println("ApplicationPage.clickSave: " + e.getMessage());
-            return "(Save click failed: " + e.getMessage() + ")";
+            System.out.println("ApplicationPage.openSection(" + section + "): " + String.valueOf(e.getMessage()).split("\\n")[0]);
         }
-        return readToast();
+        for (int i = 0; i < 15 && !fieldShown(s[1]); i++) page.waitForTimeout(400);
+        page.waitForTimeout(500);   // scroll animation
+        maskSensitive();
+        return fieldShown(s[1]);
+    }
+
+    /** An uppercase group heading inside a section (e.g. "Blood Bank", "HL7 Events", "Billing and Charging"). */
+    public boolean groupHeadingShown(String title) {
+        Pattern p = Pattern.compile("^\\s*" + Pattern.quote(title) + "\\s*$", Pattern.CASE_INSENSITIVE);
+        Locator h = main().getByRole(AriaRole.HEADING, new Locator.GetByRoleOptions().setName(p));
+        if (h.count() == 0) h = main().getByText(p);
+        if (h.count() == 0) return false;
+        try { h.first().scrollIntoViewIfNeeded(); } catch (Exception ignore) { }
+        maskSensitive();
+        return visible(h);
+    }
+
+    // ---- fields ----------------------------------------------------------
+
+    private static String esc(String s) { return s.replace("'", "\\'"); }
+
+    /** Regex for an accessible name: exact label, optional trailing "*". The screen spells "Payament"; "Payment" is accepted too. */
+    private static Pattern labelPattern(String label) {
+        String body = label.contains("Payament")
+                ? Pattern.quote(label.substring(0, label.indexOf("Payament") + 3)) + "a?" + Pattern.quote(label.substring(label.indexOf("Payament") + 4))
+                : Pattern.quote(label);
+        return Pattern.compile("^\\s*" + body + "\\s*\\*?\\s*$", Pattern.CASE_INSENSITIVE);
+    }
+
+    private static String textCond(String label) {
+        if (label.contains("Payament")) {
+            return "(starts-with(normalize-space(text()),'Default Pay') and contains(normalize-space(text()),'ment Mode'))";
+        }
+        String l = esc(label);
+        return "(normalize-space(text())='" + l + "' or normalize-space(text())='" + l + " *' or normalize-space(text())='" + l + "*')";
+    }
+
+    /** The control called {@code label}: by role + name, then by label, then the first control after the label text. */
+    private Locator control(String label) {
+        Pattern p = labelPattern(label);
+        for (AriaRole r : new AriaRole[]{AriaRole.COMBOBOX, AriaRole.TEXTBOX, AriaRole.SPINBUTTON, AriaRole.CHECKBOX, AriaRole.RADIO}) {
+            Locator l = main().getByRole(r, new Locator.GetByRoleOptions().setName(p));
+            if (l.count() > 0) return l.first();
+        }
+        Locator byLabel = main().getByLabel(p);
+        if (byLabel.count() > 0) return byLabel.first();
+        return main().locator("xpath=(//*[" + textCond(label) + "])[1]/ancestor::*[.//input or .//*[@role='combobox'] or .//textarea][1]"
+                + "//*[(self::input and not(@type='hidden')) or @role='combobox' or self::textarea][1]").first();
+    }
+
+    public boolean fieldShown(String label) {
+        Locator c = control(label);
+        try { if (c.count() == 0) return false; } catch (Exception e) { return false; }
+        try { c.scrollIntoViewIfNeeded(new Locator.ScrollIntoViewIfNeededOptions().setTimeout(3000)); } catch (Exception ignore) { }
+        return visible(c);
+    }
+
+    /** "dropdown", "checkbox", "radio", "time" or "text" for a present control; "missing" when it is not on screen. */
+    public String fieldKind(String label) {
+        Locator c = control(label);
+        try { if (c.count() == 0) return "missing"; } catch (Exception e) { return "missing"; }
+        try {
+            Object r = c.evaluate("e => { const t=(e.type||'').toLowerCase(); const role=(e.getAttribute('role')||'').toLowerCase();"
+                    + " const hp=(e.getAttribute('aria-haspopup')||'').toLowerCase();"
+                    + " if(role==='combobox'||hp==='listbox'||hp==='true'||e.tagName==='SELECT') return 'dropdown';"
+                    + " if(t==='checkbox'||role==='checkbox') return 'checkbox'; if(t==='radio'||role==='radio') return 'radio';"
+                    + " if(t==='time') return 'time'; return 'text'; }");
+            return r == null ? "text" : r.toString();
+        } catch (Exception e) { return "missing"; }
+    }
+
+    /** Does the kind found satisfy the kind the screenshot shows? (time boxes may be plain text boxes) */
+    public static boolean kindMatches(String expected, String found) {
+        if ("missing".equals(found)) return false;
+        if ("any".equals(expected)) return true;
+        if ("time".equals(expected)) return "time".equals(found) || "text".equals(found);
+        return expected.equals(found);
     }
 
     /**
-     * Click Clear. Inspected before use (controller {@code ClearForm()}): it only sets the dropdown OPTION lists
-     * ({@code drp...}) to null in the browser - no HTTP call, no change to the field values or Location.
-     * Returns what the form shows afterwards. The caller must reload the screen and must not click Save.
+     * What the control holds, without the value: "preselected" / "empty" (dropdown, text, time), "checked" /
+     * "unchecked" (checkbox), "value not read" (sensitive). Never returns a configuration value.
      */
-    public String clickClear() {
-        Locator c = page.locator(CLEAR_BTN).first();
-        c.scrollIntoViewIfNeeded();
-        c.click(new Locator.ClickOptions().setTimeout(6000));
-        waitForAngular(1000);
-        return locationInfo() + " | Refilling Days=" + value(REFILLING_DAYS);
-    }
-
-    /** Every stored field value of the form (Angular scope conffapp + Location), as JSON - to prove nothing changed. */
-    public String configSnapshot() {
-        Object r = page.evaluate("() => { const r=document.querySelector(\"" + ROOT + "\"); const sc=window.angular && r ? angular.element(r).scope() : null;"
-                + " if(!sc) return ''; const pick=o=>{ const out={}; Object.keys(o||{}).sort().forEach(k=>{ if(k.indexOf('$$')===0) return;"
-                + "   const v=o[k]; if(v===null||['string','number','boolean'].includes(typeof v)) out[k]=v; else if(v instanceof Date) out[k]=v.toISOString(); });"
-                + "   return out; };"
-                + " return JSON.stringify({loc: pick(sc.conffapp1), cfg: pick(sc.conffapp)}); }");
-        return r == null ? "" : r.toString();
-    }
-
-    /** Re-open the screen so later checks start from the stored configuration. */
-    public boolean reload() {
-        page.navigate(page.url().replaceAll("#.*$", "") + ROUTE);
-        return waitForLoaded(30000);
-    }
-
-    private void armToastCapture() {
-        clearToasts();
-        page.evaluate("() => { window.__acToasts=[]; if(window.__acObs) window.__acObs.disconnect();"
-                + " const grab=()=>document.querySelectorAll('#toast-container .toast').forEach(el=>{"
-                + "   const m=el.querySelector('.toast-message'); const t=((m||el).textContent||'').replace(/\\s+/g,' ').trim();"
-                + "   const kind=(el.className.match(/toast-(success|error|warning|info)/)||[])[1]||'';"
-                + "   const v=kind+'|'+t; if(t && !window.__acToasts.includes(v)) window.__acToasts.push(v); });"
-                + " window.__acObs=new MutationObserver(grab); window.__acObs.observe(document.body,{childList:true,subtree:true}); }");
-    }
-
-    /** "warning|Refilling Days is Mandatory!" style string, or "" if no toast appeared. */
-    private String readToast() {
+    public String fieldDetail(String label) {
+        if (isSensitive(label)) return "value not read";
+        Locator c = control(label);
         try {
-            page.waitForFunction("() => (window.__acToasts||[]).length>0", null, new Page.WaitForFunctionOptions().setTimeout(8000));
-        } catch (Exception ignore) { }
-        try { toastPng = page.screenshot(new Page.ScreenshotOptions().setTimeout(6000)); } catch (Exception ignore) { toastPng = null; }
-        Object r = page.evaluate("() => (window.__acToasts||[])[0]||''");
-        clearToasts();
-        return r == null ? "" : r.toString();
+            String kind = fieldKind(label);
+            if ("checkbox".equals(kind) || "radio".equals(kind)) return c.isChecked() ? "checked" : "unchecked";
+            String v = "";
+            try { v = c.inputValue(); } catch (Exception ignore) { }
+            if (v == null || v.isBlank()) v = String.valueOf(c.textContent()).replaceAll("\\s+", " ").trim();
+            if (v == null) v = "";
+            String t = v.toLowerCase(Locale.ROOT).replace("-", "").trim();
+            return (t.isEmpty() || t.equals("select") || t.equals("null")) ? "empty" : "preselected";
+        } catch (Exception e) { return "state not readable"; }
+    }
+
+    /** Hide sensitive boxes on screen (display only - values are not touched) so screenshots never show them. */
+    public void maskSensitive() {
+        for (String label : SENSITIVE) {
+            try {
+                Locator c = control(label);
+                if (c.count() > 0) c.evaluate("e => { e.style.setProperty('-webkit-text-security','disc'); e.style.setProperty('text-security','disc'); }");
+            } catch (Exception ignore) { }
+        }
     }
 
     /**
-     * Dismiss toasts through toastr itself and wait until its container is gone. toastr may suppress a message
-     * identical to the previous one (preventDuplicates) until its container is removed, so the next validation
-     * (e.g. 721 after 0, same text) only gets a fresh toast once this has finished.
+     * "options=PRE Billing|Post Billing|Both;selected=1" for a radio group found by its title, or "" if not found.
+     * Reads state only; which option is selected is not reported.
      */
-    private void clearToasts() {
+    public String radioGroupInfo(String title) {
         try {
-            page.evaluate("() => { try{ if(window.toastr) toastr.clear(); }catch(e){} }");
-            page.waitForFunction("() => !document.querySelector('#toast-container .toast')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(6000));
-        } catch (Exception ignore) { }
-        waitForAngular(300);
+            Object r = page.evaluate("(title) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim().replace(/:$/,'');"
+                    + " const el=[...document.querySelectorAll('main *')].find(e=>e.children.length===0 && norm(e.textContent).toLowerCase()===title.toLowerCase());"
+                    + " if(!el) return ''; let c=el; let radios=[];"
+                    + " for(let i=0;i<5 && c;i++){ c=c.parentElement; if(!c) return ''; radios=[...c.querySelectorAll('input[type=radio],[role=radio]')]; if(radios.length) break; }"
+                    + " if(!radios.length) return '';"
+                    + " const name=r=>{ let t=''; if(r.labels&&r.labels[0]) t=r.labels[0].textContent; if(!t) t=r.getAttribute('aria-label')||''; if(!t&&r.nextSibling) t=r.nextSibling.textContent||'';"
+                    + "   if(!t&&r.parentElement) t=r.parentElement.textContent||''; return norm(t); };"
+                    + " const sel=radios.filter(r=>r.checked||r.getAttribute('aria-checked')==='true').length;"
+                    + " return 'options='+radios.map(name).join('|')+';selected='+sel; }", title);
+            return r == null ? "" : r.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    /** Names of the options the radio group offers, from {@link #radioGroupInfo(String)}. */
+    public static List<String> radioOptions(String info) {
+        List<String> out = new ArrayList<>();
+        if (info == null || !info.startsWith("options=")) return out;
+        String opts = info.substring(8, info.indexOf(";selected="));
+        for (String o : opts.split("\\|")) if (!o.isBlank()) out.add(o.trim());
+        return out;
+    }
+
+    public static int radioSelectedCount(String info) {
+        try { return Integer.parseInt(info.substring(info.indexOf(";selected=") + 10).trim()); } catch (Exception e) { return -1; }
+    }
+
+    /**
+     * Opens a searchable dropdown, reads its option labels and closes it again (Escape). Nothing is chosen. Never
+     * used on sensitive fields.
+     */
+    public List<String> dropdownOptions(String label, int max) {
+        List<String> out = new ArrayList<>();
+        if (isSensitive(label) || !"dropdown".equals(fieldKind(label))) return out;
+        Locator c = control(label);
+        try {
+            c.scrollIntoViewIfNeeded();
+            c.click(new Locator.ClickOptions().setTimeout(6000));
+            page.waitForTimeout(500);
+            Locator opts = page.getByRole(AriaRole.OPTION);
+            int n = Math.min(opts.count(), max);
+            for (int i = 0; i < n; i++) out.add(opts.nth(i).innerText().replaceAll("\\s+", " ").trim());
+        } catch (Exception e) {
+            System.out.println("ApplicationPage.dropdownOptions(" + label + "): " + String.valueOf(e.getMessage()).split("\\n")[0]);
+        } finally {
+            try { page.keyboard().press("Escape"); } catch (Exception ignore) { }
+        }
+        return out;
+    }
+
+    /** Choose {@code text} in a searchable dropdown (type to filter, click the option). For edit flows; not used by the view-only test. */
+    public boolean pickDropdown(String label, String text) {
+        if (isSensitive(label)) return false;
+        Locator c = control(label);
+        try {
+            c.scrollIntoViewIfNeeded();
+            c.click(new Locator.ClickOptions().setTimeout(6000));
+            try { c.fill(text); } catch (Exception ignore) { }
+            page.getByRole(AriaRole.OPTION, new Page.GetByRoleOptions().setName(Pattern.compile("^\\s*" + Pattern.quote(text) + "\\s*$", Pattern.CASE_INSENSITIVE)))
+                    .first().click(new Locator.ClickOptions().setTimeout(6000));
+            return true;
+        } catch (Exception e) {
+            try { page.keyboard().press("Escape"); } catch (Exception ignore) { }
+            return false;
+        }
+    }
+
+    // ---- save + messages (read only) ---------------------------------------
+
+    /** A Save / Save changes / Update control is on screen. Presence only - never clicked by the view-only test. */
+    public boolean saveControlShown() {
+        return visible(page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions()
+                .setName(Pattern.compile("^\\s*(save changes|save|update)\\s*$", Pattern.CASE_INSENSITIVE))));
+    }
+
+    /** Text of any validation / notification message currently on screen ("" if none). */
+    public String visibleMessages() {
+        try {
+            Object r = page.evaluate("() => [...document.querySelectorAll('[role=alert],[role=status],[class*=toast i],[class*=snack i],[class*=invalid-feedback i],[class*=error i]')]"
+                    + ".filter(e=>e.getClientRects().length>0).map(e=>(e.textContent||'').replace(/\\s+/g,' ').trim()).filter(t=>t && t.length<200).slice(0,5).join(' | ')");
+            return r == null ? "" : r.toString();
+        } catch (Exception e) { return ""; }
     }
 }

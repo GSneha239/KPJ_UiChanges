@@ -5,13 +5,14 @@ import com.kpj.pages.LoginPage;
 import com.kpj.pages.SystemConfiguration_page.UserRolePage;
 
 /**
- * System Configuration &gt; <b>User Role</b> ({@code #/UserRole}).
+ * System Configuration &gt; <b>User Role</b> ({@code /config/roles}) - redesigned UI.
  *
  * <ol>
  *   <li>Open <b>System Configuration</b> → <b>User Role</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Role*</b> and <b>Remark*</b>.</li>
- *   <li>Click <b>Submit</b>; the toast must be a SUCCESS message — any other message fails the step.</li>
+ *   <li>Click <b>Add</b> (the <b>Add role</b> link, {@code /config/roles/new}).</li>
+ *   <li>Enter <b>Role*</b> and <b>Remark</b>.</li>
+ *   <li>Tick one right in the Menu rights tree.</li>
+ *   <li>Click <b>Submit</b> (the form's <b>Save changes</b> button); the toast must be a SUCCESS message — any other message fails the step.</li>
  * </ol>
  */
 public class UserRole extends DevHisBase {
@@ -57,7 +58,7 @@ public class UserRole extends DevHisBase {
 
         String details = ur.fillDetails();
         boolean detOk = !details.contains("(no field)");
-        step(page, "Enter Role and Remark", "Enter Role* (unique) and Remark*",
+        step(page, "Enter Role and Remark", "Enter Role* (unique) and Remark",
                 "Role and Remark are entered",
                 details + (detOk ? "" : " || form offered: " + ur.describeForm()), detOk ? "PASS" : "FAIL");
 
@@ -83,7 +84,7 @@ public class UserRole extends DevHisBase {
 
         addSummary("Role", ur.lastRole);
         addSummary("Remark", ur.lastRemark);
-        addSummary("Route", "#/UserRole");
+        addSummary("Route", "/config/roles -> /config/roles/new");
         addSummary("Result", ok ? toast
                 : "FAILED - the app did not show a success message: " + (toast == null || toast.isEmpty() ? "(no toast)" : "\"" + toast + "\""));
     }
