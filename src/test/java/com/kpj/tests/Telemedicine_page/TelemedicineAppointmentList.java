@@ -1,41 +1,38 @@
 package com.kpj.tests.Telemedicine_page;
 
-import com.kpj.pages.Op_page.Appointment.AppointmentListPage;
-import com.kpj.pages.Telemedicine_page.TelemedicineAppointmentListPage;
-import com.kpj.tests.Op_Page.Appointment.AppointmentListTest;
+import com.kpj.tests.Op_Page.Appointment.AppointmentListUiTest;
 
 /**
- * Telemedicine &gt; <b>Appointment List</b> — the SAME screen/flow as OP &gt; Appointment &gt; Appointment List
- * ({@code #/AppointmentList}), reached via the Telemedicine menu. Reuses ALL 7 footer-tab sections from
- * {@link AppointmentListTest} (Request MRD File, Return MRD File, View App History, Change Executor, Registration,
- * Reschedule Appointment, Cancel Appointment) — only the entry point (page factory) and report meta differ.
+ * Telemedicine &gt; <b>Appointment List</b> (/telemedicine/appointments) on the redesigned UI - the same list screen as
+ * OP &gt; Appointment &gt; Appointment List (filters f-from / f-to / f-mrn, same footer actions), entered from the Telemedicine menu.
+ * Runs every footer action of {@link AppointmentListUiTest}: History, Change Executor, Request / Return MRD File,
+ * Reschedule, Cancel Appointment and Registration - only on the booking scripts' own test patients.
  */
-public class TelemedicineAppointmentList extends AppointmentListTest {
+public class TelemedicineAppointmentList extends AppointmentListUiTest {
 
-    public TelemedicineAppointmentList() { super(); }
-
-    /** Report under the Telemedicine name while reusing the OP flow wholesale (see DevHisBase.reportId()). */
-    @Override
-    protected String reportId() { return "Telemedicine_AppointmentList"; }
+    public TelemedicineAppointmentList() { super("Telemedicine_AppointmentList"); }
 
     public static void main(String[] args) {
         TelemedicineAppointmentList t = new TelemedicineAppointmentList();
         try { t.run(); } finally { t.stop(); }
     }
 
-    @org.junit.jupiter.api.Test
-    void execute() { try { run(); } finally { stop(); } }
-
-    /** Enter the SAME #/AppointmentList screen via the Telemedicine menu. */
     @Override
-    protected AppointmentListPage newListPage() { return new TelemedicineAppointmentListPage(page); }
+    protected String listPath() { return "/telemedicine/appointments"; }
+
+    /** The Telemedicine booking forms (new / existing patient) are known, so this list books its own test appointments first. */
+    @Override
+    protected boolean bookOwnData() { return true; }
+
+    /** "AVisit Mark" exists only on the redesigned UI; the old devhis list has the other seven. */
+    @Override
+    protected String[] statuses() {
+        return new String[]{"Booked", "Arrived", "Completed", "No Show", "Cancelled", "Rescheduled", "Deceased", "AVisit Mark"};
+    }
 
     @Override
     protected String[] metaInfo() {
-        return new String[]{
-                "Telemedicine - Appointment List",
-                "Telemedicine > Appointment List",
-                "Telemedicine Appointment List (same #/AppointmentList screen as OP, entered via the Telemedicine menu): exercises all footer tabs — Request MRD File, Return MRD File, View App History, Change Executor, Registration, Reschedule Appointment, and Cancel Appointment."
-        };
+        return new String[]{"Telemedicine - Appointment List", "Telemedicine > Appointment List (/telemedicine/appointments)",
+                "&#9888; History, Change Executor, MRD request / return, Reschedule, Cancel and Registration on test appointments."};
     }
 }

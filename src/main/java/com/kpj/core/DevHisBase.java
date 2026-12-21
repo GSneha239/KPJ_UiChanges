@@ -594,8 +594,12 @@ public abstract class DevHisBase {
             byte[] png = p.screenshot(new Page.ScreenshotOptions().setTimeout(10000));
             if (png != null && png.length > 0) b64 = java.util.Base64.getEncoder().encodeToString(png);
         } catch (Exception e) {
-            System.out.println("step: screenshot of target page failed (" + name + "): " + e.getMessage());
-            try {
+            System.out.println("step: screenshot of target page failed (" + name + "): " + firstLine(e.getMessage()));
+            // The redesigned nHIS UI often stalls Playwright's default capture (it waits for fonts / a stable frame while the
+            // page keeps animating or polling). Retry on the same page: bring the tab to front and freeze animations; if that
+            // still stalls, ask Chromium for the frame directly over CDP, which does not wait for either.
+            b64 = captureRetry(p, name);
+            if (b64.isEmpty()) try {
                 if (page != null && page != p) {
                     byte[] png = page.screenshot(new Page.ScreenshotOptions().setTimeout(8000));
                     if (png != null && png.length > 0) b64 = java.util.Base64.getEncoder().encodeToString(png);
@@ -607,6 +611,38 @@ public abstract class DevHisBase {
         if ("FAIL".equalsIgnoreCase(status)) writeFailureDetail(p, shotCount, name, desc, expected, actual);
         appendHistory(status, name);
     }
+    private static String firstLine(String s) {
+        if (s == null) return "";
+        int i = s.indexOf('\n');
+        return i < 0 ? s : s.substring(0, i);
+    }
+
+    /** Second and third attempts at a step screenshot; returns base64 PNG, or "" when both fail. Never throws. */
+    private String captureRetry(Page p, String name) {
+        try { p.bringToFront(); } catch (Exception ignore) { }
+        try {
+            byte[] png = p.screenshot(new Page.ScreenshotOptions().setTimeout(20000)
+                    .setAnimations(com.microsoft.playwright.options.ScreenshotAnimations.DISABLED)
+                    .setCaret(com.microsoft.playwright.options.ScreenshotCaret.HIDE));
+            if (png != null && png.length > 0) return java.util.Base64.getEncoder().encodeToString(png);
+        } catch (Exception e) {
+            System.out.println("step: screenshot retry failed (" + name + "): " + firstLine(e.getMessage()));
+        }
+        CDPSession cdp = null;
+        try {
+            cdp = p.context().newCDPSession(p);
+            com.google.gson.JsonObject params = new com.google.gson.JsonObject();
+            params.addProperty("format", "png");
+            com.google.gson.JsonObject r = cdp.send("Page.captureScreenshot", params);
+            if (r != null && r.has("data")) return r.get("data").getAsString();
+        } catch (Exception e) {
+            System.out.println("step: CDP screenshot failed (" + name + "): " + firstLine(e.getMessage()));
+        } finally {
+            if (cdp != null) try { cdp.detach(); } catch (Exception ignore) { }
+        }
+        return "";
+    }
+
     /** Convenience: step on the primary page. */
     public void step(String name, String desc, String expected, String actual, String status) {
         step(page, name, desc, expected, actual, status);

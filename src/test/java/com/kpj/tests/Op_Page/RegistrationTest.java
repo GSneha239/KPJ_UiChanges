@@ -89,7 +89,7 @@ public class RegistrationTest extends DevHisBase {
         step("Click Save", "Click Save", "'Do you want to Save?' confirmation", reg.popups(), asked ? "PASS" : "FAIL");
         if (!asked) return;
         reg.confirmSave();
-        Matcher mrn = Pattern.compile("Saved: MRN (\\d+)").matcher("");
+        Matcher mrn = Pattern.compile("Saved: MRN ([A-Za-z0-9][A-Za-z0-9-]*)").matcher("");
         for (int i = 0; i < 60 && !mrn.reset(reg.popups()).find(); i++) page.waitForTimeout(500);
         boolean saved = mrn.reset(reg.popups()).find();
         step("Confirm Save", "Press Save on 'Do you want to Save?'", "Patient saved with a new MRN",
