@@ -1,83 +1,34 @@
 package com.kpj.tests.Telemedicine_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.Telemedicine_page.TelemedicineEmrPage;
+import com.kpj.pages.newui.NewUi;
 import com.microsoft.playwright.BrowserContext;
-import com.microsoft.playwright.ConsoleMessage;
-import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
-import com.microsoft.playwright.PlaywrightException;
-import com.microsoft.playwright.Request;
-import com.microsoft.playwright.Response;
-import com.microsoft.playwright.Route;
-import com.microsoft.playwright.options.LoadState;
-import com.microsoft.playwright.options.Timing;
-import com.microsoft.playwright.options.WaitForSelectorState;
 
-import java.util.ArrayList;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Telemedicine &gt; <b>EMR</b> ({@code #/EMRTele}) — READ-ONLY checks EMR-01 … EMR-13, plus API and console monitoring.
+ * Telemedicine &gt; <b>EMR</b> (/telemedicine/emr) on the redesigned nHIS UI: EMR-01 ... EMR-13 are READ-ONLY checks,
+ * EMR-14 ... EMR-19 are functional (Medical/Family History save, Vitals Details validation / Clear / Save).
  *
- * <p>Converted from the manual check of 19/11/2026 on devhis. Every case reopens the screen through the menu
- * (Telemedicine &rarr; EMR) so it does not depend on the one before it; a failing case is recorded and the next one
- * still runs. Known defects are reported as FAIL when they reproduce — they are never passed just because the page
- * loaded.</p>
+ * <p><b>Safety.</b> Save / OK on the Video Meeting e-mail popup are never pressed (it is closed with Cancel). EMR-15b re-saves the
+ * test patient's Medical/Family History (a saved condition cannot be removed again); EMR-19 adds one vital record that cannot be removed from the screen
+ * (skip it with {@code -Demr.saveVitals=false}).</p>
  *
- * <p><b>Safety.</b> Nothing is saved, sent, created or deleted: no Save / OK / Send button is ever clicked; dialogs
- * are closed with Close / Cancel; {@code window.print} is replaced by a no-op in this browser context so Print can
- * be checked without paper; and, as a safety net, any {@code /api/} call whose name looks like a write
- * (Save / Insert / Update / Delete / IUD / Send / Mail / ...) is <b>aborted</b> and listed in the report
- * ({@code -Demr.blockWrites=false} turns the net off).</p>
- *
- * <p>Report: {@code test-output/reports/Telemedicine_EMR.html}. Test data defaults (override with -D):
- * {@code emr.mrn=1100339387}, {@code emr.patient=Ahmad bin Ali}, {@code emr.visit=OP-00001089},
- * {@code emr.case=EMRCASE01923}, {@code emr.invalidMrn=XX99999999}, {@code emr.searchName=Ahmad bin Ali}.</p>
+ * <p>Test data (override with -D): {@code emr.mrn=1100339387}, {@code emr.invalidMrn=XX99999999}.
+ * A failing case is recorded and the next one still runs; behaviour that does not match the expectation is reported as FAIL,
+ * never passed just because the page loaded.</p>
  */
 public class TelemedicineEMR extends DevHisBase {
 
-    // ---- test data (verified on devhis 19/11/2026; override per environment with -D) -----------------------------
-    private static final String MRN          = System.getProperty("emr.mrn", "1100339387");
-    private static final String PATIENT      = System.getProperty("emr.patient", "Ahmad bin Ali");
-    private static final String VISIT_NO     = System.getProperty("emr.visit", "OP-00001089");
-    private static final String CASE_NO      = System.getProperty("emr.case", "EMRCASE01923");
-    private static final String INVALID_MRN  = System.getProperty("emr.invalidMrn", "XX99999999");
-    private static final String SEARCH_NAME  = System.getProperty("emr.searchName", PATIENT);
-    private static final String DEPARTMENT   = System.getProperty("emr.department", "PHYSICIAN");
-    private static final String DOCTOR       = System.getProperty("emr.doctor", "Demo Doctor");
-    private static final int    DUP_LIMIT    = Integer.getInteger("emr.duplicateThreshold", 10);
-    private static final boolean BLOCK_WRITES = !"false".equalsIgnoreCase(System.getProperty("emr.blockWrites", "true"));
+    private static final String MRN         = System.getProperty("emr.mrn", "1100339387");
+    private static final String INVALID_MRN = System.getProperty("emr.invalidMrn", "XX99999999");
+    private static final String ROUTE       = "/telemedicine/emr";
 
-    /** The four sections the Telemedicine EMR keeps on screen (their tiles carry no TeleEMRHide). */
-    private static final List<String> TELE_SECTIONS = List.of("Complaint", "LocalExamination", "Vital", "CPOEPrescription");
-
-    /** /api/ calls that look like writes. Fetch / Get calls never match. */
-    private static final Pattern WRITE_CALL = Pattern.compile(
-            "/api/[^?]*?(?<!Fetch)(Save|Insert|Update|Delete|IUD|Send|Mail|Remove|Cancel|Finali[sz]e|Create|WebCam|VideoChat)",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern FETCH_CALL = Pattern.compile("/api/[^?]*(Fetch|Get)", Pattern.CASE_INSENSITIVE);
-
-    private TelemedicineEmrPage emr;
-    private boolean patientAvailable = false;
-
-    // case tallies for the summary (EMR-xx rows only)
-    private int casesPass, casesFail, casesSkipped, casesBlocked;
-    private final List<String> defectsSeen = new ArrayList<>();
-
-    // monitoring
-    private final ApiMonitor api = new ApiMonitor();
-    private final Map<String, Integer> consoleErrors = new LinkedHashMap<>();
-    private final List<String> dialogsSeen = new ArrayList<>();
-    private final List<String> blockedWrites = new ArrayList<>();
-    private String apiPhase = "setup";
+    private NewUi ui;
 
     public TelemedicineEMR() { super("Telemedicine_EMR"); }
 
@@ -89,1137 +40,680 @@ public class TelemedicineEMR extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    // =============================================================================================================
     @Override
     protected void body() {
-        meta("Telemedicine - EMR", "Telemedicine > EMR", "Read-only checks of Telemedicine &gt; EMR (#/EMRTele).");
+        meta("Telemedicine - EMR", "Telemedicine > EMR (/telemedicine/emr)",
+                "EMR-01 to EMR-13 are read-only. EMR-15b re-saves the test patient's Medical/Family History (a saved condition cannot be removed again); EMR-19 adds one vital record (-Demr.saveVitals=false to skip); EMR-21 to EMR-24 create / edit a case and save the EMR and a Discharge Summary (-Demr.saveCases=false to skip).");
         addSummary("Environment", BASE);
-        addSummary("Test patient", MRN + " / " + PATIENT + " / visit " + VISIT_NO + " / case " + CASE_NO);
+        addSummary("Test patient MRN", MRN);
+        ui = new NewUi(page);
+        ui.login(BASE, USER, PASS);
+        step("Login", USER + " login", "Signed in", "Logged in as " + USER, "PASS");
 
-        if (!credentialsProvided()) {
-            String why = "DEVHIS_USER and DEVHIS_PASS (or -Ddevhis.user / -Ddevhis.pass) are not set - nothing was run";
-            blockAll(why);
-            finishReport();
-            return;
-        }
-        addSummary("User", USER);
+        kase("EMR-01", "Verify EMR screen navigation", "Side menu Telemedicine > EMR", "EMR Telemedicine screen with an MRN box", () -> {
+            openEmr();
+            boolean ok = page.url().contains(ROUTE) && mrnBox().isVisible() && page.locator("text=EMR Telemedicine").first().isVisible();
+            return r(ok ? "Opened " + page.url() : "Screen did not open: " + page.url(), ok);
+        });
 
-        emr = new TelemedicineEmrPage(page);
-        Monitors monitors = installMonitors();
-        try {
-            LoginResult lr = loginWithEnvironmentAccount();
-            String loginStep = "LOGIN - Log in with the DEVHIS_USER / DEVHIS_PASS account";
-            String loginDesc = "Open " + BASE + ", enter the account from the environment (password not shown), click Login once";
-            String loginExpected = "Login completes and the application shell with its menu loads";
-            if (!lr.ok) {
-                step(lr.shot, loginStep, loginDesc, loginExpected, "Not logged in: " + lr.reason
-                        + (lr.diagnostics.isEmpty() ? "" : " — LOGIN PAGE STATE: " + lr.diagnostics), "BLOCKED");
-                addSummary("Login", "NOT completed - " + lr.reason);
-                blockAll("Login did not complete - " + lr.reason);
-                return;
-            }
-            step(page, loginStep, loginDesc, loginExpected, "Logged in as " + USER + "; landed on " + lr.landedUrl
-                    + (lr.landedUrl.contains("#/PatientDashboard") ? " (Patient Dashboard)" : "") + "; application menu loaded", "PASS");
-            addSummary("Login", "Completed - landed on " + lr.landedUrl);
-            monitors.armWriteGuard();
+        kase("EMR-02", "Verify empty MRN validation", "Leave MRN empty, click Search", "'Please Enter MRN'", () -> {
+            ensureEmr();
+            setMrn("");
+            searchBtn().click();
+            boolean ok = waitPopup("please enter mrn", 6000);
+            String got = ui.popups();
+            closeDialog();
+            return r(got.isEmpty() ? "No message shown" : got, ok);
+        });
 
-            runCase("EMR-01", "Verify EMR screen navigation",
-                    "Open Telemedicine > EMR from the side menu; check the route and the screen's controls",
-                    "Route #/EMRTele; MRN box, Search, Find Patient, Video Meeting, Visits, Cases, Department, Attend By and footer buttons visible",
-                    this::verifyEmrScreenNavigation);
-            runCase("EMR-02", "Verify empty MRN validation",
-                    "Leave MRN empty; click Search",
-                    "Message 'Please Enter MRN No!'",
-                    this::verifyEmptyMrnValidation);
-            runCase("EMR-03", "Verify invalid MRN",
-                    "Enter MRN " + INVALID_MRN + "; click Search",
-                    "Message 'Patient Not Found!'",
-                    this::verifyInvalidMrn);
-            runCase("EMR-04", "Verify valid MRN search (+ API monitoring of the patient load)",
-                    "Enter MRN " + MRN + "; click Search; read the header, Visits and Cases",
-                    "Patient " + PATIENT + " with NRIC; visit " + VISIT_NO + "; case " + CASE_NO,
-                    this::verifyValidMrnSearch);
-            runPatientCase("EMR-05", "Verify Find Patient popup",
-                    "Click Find Patient; search name '" + SEARCH_NAME + "'; select MRN " + MRN + "; read the header, Visits and Cases",
-                    "Popup opens; patient, visits and cases populate; NRIC populated (same as an MRN search)",
-                    this::verifyFindPatientPopup);
-            runPatientCase("EMR-06", "Verify Enter key search",
-                    "Type MRN " + MRN + "; press Enter in the MRN box",
-                    "Enter triggers the search and the patient loads",
-                    this::verifyEnterKeySearch);
-            runPatientCase("EMR-07", "Verify clinical sections visibility",
-                    "Load the patient; read every clinical section tile, its hide flag and on-screen state (no setting changed)",
-                    "Complaints, Examination, Vitals and CPOE Prescription visible on the Telemedicine EMR",
-                    this::verifyClinicalSectionsVisibility);
-            runPatientCase("EMR-08", "Verify Video Meeting button",
-                    "Check the button with no patient; load the patient; click Video Meeting; read the e-mail; Cancel (OK is never pressed)",
-                    "Disabled without a patient; enabled after loading; e-mail dialog shows the patient's address; closes on Cancel",
-                    this::verifyVideoMeetingButton);
-            runPatientCase("EMR-09", "Verify View Case",
-                    "Load the patient; click View on case " + CASE_NO + "; read MRN, Episode No, NRIC, Department, Doctor; check labels; Close (never Save)",
-                    "MRN " + MRN + ", Episode " + VISIT_NO + ", NRIC filled, Department " + DEPARTMENT + ", Doctor " + DOCTOR + "; no clipped labels",
-                    this::verifyViewCase);
-            runPatientCase("EMR-10", "Verify Email To Refer Doctor",
-                    "Load the patient; inspect the button's handler; click only when it cannot send anything; watch for a dialog, route change or request",
-                    "The button opens the refer-doctor e-mail form (nothing is sent)",
-                    this::verifyEmailToReferDoctor);
-            runPatientCase("EMR-11", "Verify Discharge Summary (outpatient)",
-                    "Load the outpatient test patient; check the Discharge Summary button",
-                    "Disabled for an OPD visit",
-                    this::verifyDischargeSummaryForOutpatient);
-            runPatientCase("EMR-12a", "Verify navigation: ICU Management",
-                    "Load the patient; click ICU Management",
-                    "ICU Management opens (new tab) and loads without an error page",
-                    this::verifyIcuManagementNavigation);
-            runPatientCase("EMR-12b", "Verify navigation: OT Room",
-                    "Load the patient; click OT Room",
-                    "Route #/OTDetailsList loads without an error message",
-                    () -> verifyInAppNavigation("OT Room", "#/OTDetailsList"));
-            runPatientCase("EMR-12c", "Verify navigation: Bills",
-                    "Load the patient; click Bills",
-                    "Route #/BillList loads without an error message",
-                    () -> verifyInAppNavigation("Bills", "#/BillList"));
-            runPatientCase("EMR-13", "Verify Print",
-                    "Load the patient; click Print (window.print is stubbed - nothing reaches a printer); read the report tab",
-                    "EMR report opens in a new tab without a server error",
-                    this::verifyPrint);
+        kase("EMR-03", "Verify invalid MRN", "Enter " + INVALID_MRN + ", click Search", "'Patient Not Found'", () -> {
+            ensureEmr();
+            setMrn(INVALID_MRN);
+            searchBtn().click();
+            boolean ok = waitPopup("not found", 8000);
+            String got = ui.popups();
+            closeDialog();
+            return r(got.isEmpty() ? "No message shown" : got, ok);
+        });
 
-            recordApiMonitoringRow();
-        } finally {
-            monitors.remove();
-            finishReport();
-        }
-    }
+        kase("EMR-04", "Verify valid MRN search", "Enter " + MRN + ", click Search", "Patient details and the clinical sections load", () -> {
+            ensureEmr();
+            String name = loadPatient();
+            return r(name.isEmpty() ? "Patient did not load. " + ui.popups() : "Loaded: " + name + " (MRN " + MRN + ")", !name.isEmpty());
+        });
 
-    // =============================================================================================================
-    //  Cases
-    // =============================================================================================================
+        kase("EMR-05", "Verify Find Patient popup", "Click Find Patient", "'Patient Search' popup with search fields", () -> {
+            ensurePatient();
+            page.locator("button:text-is('Find Patient')").first().click();
+            boolean ok = waitPopup("patient search", 8000);
+            String got = ui.popups();
+            closeDialog();
+            return r(ok ? "Popup: " + shorten(got) : "Popup did not open. " + got, ok);
+        });
 
-    private Outcome verifyEmrScreenNavigation() {
-        String prefilled = emr.openViaMenu(BASE);
-        List<String> missing = new ArrayList<>();
-        Map<String, Locator> expected = new LinkedHashMap<>();
-        expected.put("MRN box", emr.mrnInput());
-        expected.put("Search button", emr.searchButton());
-        expected.put("Find Patient button", emr.findPatientButton());
-        expected.put("Video Meeting button", emr.videoMeetingButton());
-        expected.put("Visits panel", page.locator("main").getByText("Visits", new Locator.GetByTextOptions().setExact(true)).first());
-        expected.put("Cases panel", page.locator("main").getByText("Cases", new Locator.GetByTextOptions().setExact(true)).first());
-        expected.put("Department", page.locator("main").getByText("Department", new Locator.GetByTextOptions().setExact(true)).first());
-        expected.put("Attend By", page.locator("main").getByText("Attend By", new Locator.GetByTextOptions().setExact(true)).first());
-        for (String b : List.of("ICU Management", "OT Room", "Email To Refer Doctor", "Bills", "Discharge Summary", "Print", "Back"))
-            expected.put(b + " button", emr.footerButton(b));
-        for (Map.Entry<String, Locator> e : expected.entrySet()) if (!isVisible(e.getValue())) missing.add(e.getKey());
+        kase("EMR-06", "Verify Enter key search", "Open EMR afresh, type the MRN and press Enter", "Patient loads without clicking Search", () -> {
+            reopenEmr();
+            Locator k = mrnBox();
+            k.click();
+            k.pressSequentially(MRN);
+            k.press("Enter");
+            String name = waitName(12000);
+            return r(name.isEmpty() ? "Enter did not search. " + ui.popups() : "Loaded: " + name, !name.isEmpty());
+        });
 
-        String actual = "Menu Telemedicine > EMR opened " + hashOf(page.url()) + "; "
-                + (missing.isEmpty() ? "all " + expected.size() + " expected controls visible" : "missing: " + String.join(", ", missing));
-        String remarks = prefilled.isEmpty() ? "" : "MRN box already held '" + prefilled + "' when the screen opened";
-        return missing.isEmpty() && hashOf(page.url()).equals(TelemedicineEmrPage.ROUTE)
-                ? Outcome.pass(actual, remarks) : Outcome.fail(actual, remarks);
-    }
+        kase("EMR-07", "Verify clinical sections visibility", "Look at the loaded patient", "Medical/Family History, Visits, Cases and Vitals are shown", () -> {
+            ensurePatient();
+            String text = bodyText();
+            StringBuilder missing = new StringBuilder();
+            for (String s : new String[]{"Medical/Family History", "Visits", "Cases", "Vitals"}) if (!text.contains(s)) missing.append(s).append("; ");
+            return r(missing.length() == 0 ? "All four sections are on screen" : "Missing: " + missing, missing.length() == 0);
+        });
 
-    private Outcome verifyEmptyMrnValidation() {
-        emr.openViaMenu(BASE);
-        emr.typeMrn("");
-        emr.armAlerts();
-        emr.searchButton().click();
-        boolean shown = emr.waitForAlert("please\\s*enter.*mr", 8000);
-        byte[] shot = page.screenshot();
-        String msgs = String.join(" | ", emr.alerts());
-        return shown ? Outcome.pass("Message: " + msgs, "").withShot(shot)
-                     : Outcome.fail("No 'Please Enter MRN' message" + (msgs.isEmpty() ? "" : " (messages: " + msgs + ")"), "").withShot(shot);
-    }
+        kase("EMR-08", "Verify Video Meeting button", "Click Video Meeting (then Cancel)", "E-mail popup for the patient", () -> {
+            ensurePatient();
+            page.locator("button:text-is('Video Meeting')").first().click();
+            boolean ok = waitPopup("email", 8000);
+            String got = ui.popups();
+            closeDialog();
+            return r(ok ? "Popup: " + shorten(got) : "No e-mail popup. " + got, ok);
+        });
 
-    private Outcome verifyInvalidMrn() {
-        emr.openViaMenu(BASE);
-        emr.typeMrn(INVALID_MRN);
-        emr.armAlerts();
-        emr.searchButton().click();
-        boolean shown = emr.waitForAlert("patient\\s*not\\s*found", 20000);
-        byte[] shot = page.screenshot();
-        String msgs = String.join(" | ", emr.alerts());
-        String name = emr.patientHeader().getOrDefault("name", "");
-        String actual = (shown ? "Message: " + msgs : "No 'Patient Not Found' message" + (msgs.isEmpty() ? "" : " (messages: " + msgs + ")"))
-                + (name.isEmpty() ? "; header stays empty" : "; header shows '" + name + "'");
-        return shown && name.isEmpty() ? Outcome.pass(actual, "").withShot(shot) : Outcome.fail(actual, "").withShot(shot);
-    }
+        kase("EMR-09", "Verify View Case", "Click View on the first case", "Case popup opens", () -> {
+            ensurePatient();
+            Locator view = page.locator("tr:has(input[aria-label='Select case']) button:text-is('View')");
+            if (view.count() == 0) return r("The patient has no case to view", false);
+            view.first().click();
+            boolean ok = waitPopup("case", 8000);
+            String got = ui.popups();
+            closeDialog();
+            return r(ok ? "Popup: " + shorten(got) : "Case popup did not open. " + got, ok);
+        });
 
-    private Outcome verifyValidMrnSearch() {
-        emr.openViaMenu(BASE);
-        emr.typeMrn(MRN);
-        api.start();
-        apiPhase = "patient load (EMR-04)";
-        emr.armAlerts();
-        emr.searchButton().click();
-        emr.waitForPatientOrMessage(30000);
-        boolean idle = emr.waitForHttpIdle(90000);
-        api.stop();
-        apiPhase = "after patient load";
+        kase("EMR-10", "Verify Email To Refer Doctor", "Look for the Email To Refer Doctor control", "Control present", () -> {
+            ensurePatient();
+            boolean present = page.locator("button, a").filter(new Locator.FilterOptions().setHasText(Pattern.compile("refer", Pattern.CASE_INSENSITIVE))).count() > 0;
+            return new String[]{present ? "A refer control is on the screen (not pressed: it would send mail)"
+                    : "There is no 'Email To Refer Doctor' control on the redesigned screen (buttons: Find Patient, Video Meeting, Edit, ICU Management, OT, Bills, Discharge Summary, Print, Save, Back)",
+                    "MANUAL"};
+        });
 
-        List<String> msgs = emr.alerts();
-        String setData = "Set the test data for " + BASE + " with -Demr.mrn / -Demr.patient / -Demr.visit / -Demr.case"
-                + " (an OPD patient with a visit and an EMR case on that environment)";
-        if (msgs.stream().anyMatch(m -> m.matches("(?is).*patient\\s*not\\s*found.*"))) {
-            patientBlockReason = "test data unavailable - MRN " + MRN + " does not exist on " + BASE;
-            return Outcome.blocked("Patient Not Found for MRN " + MRN + " on " + BASE, setData);
-        }
-        Map<String, String> h = emr.patientHeader();
-        List<String> visits = emr.visitRows();
-        List<String> cases = emr.caseRows();
-        String name = h.getOrDefault("name", "");
-        boolean nameOk = name.equalsIgnoreCase(PATIENT);
-        boolean visitOk = visits.stream().anyMatch(v -> v.contains(VISIT_NO));
-        boolean caseOk = cases.stream().anyMatch(c -> c.contains(CASE_NO));
-        directSearchNric = h.getOrDefault("nric", "");
+        kase("EMR-11", "Verify Discharge Summary", "Click Discharge Summary", "Discharge Summary screen opens for the patient", () -> {
+            ensurePatient();
+            String before = page.url();
+            page.locator("button:text-is('Discharge Summary')").first().click();
+            page.waitForTimeout(3500);
+            boolean moved = !page.url().equals(before);
+            String got = moved ? "Opened " + page.url() : "Stayed on the EMR screen. " + ui.popups();
+            return r(got, moved && page.url().contains("discharge-summary"));
+        });
 
-        // Application messages raised while the patient loaded (e.g. "Error in getting record!") - real findings either way.
-        List<String> appErrors = msgs.stream().filter(m -> m.matches("(?is).*(error|fail|exception|invalid).*")).distinct().toList();
-        String remarks = (appErrors.isEmpty() ? "" : "Application error messages during the load: " + String.join(" | ", appErrors) + ". ")
-                + (idle ? "" : "Screen still had requests in flight after 90 s. ")
-                + api.headline();
-        String found = "visits listed " + recordIds(visits, "(OP|IP|ER)-\\d+") + ", cases listed " + recordIds(cases, "EMRCASE\\d+");
-
-        if (name.isEmpty()) {
-            patientBlockReason = "the MRN search in EMR-04 showed no patient";
-            return Outcome.fail("Search for MRN " + MRN + " showed no patient in the header and no 'Patient Not Found' message; " + found, remarks);
-        }
-        if (!nameOk) {
-            // The search worked, but this MRN is a different patient on this environment: the configured test data does
-            // not exist here. That is a missing prerequisite, not an application defect (no patient details are reported).
-            patientBlockReason = "test data mismatch - MRN " + MRN + " is a different patient on " + BASE + " (not '" + PATIENT + "')";
-            return Outcome.blocked("Search worked, but MRN " + MRN + " on this environment belongs to a different patient (not '"
-                    + PATIENT + "'); " + found + "; expected visit " + VISIT_NO + " and case " + CASE_NO, setData + ". " + remarks);
-        }
-        String actual = "Patient '" + name + "' loaded (NRIC " + (directSearchNric.isEmpty() ? "BLANK" : "present") + "); "
-                + found + "; expected visit " + VISIT_NO + (visitOk ? " listed" : " NOT listed") + ", case " + CASE_NO + (caseOk ? " listed" : " NOT listed");
-        if (visitOk && caseOk) {
-            patientAvailable = true;
-            return Outcome.pass(actual, remarks);
-        }
-        if (visits.isEmpty() || cases.isEmpty()) {
-            patientBlockReason = "the test patient loaded in EMR-04 without its " + (visits.isEmpty() ? "visits" : "cases");
-            return Outcome.fail(actual, "The " + (visits.isEmpty() ? "Visits" : "Cases") + " table is empty for a patient that has records. " + remarks);
-        }
-        patientBlockReason = "test data mismatch - visit " + VISIT_NO + " / case " + CASE_NO + " not found for MRN " + MRN + " on " + BASE;
-        return Outcome.blocked(actual, setData + ". " + remarks);
-    }
-
-    /** Why the patient-dependent cases cannot run (set by EMR-04). */
-    private String patientBlockReason = "the test patient could not be loaded in EMR-04";
-
-    /** Record numbers (visit / case IDs) found in table rows - identifiers only, no patient details. */
-    private static String recordIds(List<String> rows, String regex) {
-        java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
-        java.util.regex.Matcher m = Pattern.compile(regex).matcher(String.join(" ", rows));
-        while (m.find()) ids.add(m.group());
-        return ids.isEmpty() ? "none" : ids.toString();
-    }
-
-    /** NRIC seen after the direct MRN search (EMR-04), for comparison with the popup path. */
-    private String directSearchNric = "";
-
-    private Outcome verifyFindPatientPopup() {
-        String prefilled = emr.openViaMenu(BASE);
-        emr.findPatientButton().click();
-        Locator popup = emr.patientSearchPopup();
-        popup.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(15000));
-        String title = emr.dialogTitle(popup);
-        emr.closePatientSearchPopup();
-
-        String problem = emr.selectPatientFromPopup(SEARCH_NAME, MRN, 5);
-        if (!problem.isEmpty()) return Outcome.fail("Popup '" + title + "' opened; " + problem, "");
-
-        Map<String, String> h = emr.patientHeader();
-        boolean visitOk = emr.visitRows().stream().anyMatch(v -> v.contains(VISIT_NO));
-        boolean caseOk = emr.caseRows().stream().anyMatch(c -> c.contains(CASE_NO));
-        boolean nameOk = h.getOrDefault("name", "").equalsIgnoreCase(PATIENT);
-        String nric = h.getOrDefault("nric", "");
-        String actual = "Popup '" + title + "' opened; selected " + MRN + "; header name '" + h.get("name") + "', NRIC " + (nric.isEmpty() ? "BLANK" : "present")
-                + "'; visit " + (visitOk ? VISIT_NO + " listed" : VISIT_NO + " missing") + "; case " + (caseOk ? CASE_NO + " listed" : CASE_NO + " missing");
-        String remarks = !prefilled.isEmpty() ? "MRN box already held '" + prefilled + "' when the screen opened, so this was not a clean start. " : "";
-        if (nric.isEmpty()) {
-            defectsSeen.add("EMR-05 NRIC blank after Find Patient");
-            remarks += "KNOWN DEFECT REPRODUCED: NRIC is blank after selecting through Find Patient"
-                    + (directSearchNric.isEmpty() ? "" : " (a direct MRN search shows it)");
-            return Outcome.fail(actual, remarks);
-        }
-        if (!nameOk || !visitOk || !caseOk) return Outcome.fail(actual, remarks);
-        return Outcome.pass(actual, remarks + "Known defect (blank NRIC) did NOT reproduce in this run");
-    }
-
-    private Outcome verifyEnterKeySearch() {
-        emr.openViaMenu(BASE);
-        emr.typeMrn(MRN);
-        emr.armAlerts();
-        boolean triggered;
-        try {
-            page.waitForResponse(r -> r.url().contains("FetchPatientData"), new Page.WaitForResponseOptions().setTimeout(6000),
-                    () -> emr.mrnInput().press("Enter"));
-            triggered = true;
-        } catch (PlaywrightException timeout) {
-            triggered = false;
-        }
-        if (triggered) { emr.waitForPatientOrMessage(20000); emr.waitForHttpIdle(60000); }
-        String name = emr.patientHeader().getOrDefault("name", "");
-        String actual = triggered ? "Enter started the search; header name '" + name + "'"
-                                  : "Enter did nothing within 6 s: no patient request was sent and the header stayed empty";
-        if (!triggered || name.isEmpty()) {
-            defectsSeen.add("EMR-06 Enter does not search");
-            return Outcome.fail(actual, "KNOWN DEFECT REPRODUCED: Enter in the MRN box does not trigger Search (the box has no key handler / form submit)");
-        }
-        return Outcome.pass(actual, "Known defect (Enter ignored) did NOT reproduce in this run");
-    }
-
-    private Outcome verifyClinicalSectionsVisibility() {
-        loadTestPatient();
-        Map<String, Object> s = emr.clinicalSections();
-        List<String> hiddenTele = new ArrayList<>();
-        StringBuilder all = new StringBuilder();
-        Object list = s.get("sections");
-        if (list instanceof List) {
-            for (Object o : (List<?>) list) {
-                if (!(o instanceof Map)) continue;
-                Map<?, ?> m = (Map<?, ?>) o;
-                String name = String.valueOf(m.get("name"));
-                boolean visible = Boolean.TRUE.equals(m.get("visible"));
-                if (all.length() > 0) all.append("; ");
-                all.append(name).append(visible ? " VISIBLE" : " hidden")
-                   .append(" (").append(m.get("flag")).append("=").append(m.get("flagValue"));
-                String hideExpr = String.valueOf(m.get("hideExpr"));
-                if (!hideExpr.isEmpty()) all.append(", ng-hide ").append(hideExpr).append("=").append(m.get("hideValue"));
-                all.append(")");
-                if (TELE_SECTIONS.contains(name) && !visible) hiddenTele.add(name);
-            }
-        }
-        String extras = "Allergies " + describeBlock(s.get("allergies")) + "; Medical/Family History " + describeBlock(s.get("history"))
-                + "; TeleEMRHide=" + s.get("teleEmrHide") + ", OPDEMRHide=" + s.get("opdEmrHide");
-        addSummary("EMR-07 section flags", all + " | " + extras);
-        String actual = hiddenTele.isEmpty() ? "Telemedicine sections visible: " + String.join(", ", TELE_SECTIONS)
-                : "Hidden although expected on Telemedicine EMR: " + String.join(", ", hiddenTele);
-        String remarks = "All tiles: " + all + ". " + extras + ". Read only - no configuration changed.";
-        if (!hiddenTele.isEmpty()) {
-            defectsSeen.add("EMR-07 Telemedicine clinical sections hidden");
-            return Outcome.fail(actual, "KNOWN OBSERVATION REPRODUCED (check against the FSD / a doctor login - may be role configuration). " + remarks);
-        }
-        return Outcome.pass(actual, remarks);
-    }
-
-    private Outcome verifyVideoMeetingButton() {
-        String prefilled = emr.openViaMenu(BASE);
-        emr.typeMrn("");
-        boolean disabledWithoutPatient = emr.videoMeetingButton().isDisabled();
-        loadPatientOnCurrentScreen();
-        boolean enabledWithPatient = emr.videoMeetingButton().isEnabled();
-        if (!enabledWithPatient) return Outcome.fail("Video Meeting still disabled after loading " + MRN, "");
-
-        emr.videoMeetingButton().click();
-        Locator popup = emr.videoEmailPopup();
-        popup.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(10000));
-        String title = emr.dialogTitle(popup);
-        String email = popup.locator("input[ng-model='VideoChat.EmailID']").inputValue().trim();
-        byte[] shot = page.screenshot();
-        emr.cancelVideoEmailPopup();                       // never OK - OK sends the invitation
-        boolean closed = emr.videoEmailPopup().count() == 0;
-
-        String actual = "Without patient: " + (disabledWithoutPatient ? "disabled" : "ENABLED")
-                + "; with patient: enabled; dialog '" + title + "' e-mail '" + email + "'; Cancel " + (closed ? "closed it" : "did NOT close it");
-        String remarks = "OK was not pressed - no invitation sent."
-                + (prefilled.isEmpty() ? "" : " MRN box already held '" + prefilled + "' on open.")
-                + " The enable rule is ng-disabled=\"EMR.mrno == null || EMR.mrno ==''\": it follows the MRN TEXT, not a loaded patient.";
-        if (!title.isEmpty() && !title.contains(" ")) remarks += " Dialog title '" + title + "' is an internal field name (no spaces).";
-        boolean ok = disabledWithoutPatient && !email.isEmpty() && closed;
-        return (ok ? Outcome.pass(actual, remarks) : Outcome.fail(actual, remarks)).withShot(shot);
-    }
-
-    private Outcome verifyViewCase() {
-        loadTestPatient();
-        emr.openViewCase(CASE_NO);
-        Map<String, Object> d = emr.viewCaseDetails();
-        byte[] shot = page.screenshot();
-        emr.closeViewCase();                               // never Save
-
-        Map<?, ?> in = d.get("inputs") instanceof Map ? (Map<?, ?>) d.get("inputs") : Map.of();
-        String mrn = str(in.get("EMRCase.mrno")), episode = str(in.get("EMRCase.EPisodeNo")), nric = str(in.get("EMRCase.NRIC")),
-               name = str(in.get("EMRCase.PatientName"));
-        List<String> selectTexts = new ArrayList<>();
-        if (d.get("selects") instanceof List) for (Object o : (List<?>) d.get("selects"))
-            if (o instanceof Map) selectTexts.add(str(((Map<?, ?>) o).get("text")));
-        boolean deptOk = selectTexts.stream().anyMatch(t -> t.equalsIgnoreCase(DEPARTMENT));
-        boolean docOk = selectTexts.stream().anyMatch(t -> t.equalsIgnoreCase(DOCTOR));
-        List<String> clipped = new ArrayList<>();
-        if (d.get("labels") instanceof List) for (Object o : (List<?>) d.get("labels"))
-            if (o instanceof Map && Boolean.TRUE.equals(((Map<?, ?>) o).get("clipped"))) clipped.add(str(((Map<?, ?>) o).get("text")));
-
-        String actual = "MRN '" + mrn + "', Episode '" + episode + "', NRIC " + (nric.isEmpty() ? "BLANK" : "present") + ", Name '" + name + "', dropdowns " + selectTexts
-                + "; labels " + (clipped.isEmpty() ? "all within the dialog" : "CLIPPED: " + clipped) + "; closed with Close (no Save)";
-        List<String> wrong = new ArrayList<>();
-        if (!MRN.equals(mrn)) wrong.add("MRN");
-        if (!VISIT_NO.equals(episode)) wrong.add("Episode No");
-        if (nric.isEmpty()) wrong.add("NRIC blank");
-        if (!deptOk) wrong.add("Department");
-        if (!docOk) wrong.add("Doctor");
-        if (!clipped.isEmpty()) wrong.add("clipped labels");
-        String remarks = "The dialog is titled View Case but its fields can be edited and it has a Save button.";
-        return (wrong.isEmpty() ? Outcome.pass(actual, remarks) : Outcome.fail(actual, "Mismatch: " + wrong + ". " + remarks)).withShot(shot);
-    }
-
-    private Outcome verifyEmailToReferDoctor() {
-        loadTestPatient();
-        Locator btn = emr.footerButton("Email To Refer Doctor");
-        String handler = btn.getAttribute("ng-click");
-        String h = handler == null ? "" : handler.trim();
-        if (h.matches("(?i).*(send|mail|save|submit).*")) {
-            return Outcome.skipped("Handler '" + h + "' may send an e-mail - not clicked", "Check this button manually");
-        }
-        int dialogsBefore = emr.openDialogCount();
-        String hashBefore = hashOf(page.url());
-        int callsBefore = api.totalSeen();
-        int pagesBefore = context().pages().size();
-        btn.click();
-        boolean reacted;
-        try {
-            page.waitForFunction("([d, h]) => [...document.querySelectorAll('.modal.in')].filter(m => m.offsetWidth || m.offsetHeight).length > d"
-                            + " || location.hash !== h", List.of(dialogsBefore, hashBefore),
-                    new Page.WaitForFunctionOptions().setTimeout(4000).setPollingInterval(200));
-            reacted = true;
-        } catch (PlaywrightException none) {
-            reacted = false;
-        }
-        boolean newTab = context().pages().size() > pagesBefore;
-        boolean newCalls = api.totalSeen() > callsBefore;
-        byte[] shot = page.screenshot();
-        if (reacted && emr.openDialogCount() > dialogsBefore) page.keyboard().press("Escape");   // close whatever opened, never send
-        String actual = "ng-click=\"" + h + "\"; after the click: " + (reacted || newTab || newCalls
-                ? (reacted ? "a dialog / route change appeared" : "") + (newTab ? " a new tab opened" : "") + (newCalls ? " requests were sent" : "")
-                : "nothing happened (no dialog, no route change, no tab, no request)");
-        if (!reacted && !newTab && !newCalls) {
-            defectsSeen.add("EMR-10 Email To Refer Doctor does nothing");
-            String remarks = "KNOWN DEFECT REPRODUCED" + ("()".equals(h) ? ": the handler ng-click=\"()\" is not a valid AngularJS expression"
-                    + " (it also raises the $parse:syntax console error on every load)" : "");
-            return Outcome.fail(actual, remarks).withShot(shot);
-        }
-        return Outcome.pass(actual, "Nothing was sent").withShot(shot);
-    }
-
-    private Outcome verifyDischargeSummaryForOutpatient() {
-        loadTestPatient();
-        String visitRow = emr.visitRows().stream().filter(v -> v.contains(VISIT_NO)).findFirst().orElse("");
-        boolean opd = visitRow.matches(".*\\bOPD\\b.*");
-        Locator btn = emr.footerButton("Discharge Summary");
-        boolean disabled = btn.isDisabled();
-        String rule = String.valueOf(btn.getAttribute("ng-disabled"));
-        String actual = "Visit " + VISIT_NO + " is " + (opd ? "OPD" : "not OPD (" + visitRow + ")") + "; Discharge Summary is "
-                + (disabled ? "disabled" : "ENABLED") + " (ng-disabled=\"" + rule + "\")";
-        if (!opd) return Outcome.blocked(actual, "The test visit is not an outpatient visit - pick an OPD visit with -Demr.visit");
-        return disabled ? Outcome.pass(actual, "") : Outcome.fail(actual, "");
-    }
-
-    private Outcome verifyIcuManagementNavigation() {
-        loadTestPatient();
-        emr.armAlerts();
-        Page tab;
-        try {
-            tab = context().waitForPage(new BrowserContext.WaitForPageOptions().setTimeout(15000),
-                    () -> emr.footerButton("ICU Management").click());
-        } catch (PlaywrightException none) {
-            String msgs = String.join(" | ", emr.alerts());
-            return Outcome.fail("No ICU Management tab opened within 15 s" + (msgs.isEmpty() ? "" : "; message: " + msgs),
-                    "ICU Management reads sessionStorage 'AncillaryConfigApp'; a missing value is reported as a message");
-        }
-        try {
-            try { tab.waitForLoadState(LoadState.DOMCONTENTLOADED, new Page.WaitForLoadStateOptions().setTimeout(30000)); } catch (PlaywrightException ignore) { }
-            String url = tab.url();
-            String err = reportPageError(tab);
-            byte[] shot = screenshotOf(tab);
-            String actual = "New tab " + url + (err.isEmpty() ? " loaded" : " shows an error: " + err);
-            return (err.isEmpty() && !url.startsWith("about:blank") ? Outcome.pass(actual, "") : Outcome.fail(actual, "")).withShot(shot);
-        } finally {
-            closeQuietly(tab);
-            page.bringToFront();
-        }
-    }
-
-    private Outcome verifyInAppNavigation(String buttonName, String expectedRoute) {
-        loadTestPatient();
-        emr.armAlerts();
-        emr.footerButton(buttonName).click();
-        boolean arrived;
-        try {
-            page.waitForURL(u -> u.contains(expectedRoute), new Page.WaitForURLOptions().setTimeout(20000));
-            arrived = true;
-        } catch (PlaywrightException e) {
-            arrived = false;
-        }
-        boolean idle = arrived && emr.waitForHttpIdle(45000);
-        List<String> msgs = emr.alerts();
-        String errors = msgs.stream().filter(m -> m.matches("(?is).*(error|fail|not found|exception|invalid).*")).reduce((a, b) -> a + " | " + b).orElse("");
-        String actual = (arrived ? "Reached " + hashOf(page.url()) + " (" + page.title() + ")" : "Stayed on " + hashOf(page.url()))
-                + (arrived && !idle ? "; still loading after 45 s" : "")
-                + (msgs.isEmpty() ? "" : "; messages: " + String.join(" | ", msgs));
-        return arrived && idle && errors.isEmpty() ? Outcome.pass(actual, "Opened only - nothing created or changed")
-                                                   : Outcome.fail(actual, "");
-    }
-
-    private Outcome verifyPrint() {
-        loadTestPatient();
-        Locator btn = emr.footerButton("Print");
-        if (btn.isDisabled()) return Outcome.fail("Print is disabled with the test patient loaded", "");
-        Page tab;
-        try {
-            tab = context().waitForPage(new BrowserContext.WaitForPageOptions().setTimeout(15000), btn::click);
-        } catch (PlaywrightException none) {
-            return Outcome.fail("Print opened no report tab within 15 s", "");
-        }
-        try {
-            try { tab.waitForLoadState(LoadState.LOAD, new Page.WaitForLoadStateOptions().setTimeout(45000)); } catch (PlaywrightException ignore) { }
-            String url = tab.url();
-            String err = reportPageError(tab);
-            Object printed = safeEval(tab, "() => window.__emrPrintCalled === true");
-            byte[] shot = screenshotOf(tab);
-            String actual = "Report tab " + url + (err.isEmpty() ? " rendered" : " shows an error: " + err)
-                    + (Boolean.TRUE.equals(printed) ? "; the page called window.print() (stubbed - nothing printed)" : "");
-            boolean ok = err.isEmpty() && url.contains("EmrReport");
-            return (ok ? Outcome.pass(actual, "Preview only - window.print is a no-op in this test") : Outcome.fail(actual, "")).withShot(shot);
-        } finally {
-            closeQuietly(tab);
-            page.bringToFront();
-        }
-    }
-
-    private void recordApiMonitoringRow() {
-        String id = "API-MON";
-        String steps = "Network listener on every /api/ call while EMR-04 loaded patient " + MRN;
-        String expected = "No HTTP 4xx/5xx; no endpoint called more than " + DUP_LIMIT + " times for one load";
-        if (!api.hasData()) {
-            step((byte[]) null, id + " - API monitoring during patient load", steps, expected,
-                    "Not run: no patient load was captured because EMR-04 did not load the test patient", "BLOCKED");
-            return;
-        }
-        List<String> failed = api.failedSummary();
-        List<String> dups = api.duplicatesOver(DUP_LIMIT);
-        String actual = api.headline() + (failed.isEmpty() ? "" : " | FAILED: " + String.join("; ", failed))
-                + (dups.isEmpty() ? "" : " | REPEATED: " + String.join("; ", dups));
-        boolean ok = failed.isEmpty() && dups.isEmpty();
-        if (!ok) defectsSeen.add("API: failed or repeated requests during patient load");
-        step(id + " - API monitoring during patient load", steps, expected,
-                actual + " — REMARKS: recorded, not retried; the full per-endpoint table is at the top of this report", ok ? "PASS" : "FAIL");
-    }
-
-    // =============================================================================================================
-    //  Login (single account, one Login click)
-    // =============================================================================================================
-
-    /*
-     * Why this test does not call DevHisBase.login():
-     *  - After clicking Login it waits a fixed 2 s, clicks Login a SECOND time if the form is still up, waits 15 s for
-     *    a URL ending in /PatientDashboard (the app redirects to its shell, e.g. #/LandingPage, so this wait only times
-     *    out) and then gives up ~17.6 s after the first click with "check credentials" and no reason.
-     *  - hisdemo (LoginController v2026.11.18) logs in asynchronously: the slow login SP, then three parallel loads
-     *    (labels, session config, ancillary config), and only then the redirect. LoginPage already documents this slow
-     *    path ("a fixed 15s URL wait ... was too short") and waits up to 60 s; DevHisBase.login() was never updated.
-     *  - The server allows one session per account ("User Already Logged in."), and five rejected Login clicks lock the
-     *    account, so a blind second click is risky on a shared demo account.
-     * This method does the same steps as LoginPage's attempt for ONE account (no fallback accounts), types the password
-     * with real key presses (as LoginPage does), clicks Login exactly once, waits on the app's own responses, and
-     * returns the login page's actual state when it does not get in. The password is never logged or reported.
-     */
-    private static final class LoginResult {
-        boolean ok; String reason = ""; String landedUrl = ""; String diagnostics = ""; byte[] shot;
-    }
-
-    private static final String LOGIN_STATE_JS = "() => {"
-            + " const host = document.querySelector('[ng-controller]'); let s = null;"
-            + " try { s = (window.angular && host) ? angular.element(host).scope() : null; } catch (e) {}"
-            + " const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);"
-            + " const sel = id => { const el = document.getElementById(id); return el && el.selectedIndex >= 0 ? (el.options[el.selectedIndex].text || '').trim() : ''; };"
-            + " const msgs = [...document.querySelectorAll('.alert, .toast-message, .help-block, .text-danger')].filter(vis)"
-            + "   .map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()).filter(t => t && !/^passwords are case-sensitive\\.?$/i.test(t));"
-            + " return { url: location.href, loginError: s && s.loginError ? String(s.loginError) : '', invalidUser: s && s.InvalidUsername ? String(s.InvalidUsername) : '',"
-            + "   locations: s && s.drpLocationList ? s.drpLocationList.length : 0, location: sel('LocationID'),"
-            + "   cashCounters: s && s.drpCashCounterList ? s.drpCashCounterList.length : 0, cashCounter: sel('CashCounterID'),"
-            + "   loggingIn: !!(s && s.isLoggingIn), userFilled: !!((document.getElementById('Username') || {}).value),"
-            + "   passwordFilled: !!((document.getElementById('Password') || {}).value), messages: msgs.join(' | ') }; }";
-
-    private LoginResult loginWithEnvironmentAccount() {
-        LoginResult r = new LoginResult();
-        int consoleBefore = consoleErrors.size();
-        String locLookup = "not called", loginPost = "not sent";
-        try {
-            apiPhase = "login";
-            page.navigate(DASHBOARD);
-            Locator userBox = page.locator("#Username, input[placeholder='Login Name']").first();
-            Locator passBox = page.locator("#Password, input[type='password']").first();
+        kase("EMR-12a", "Verify navigation: ICU Management", "Tick the visit, click ICU Management", "ICU screen opens", () -> {
+            ensurePatient();
+            selectVisit();
+            String before = page.url();
+            // ICU Management opens in a NEW tab (an external address), so watch for a new tab as well as for a change of this one.
+            Page tab = null;
             try {
-                userBox.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(20000));
-            } catch (PlaywrightException noForm) {
-                if (!page.url().toLowerCase().contains("/account")) {       // this run's own context is already signed in
-                    r.ok = true; r.landedUrl = page.url(); return r;
+                tab = page.context().waitForPage(new BrowserContext.WaitForPageOptions().setTimeout(8000),
+                        () -> page.locator("button:text-is('ICU Management')").first().click());
+            } catch (Exception ignore) { }
+            if (tab != null) {
+                try { tab.waitForLoadState(); } catch (Exception ignore) { }
+                String url = tab.url();
+                String text = "";
+                try { text = String.valueOf(tab.evaluate("() => document.body ? document.body.innerText.replace(/\\s+/g,' ').slice(0,160) : ''")); } catch (Exception ignore) { }
+                try { tab.close(); } catch (Exception ignore) { }
+                String low = text.toLowerCase();
+                boolean refused = url.startsWith("chrome-error") || low.contains("refused") || low.contains("can't reach") || low.contains("can’t be reached") || low.contains("can't be reached");
+                return r("ICU Management opened a new tab: " + (url.isEmpty() ? "(no address)" : url) + (text.isEmpty() ? "" : " | page says: " + shorten(text))
+                        + (refused ? " | DEFECT: the ICU address refuses the connection (ERR_CONNECTION_REFUSED, host 185.250.38.114): the ICU link is set to an address that is not reachable" : ""), !refused);
+            }
+            page.waitForTimeout(1500);
+            boolean moved = !page.url().equals(before);
+            return r(moved ? "Opened " + page.url() : "Nothing happened: no navigation, no new tab and no message. " + ui.popups(), moved);
+        });
+
+        kase("EMR-12b", "Verify navigation: OT Room", "Click OT", "OT details screen opens for the patient", () -> {
+            ensurePatient();
+            String before = page.url();
+            page.locator("button:text-is('OT')").first().click();
+            page.waitForTimeout(3500);
+            boolean moved = !page.url().equals(before) && page.url().contains("/ot/");
+            return r(moved ? "Opened " + page.url() : "Did not open the OT screen. " + page.url() + " " + ui.popups(), moved);
+        });
+
+        kase("EMR-12c", "Verify navigation: Bills", "Tick the visit, click Bills", "Bill list opens for the patient", () -> {
+            ensurePatient();
+            selectVisit();
+            String before = page.url();
+            page.locator("button:text-is('Bills')").first().click();
+            page.waitForTimeout(3500);
+            boolean moved = !page.url().equals(before) && page.url().contains("/billing/");
+            String toasts = ui.popups();
+            if (!moved) return r("Did not open the bill list. " + page.url() + " " + toasts, false);
+            // Reaching the list is the check; a "Patient Not Found" toast on it for a patient that exists is called out.
+            boolean odd = toasts.toLowerCase().contains("patient not found");
+            return new String[]{"Opened " + page.url() + (toasts.isEmpty() ? "" : " | messages: " + toasts)
+                    + (odd ? " | OBSERVATION: 'Patient Not Found' is shown for an existing patient" : ""), odd ? "MANUAL" : "PASS"};
+        });
+
+        kase("EMR-13", "Verify Print", "Click Print", "The EMR report opens", () -> {
+            ensurePatient();
+            // Print does nothing (silently) until a visit row is ticked.
+            selectVisit();
+            Page rep = null;
+            try {
+                rep = page.context().waitForPage(new BrowserContext.WaitForPageOptions().setTimeout(15000),
+                        () -> page.locator("button:text-is('Print')").first().click());
+            } catch (Exception ignore) { }
+            String toasts = ui.popups();
+            if (rep != null) {
+                String url = rep.url();
+                try { rep.waitForLoadState(); url = rep.url(); } catch (Exception ignore) { }
+                try { rep.close(); } catch (Exception ignore) { }
+                String host = url.replaceAll("^(https?://[^/]+).*", "$1");
+                boolean other = url.startsWith("http") && !host.equals(BASE.replaceAll("/+$", ""));
+                return r("Report tab opened: " + url + (other ? " | NOTE: the report is served from " + host + ", not from this environment (" + BASE + ")" : ""), true);
+            }
+            return r("No report opened after ticking a visit. " + (toasts.isEmpty() ? "No message shown" : toasts), false);
+        });
+
+        // ---- functional checks: these SAVE data on the test patient (the history change is put back afterwards) ----
+        kase("EMR-14", "Verify Medical/Family History audit trail", "Click Edit on Medical/Family History, click Audit", "'History - Audit Trail' popup (read-only)", () -> {
+            ensurePatient();
+            openHistory();
+            page.locator("main button[aria-label='History audit trail']").first().click();
+            boolean ok = waitPopup("audit trail", 8000);
+            String got = ui.popups();
+            closeDialog();
+            return r(ok ? "Popup: " + shorten(got) : "Audit trail popup did not open. " + got, ok);
+        });
+
+        kase("EMR-15a", "Verify Medical/Family History needs a selection", "Untick every condition, click Save", "'Please select at least one history'; nothing is saved", () -> {
+            ensurePatient();
+            openHistory();      // waits until the patient's saved conditions are ticked on the screen
+            int unticked = 0;
+            for (Locator c : page.locator("main li > label > input[type=checkbox]").all()) if (c.isChecked()) { c.uncheck(); unticked++; }
+            page.locator("main button:text-is('Save')").first().click();
+            boolean ok = unticked > 0 && ui.waitPopup("at least one", 6000);
+            String got = ui.popups();
+            closeDialog();
+            reopenEmr();      // discard the unticked screen, nothing was stored
+            loadPatient();
+            return r((got.isEmpty() ? "No message shown" : shorten(got)) + " | ticked conditions removed on screen: " + unticked
+                    + (unticked == 0 ? " (the patient has no saved history - run EMR-15b first)" : ""), ok);
+        });
+
+        // Saved conditions come back ticked after a reload. This case saves the baseline (Hypertension) and proves it is kept;
+        // removing a saved condition is covered by EMR-15c.
+        kase("EMR-15b", "Verify Medical/Family History save", "Edit, make sure Hypertension is ticked, Save, reload the patient, check it is still ticked",
+                "'History Saved Successfully' and the condition is ticked again after reloading", () -> {
+            ensurePatient();
+            openHistory();
+            Locator base = historyBox("Hypertension");
+            boolean was = base.isChecked();
+            if (!was) base.check();
+            String saved = saveHistory();
+            boolean savedOk = isSuccess(saved);
+
+            // proof it was really stored: leave the screen, load the patient again, look at the same control
+            reopenEmr();
+            loadPatient();
+            openHistory();
+            boolean kept = historyBox("Hypertension").isChecked();
+            return r("Hypertension " + (was ? "was already saved" : "ticked now") + " | Save: " + shorten(saved) + " | ticked after reload: " + kept,
+                    savedOk && kept);
+        });
+
+        // A saved condition CAN be removed (confirmed on the screen): untick it and Save. The case adds Diabetes Mellitus first when the
+        // patient does not have it, removes it again, and so leaves the patient with only the Hypertension baseline.
+        kase("EMR-15c", "Verify an unticked condition is removed on Save", "Make sure Diabetes Mellitus is saved, then untick it, Save, reload the patient",
+                "The condition is gone after reloading", () -> {
+            ensurePatient();
+            openHistory();
+            Locator target = historyBox("Diabetes Mellitus");
+            String added = "";
+            if (!target.isChecked()) {
+                target.check();
+                added = "added first: " + shorten(saveHistory()) + " | ";
+                reopenEmr();
+                loadPatient();
+                openHistory();
+                target = historyBox("Diabetes Mellitus");
+                if (!target.isChecked()) return r(added + "Diabetes Mellitus did not stay saved, so there is nothing to remove", false);
+            }
+            target.uncheck();
+            String saved = saveHistory();
+            boolean savedOk = isSuccess(saved);
+            reopenEmr();
+            loadPatient();
+            openHistory();
+            boolean still = historyBox("Diabetes Mellitus").isChecked();
+            boolean baseKept = historyBox("Hypertension").isChecked();
+            return r(added + "Save: " + shorten(saved) + " | after reload Diabetes Mellitus is " + (still ? "STILL TICKED" : "gone")
+                    + " | Hypertension kept: " + baseKept, savedOk && !still && baseKept);
+        });
+
+        kase("EMR-16", "Verify Vitals Details opens from EMR", "Click Edit on Vitals", "Vitals Details screen with the add-vitals form", () -> {
+            ensurePatient();
+            openVitals();
+            boolean ok = page.url().contains("/vitals-details") && page.locator("input[aria-label='Systolic BP']").isVisible();
+            return r(ok ? "Opened " + page.url() : "Vitals Details did not open: " + page.url() + " " + ui.popups(), ok);
+        });
+
+        kase("EMR-17", "Verify Vitals mandatory validation", "Leave the vitals empty, click Save", "A message asks for the mandatory vitals; nothing is saved", () -> {
+            ensurePatient();
+            openVitals();
+            refreshVitals();
+            int before = vitalsCount();
+            vitalsSave().click();
+            page.waitForTimeout(1500);
+            String got = ui.popups();
+            closeDialog();
+            boolean asked = got.toLowerCase().matches("(?s).*(mandatory|required|please|enter|fill).*");
+            refreshVitals();
+            boolean unchanged = vitalsCount() == before;
+            return r((got.isEmpty() ? "No message shown" : shorten(got)) + " | vitals in the list: " + before + " -> " + vitalsCount(), asked && unchanged);
+        });
+
+        kase("EMR-18", "Verify Vitals Clear button", "Type a value, click Clear", "The typed value is removed (the screen resets a number to 0)", () -> {
+            ensurePatient();
+            openVitals();
+            Locator sys = page.locator("input[aria-label='Systolic BP']");
+            sys.fill("120");
+            page.locator("main button:text-is('Clear')").first().click();
+            page.waitForTimeout(1000);
+            if (page.locator("[role=alertdialog]:visible, [role=dialog]:visible").count() > 0) ui.press("Yes");
+            String after = sys.inputValue();
+            boolean cleared = after.isEmpty() || after.equals("0");
+            return r(cleared ? "Value cleared (now '" + after + "')" : "Still shows '" + after + "'", cleared);
+        });
+
+        if (Boolean.parseBoolean(System.getProperty("emr.saveVitals", "true"))) {
+            kase("EMR-19", "Verify Vitals save", "Fill the mandatory vitals within range (date, time and 'Taken By' as shown), Save",
+                    "Saved with a success message and the new vital shows in the list", () -> {
+                ensurePatient();
+                openVitals();
+                refreshVitals();
+                int before = vitalsCount();
+                String[][] values = {{"Systolic BP", "120"}, {"Diastolic BP", "80"}, {"Pulse (Heart Rate)", "72"}, {"Body Temperature", "36.8"},
+                        {"Respiration Rate", "16"}, {"SpO2 (Oxygen Saturation)", "98"}, {"Height", "170"}, {"Weight", "65"}};
+                for (String[] v : values) {
+                    Locator f = page.locator("input[aria-label='" + v[0] + "']");
+                    f.fill(v[1]);
+                    f.press("Tab");        // the screen validates / calculates (BMI) when a field is left
                 }
-                r.reason = "the login form did not appear within 20 s";
-                return withLoginDiagnostics(r, locLookup, loginPost, consoleBefore);
-            }
-
-            userBox.fill(USER);
-            passBox.click();
-            passBox.fill("");
-            passBox.pressSequentially(PASS, new Locator.PressSequentiallyOptions().setDelay(40).setTimeout(120000));
-
-            loginTrace = new LoginTrace(page);
-            // Leaving the password box fires getLocations() -> POST /api/Auth/GetLoginLoc (synchronous XHR). It is the
-            // server's first verdict on the account: a location list, or InvalidUser / LockedUser.
-            try {
-                Response loc = page.waitForResponse(res -> res.url().contains("/api/Auth/GetLoginLoc"),
-                        new Page.WaitForResponseOptions().setTimeout(60000), passBox::blur);
-                locLookup = "HTTP " + loc.status() + accountMarker(loc);
-            } catch (PlaywrightException e) {
-                locLookup = "no answer within 60 s";
-            }
-            Map<String, Object> st = loginState();
-            if (num(st.get("locations")) == 0) {
-                r.reason = "the server returned no Organization/Department for this account at the location lookup (" + locLookup
-                        + ") - Login was NOT clicked, so no failed attempt was counted against the account";
-                return withLoginDiagnostics(r, locLookup, loginPost, consoleBefore);
-            }
-            // LoginPage fix: newer builds can wipe the form when the blur-time refresh finishes.
-            if (!Boolean.TRUE.equals(st.get("userFilled"))) userBox.fill(USER);
-            if (!Boolean.TRUE.equals(st.get("passwordFilled"))) {
-                passBox.click();
-                passBox.pressSequentially(PASS, new Locator.PressSequentiallyOptions().setDelay(40).setTimeout(120000));
-            }
-
-            // ONE Login click; wait for the login POST itself.
-            Locator loginButton = page.getByRole(com.microsoft.playwright.options.AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Login"));
-            try {
-                Response post = page.waitForResponse(res -> res.url().contains("/Account/Login") && "POST".equals(res.request().method()),
-                        new Page.WaitForResponseOptions().setTimeout(90000), loginButton::click);
-                loginPost = "HTTP " + post.status() + loginAnswer(post);
-            } catch (PlaywrightException e) {
-                loginPost = "no POST /Account/Login answer within 90 s (Login click not processed)";
-            }
-
-            // The app now loads labels, session and ancillary config, then redirects to its shell. Poll the page state
-            // (URL left /Account, or the app showed a login error) for up to 90 s.
-            long end = System.currentTimeMillis() + 90000;
-            while (System.currentTimeMillis() < end) {
-                if (!page.url().toLowerCase().contains("/account")) break;
-                Map<String, Object> now = loginState();
-                if (!String.valueOf(now.getOrDefault("loginError", "")).isEmpty()) break;
-                page.waitForTimeout(500);
-            }
-            if (page.url().toLowerCase().contains("/account")) {
-                Map<String, Object> now = loginState();
-                String err = String.valueOf(now.getOrDefault("loginError", ""));
-                r.reason = err.isEmpty() ? "still on the login page 90 s after Login (no error shown by the app)" : "the app answered \"" + err + "\"";
-                return withLoginDiagnostics(r, locLookup, loginPost, consoleBefore);
-            }
-
-            // Signed in: wait for the application shell (its side menu) before going anywhere.
-            page.waitForLoadState(LoadState.DOMCONTENTLOADED);
-            page.waitForFunction("() => !!window.angular && [...document.querySelectorAll('a')]"
-                            + ".some(a => (a.textContent || '').trim() === 'Telemedicine' && a.offsetParent !== null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(60000));
-            r.ok = true;
-            r.landedUrl = page.url();
-            return r;
-        } catch (RuntimeException e) {
-            r.reason = "login could not be completed: " + errorText(e);
-            return withLoginDiagnostics(r, locLookup, loginPost, consoleBefore);
-        } finally {
-            apiPhase = "setup";
-            if (loginTrace != null) { loginTrace.stop(); loginTrace = null; }
+                page.waitForTimeout(800);
+                // Date, Time and Taken By are filled by the screen (today, now, the signed-in user): dates are never typed here.
+                String taken = page.locator("#vd-tb").inputValue();
+                vitalsSave().click();
+                boolean said = ui.waitPopup("added successfully", 10000);
+                String got = ui.popups();
+                closeDialog();
+                refreshVitals();       // the list only shows the new vital after Search
+                int after = vitalsCount();
+                return r("Taken By value " + (taken.isEmpty() ? "(none)" : taken) + " | " + (got.isEmpty() ? "No message shown" : shorten(got))
+                        + " | vitals in the list: " + before + " -> " + after
+                        + " | NOTE: the screen has no delete, so each run leaves one vital record on the test patient",
+                        said && after > before);
+            });
         }
+
+        // ---- cases, EMR save and Discharge Summary: real saves on the test patient (-Demr.saveCases=false to skip) ----
+        if (Boolean.parseBoolean(System.getProperty("emr.saveCases", "true"))) {
+            kase("EMR-20", "Verify New Case needs a department", "Click New on the visit, leave Department empty, click Save",
+                    "'Please Select Department'; no case is created", () -> {
+                ensurePatient();
+                int before = caseRows().count();
+                page.locator("main button:text-is('New')").first().click();
+                caseDialog().waitFor(new Locator.WaitForOptions().setTimeout(10000));
+                caseDialog().locator("button:text-is('Save')").first().click();
+                boolean ok = ui.waitPopup("select department", 6000);
+                String got = ui.popups();
+                closeDialog();
+                page.waitForTimeout(1000);
+                int after = caseRows().count();
+                return r((got.isEmpty() ? "No message shown" : shorten(got)) + " | cases " + before + " -> " + after, ok && after == before);
+            });
+
+            kase("EMR-21", "Verify New Case create", "Click New, choose Department GENERAL SURGERY, type a Case Diagnosis, Save",
+                    "A new case appears in the Cases list with that diagnosis", () -> {
+                ensurePatient();
+                int before = caseRows().count();
+                lastCaseDiagnosis = "Automation diagnosis " + stamp();
+                page.locator("main button:text-is('New')").first().click();
+                Locator d = caseDialog();
+                d.waitFor(new Locator.WaitForOptions().setTimeout(10000));
+                // The same Department + Doctor twice on one visit is refused ("Failed to perform EMR action"), so take a department with no case yet.
+                lastCaseDept = freeDepartmentWithDoctor(d);   // also selects it; a department with no doctor cannot take a case
+                String doctor = pickCaseDoctor(d);   // 'Please Select Doctor' is raised when no doctor is chosen
+                lastCaseDoctor = doctor;
+                d.locator("input:not([readonly])").last().fill(lastCaseDiagnosis);
+                d.locator("button:text-is('Save')").first().click();
+                ui.waitPopup("success", 10000);
+                String got = ui.popups();
+                closeDialog();
+                page.waitForTimeout(2500);
+                int after = caseRows().count();
+                boolean listed = caseRows().filter(new Locator.FilterOptions().setHasText(lastCaseDiagnosis)).count() > 0;
+                String row = listed ? caseRows().filter(new Locator.FilterOptions().setHasText(lastCaseDiagnosis)).first().innerText().replaceAll("\\s+", " ") : "";
+                boolean bad = got.toLowerCase().matches("(?s).*(fail|error|please).*");
+                return r("Department '" + lastCaseDept + "', Doctor '" + doctor + "' | " + (got.isEmpty() ? "No message shown" : shorten(got)) + " | cases " + before + " -> " + after
+                        + (listed ? " | new case: " + row : " | the new case is not in the list")
+                        + " | NOTE: each run leaves one more case on the test patient", listed && after == before + 1 && !bad);
+            });
+
+            kase("EMR-22", "Verify Case edit (View)", "Click View on that case, change the Case Diagnosis, Save", "The Cases list shows the new diagnosis", () -> {
+                ensurePatient();
+                String old = lastCaseDiagnosis == null ? "Automation diagnosis" : lastCaseDiagnosis;
+                Locator row = caseRows().filter(new Locator.FilterOptions().setHasText(old)).first();
+                if (row.count() == 0) return r("No case with the diagnosis '" + old + "' to edit (EMR-21 did not create one)", false);
+                row.locator("button:text-is('View')").click();
+                Locator d = caseDialog();
+                d.waitFor(new Locator.WaitForOptions().setTimeout(10000));
+                String edited = "Automation diagnosis edited " + stamp();
+                d.locator("input:not([readonly])").last().fill(edited);
+                d.locator("button:text-is('Save')").first().click();
+                ui.waitPopup("success", 10000);
+                String got = ui.popups();
+                closeDialog();
+                page.waitForTimeout(2500);
+                boolean listed = caseRows().filter(new Locator.FilterOptions().setHasText(edited)).count() > 0;
+                lastCaseDiagnosis = edited;
+                return r((got.isEmpty() ? "No message shown" : shorten(got)) + " | list shows '" + edited + "': " + listed, listed);
+            });
+
+            kase("EMR-22b", "Verify a duplicate case is refused", "Click New, choose the same Department and Doctor as the case just created, Save",
+                    "A message refuses it and no second case is created", () -> {
+                if (lastCaseDept == null) return r("No case was created by EMR-21, so there is nothing to duplicate", false);
+                ensurePatient();
+                int before = caseRows().count();
+                page.locator("main button:text-is('New')").first().click();
+                Locator d = caseDialog();
+                d.waitFor(new Locator.WaitForOptions().setTimeout(10000));
+                d.locator("select").first().selectOption(new com.microsoft.playwright.options.SelectOption().setLabel(lastCaseDept));
+                page.waitForTimeout(2500);
+                d.locator("select").nth(1).selectOption(new com.microsoft.playwright.options.SelectOption().setLabel(lastCaseDoctor));
+                d.locator("button:text-is('Save')").first().click();
+                boolean said = ui.waitPopup("fail", 8000);
+                String got = ui.popups();
+                closeDialog();
+                page.waitForTimeout(1500);
+                int after = caseRows().count();
+                return r("Department '" + lastCaseDept + "', Doctor '" + lastCaseDoctor + "' | " + (got.isEmpty() ? "No message shown" : shorten(got)) + " | cases " + before + " -> " + after
+                        + " | NOTE: the message does not say it is a duplicate", said && after == before);
+            });
+
+            kase("EMR-23", "Verify EMR Save", "Tick the visit (Department and Attend By fill in from it), click Save", "'EMR Detail Update Successfully'", () -> {
+                ensurePatient();
+                selectVisit();
+                String dept = page.locator("main select").first().evaluate("e => e.options[e.selectedIndex] ? e.options[e.selectedIndex].text.trim() : ''").toString();
+                page.locator("main button:text-is('Save')").last().click();
+                boolean said = ui.waitPopup("success", 8000);
+                String got = ui.popups();
+                closeDialog();
+                return r("Department '" + dept + "' | " + (got.isEmpty() ? "No message shown" : shorten(got)), said);
+            });
+
+            kase("EMR-24", "Verify Discharge Summary save", "Open Discharge Summary, choose the template, fill Diagnosis / Note / Plan, Save, search the MRN again",
+                    "Saved; the summary comes back with the typed text", () -> {
+                openDischarge();
+                page.locator("#se-tpl").selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("Discharge Summary"));
+                Locator diag = page.locator("textarea[aria-label='Diagnosis']");
+                diag.waitFor(new Locator.WaitForOptions().setTimeout(15000));
+                // A summary that was saved before is loaded a moment after the template is chosen and overwrites anything typed earlier.
+                page.waitForTimeout(4000);
+                String stamp = stamp();
+                String want = "Automation test diagnosis " + stamp;
+                for (int i = 0; i < 3 && !diag.inputValue().equals(want); i++) { diag.fill(want); page.waitForTimeout(800); }
+                page.locator("textarea[aria-label='Note']").fill("Automation test note " + stamp);
+                page.locator("textarea[aria-label='Plan for Patient']").fill("Automation test plan " + stamp);
+                page.locator("main button:text-is('Save')").first().click();
+                ui.waitPopup("saved successfully", 10000);
+                String got = ui.popups();
+                closeDialog();
+                page.waitForTimeout(3000);
+                // the screen is cleared after Save: search the MRN again and read the stored text
+                page.locator("#se-mrn").fill(MRN);
+                page.locator("button[aria-label='Find patient by MRN']").click();
+                page.locator("textarea[aria-label='Diagnosis']").waitFor(new Locator.WaitForOptions().setTimeout(15000));
+                page.waitForTimeout(3000);
+                String back = page.locator("textarea[aria-label='Diagnosis']").inputValue();
+                boolean persisted = back.equals("Automation test diagnosis " + stamp);
+                return r((got.isEmpty() ? "No message shown" : shorten(got)) + " | after searching the MRN again, Diagnosis = '" + back + "'", persisted);
+            });
+
+            kase("EMR-25", "Verify Discharge Summary Follow Up Date", "Open Discharge Summary, choose the template, pick the Follow Up Date from the calendar",
+                    "The picked date is shown (nothing is saved)", () -> {
+                openDischarge();
+                page.locator("#se-tpl").selectOption(new com.microsoft.playwright.options.SelectOption().setLabel("Discharge Summary"));
+                page.locator("textarea[aria-label='Diagnosis']").waitFor(new Locator.WaitForOptions().setTimeout(15000));
+                java.time.LocalDate want = java.time.LocalDate.now().plusDays(7);
+                ui.pickDate("se-fu", want);
+                String shown = page.locator("#se-fu").inputValue();
+                String expect = want.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+                return r("Picked from the calendar: '" + shown + "' (expected " + expect + ")", shown.equals(expect));
+            });
+        }
+
+        addSummary("Result", "EMR checks finished; Medical/Family History was re-saved"
+                + (Boolean.parseBoolean(System.getProperty("emr.saveVitals", "true")) ? ", one vital record was added" : "")
+                + (Boolean.parseBoolean(System.getProperty("emr.saveCases", "true")) ? ", one case was created and edited, EMR and Discharge Summary were saved" : ""));
     }
 
-    /** Post-login trace; set while loginWithEnvironmentAccount() runs. */
-    private LoginTrace loginTrace;
+    private String lastCaseDiagnosis;
+    private String lastCaseDept;
+    private String lastCaseDoctor;
 
-    /** Branch flags and stored session config that decide whether hisdemo's login redirects (no values that identify the user). */
-    private static final String LOGIN_FLOW_JS = "() => { const host = document.querySelector('[ng-controller]'); let s = null;"
-            + " try { s = (window.angular && host) ? angular.element(host).scope() : null; } catch (e) {}"
-            + " const has = k => { try { return sessionStorage.getItem(k) !== null; } catch (e) { return 'n/a'; } };"
-            + " return { isLocationNotRequired: s ? String(s.isLocationnotReqiured) : 'no scope',"
-            + "   languageIdSet: !!(s && s.languageId !== undefined && s.languageId !== null),"
-            + "   languageOptions: s && s.drpLanguageList ? s.drpLanguageList.length : 0,"
-            + "   sessionAncillaryConfigStored: has('AncillaryConfigApp'), sessionConfigAppStored: has('ConfigApp'),"
-            + "   appVersion: String(window.__appVer || '') }; }";
-
-    private String loginFlowState() {
-        try { return String.valueOf(page.evaluate(LOGIN_FLOW_JS)); } catch (RuntimeException e) { return "unavailable (" + firstLine(e.getMessage()) + ")"; }
+    /** Selects the first department that has no case on this visit yet AND has at least one doctor; returns its name. */
+    private String freeDepartmentWithDoctor(Locator dialog) {
+        Object names = dialog.locator("select").first().evaluate("s => [...s.options].map(o => o.text.trim())");
+        java.util.List<?> list = names instanceof java.util.List<?> l ? l : java.util.List.of();
+        String used = " " + String.join(" ", caseRows().allInnerTexts()).replaceAll("\\s+", " ") + " ";
+        int tried = 0;
+        for (Object o : list) {
+            String t = String.valueOf(o);
+            if (t.isEmpty() || t.startsWith("-") || used.contains(" " + t + " ")) continue;
+            dialog.locator("select").first().selectOption(new com.microsoft.playwright.options.SelectOption().setLabel(t));
+            page.waitForTimeout(1800);        // the doctor list follows the department
+            Object n = dialog.locator("select").nth(1).evaluate("s => [...s.options].filter(o => o.text.trim() && !o.text.trim().startsWith('-')).length");
+            if (n instanceof Number num && num.intValue() > 0) return t;
+            if (++tried >= 12) break;
+        }
+        throw new IllegalStateException("No department without a case has a doctor (tried " + tried + ")");
     }
 
-    /**
-     * Records what happens on the login page from the moment the password box is left: every request (method, path
-     * with query, status — never a request body), the SHAPE of the auth / config answers (null, empty, keys — never
-     * their values), every console message and page error, and every main-frame navigation.
-     */
-    private static final class LoginTrace {
-        private static final Pattern KEY = Pattern.compile(
-                "/api/Auth/|/api/CommonDropdown/FetchAllLabelHeader|/api/UserDetailsModified|/Account/Login", Pattern.CASE_INSENSITIVE);
-        private final Page p;
-        private final long t0 = System.currentTimeMillis();
-        private final List<String> events = new ArrayList<>();
-        private final List<Response> keyResponses = new ArrayList<>();
-        private final Consumer<Response> onResp;
-        private final Consumer<Request> onFail;
-        private final Consumer<ConsoleMessage> onCons;
-        private final Consumer<String> onErr;
-        private final Consumer<com.microsoft.playwright.Frame> onNav;
-
-        LoginTrace(Page p) {
-            this.p = p;
-            onResp = r -> {
-                add(r.request().method() + " " + shortUrl(r.url()) + " -> " + r.status());
-                if (KEY.matcher(r.url()).find()) synchronized (keyResponses) { keyResponses.add(r); }
-            };
-            onFail = q -> add(q.method() + " " + shortUrl(q.url()) + " -> FAILED " + q.failure());
-            onCons = m -> add("console." + m.type() + ": " + clip(firstLine(m.text()), 200)
-                    + (m.location() == null || m.location().isEmpty() ? "" : " @" + shortUrl(m.location())));
-            onErr = e -> add("PAGE ERROR: " + clip(firstLine(e), 240));
-            onNav = f -> { if (f == p.mainFrame()) add("NAVIGATED " + f.url()); };
-            p.onResponse(onResp);
-            p.onRequestFailed(onFail);
-            p.onConsoleMessage(onCons);
-            p.onPageError(onErr);
-            p.onFrameNavigated(onNav);
+    /** A department of the New Case popup that has no case on this visit yet (so the case is not refused as a duplicate). */
+    private String freeDepartment(Locator dialog) {
+        Object names = dialog.locator("select").first().evaluate("s => [...s.options].map(o => o.text.trim())");
+        java.util.List<?> list = names instanceof java.util.List<?> l ? l : java.util.List.of();
+        String used = " " + String.join(" ", caseRows().allInnerTexts()).replaceAll("\\s+", " ") + " ";
+        for (Object o : list) {
+            String t = String.valueOf(o);
+            if (t.isEmpty() || t.startsWith("-")) continue;
+            if (!used.contains(" " + t + " ")) return t;
         }
-
-        private synchronized void add(String e) {
-            if (events.size() < 120) events.add("+" + (System.currentTimeMillis() - t0) + "ms " + e);
-        }
-
-        void stop() {
-            try { p.offResponse(onResp); p.offRequestFailed(onFail); p.offConsoleMessage(onCons); p.offPageError(onErr); p.offFrameNavigated(onNav); }
-            catch (RuntimeException ignore) { }
-        }
-
-        String summary() {
-            List<String> shapes = new ArrayList<>();
-            synchronized (keyResponses) {
-                for (Response r : keyResponses) shapes.add(r.request().method() + " " + shortUrl(r.url()) + " " + r.status() + " = " + bodyShape(r));
-            }
-            synchronized (this) {
-                return "POST-LOGIN TRACE (from leaving the password box): " + String.join(" | ", events)
-                        + "; AUTH/CONFIG RESPONSE SHAPES: " + (shapes.isEmpty() ? "none" : String.join(" | ", shapes));
-            }
-        }
-
-        /** null / empty / InvalidUser / LockedUser / array of N with keys / object keys - never the values. */
-        private static String bodyShape(Response r) {
-            String b;
-            try { b = r.text(); } catch (RuntimeException e) { return "body unavailable"; }
-            if (b == null) return "no body";
-            String t = b.trim();
-            if (t.isEmpty()) return "empty";
-            if (t.equals("null")) return "null";
-            if (t.equals("[]")) return "empty array";
-            if (t.contains("\"InvalidUser\"")) return "InvalidUser";
-            if (t.contains("\"LockedUser\"")) return "LockedUser";
-            if (!(t.startsWith("[") || t.startsWith("{"))) return "non-JSON (" + t.length() + " chars)";
-            java.util.LinkedHashSet<String> keys = new java.util.LinkedHashSet<>();
-            java.util.regex.Matcher m = Pattern.compile("\"([A-Za-z0-9_]+)\"\\s*:").matcher(t);
-            while (m.find() && keys.size() < 14) keys.add(m.group(1));
-            String count = t.startsWith("[") ? "array of ~" + (t.split("\\}\\s*,\\s*\\{", -1).length) : "object";
-            return count + " keys " + keys;
-        }
-
-        private static String shortUrl(String u) { return clip(u == null ? "" : u.replaceFirst("^https?://[^/]+", ""), 160); }
-
-        private static String clip(String s, int n) { return s == null ? "" : s.length() > n ? s.substring(0, n) + "..." : s; }
+        throw new IllegalStateException("Every department already has a case on this visit");
     }
 
-    private Map<String, Object> loginState() {
+    private static String stamp() { return java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HHmmss")); }
+
+    /** Rows of the Cases list on the EMR screen. */
+    private Locator caseRows() { return page.locator("main tr:has(input[aria-label='Select case'])"); }
+
+    /** The New Case / Case popup (the one with a Save button). */
+    private Locator caseDialog() { return page.locator("[role=dialog]:visible:has(button:text-is('Save'))").last(); }
+
+    /** Chooses the doctor of the case in the New Case / Case popup ("Doctor 194" when listed, else the first real one); returns the name. */
+    private String pickCaseDoctor(Locator dialog) {
+        Locator doc = dialog.locator("select").nth(1);
+        Object names = doc.evaluate("s => [...s.options].map(o => o.text.trim())");
+        java.util.List<?> list = names instanceof java.util.List<?> l ? l : java.util.List.of();
+        String pick = "";
+        for (Object o : list) if (String.valueOf(o).contains("Doctor 194")) { pick = String.valueOf(o); break; }
+        if (pick.isEmpty()) for (Object o : list) { String t = String.valueOf(o); if (!t.isEmpty() && !t.startsWith("-")) { pick = t; break; } }
+        if (pick.isEmpty()) throw new IllegalStateException("The case popup has no doctor to choose: " + list);
+        doc.selectOption(new com.microsoft.playwright.options.SelectOption().setLabel(pick));
+        page.waitForTimeout(500);
+        return pick;
+    }
+
+    /** From the EMR screen to the Discharge Summary entry screen of the ticked visit. */
+    private void openDischarge() {
+        ensurePatient();
+        selectVisit();
+        page.locator("main button:text-is('Discharge Summary')").first().click();
+        page.waitForURL("**/discharge-summary/**", new Page.WaitForURLOptions().setTimeout(15000));
+        page.locator("#se-tpl").waitFor(new Locator.WaitForOptions().setTimeout(15000));
+    }
+
+    // ---- functional helpers ------------------------------------------------------------------------------------------
+    /** Opens the Medical/Family History panel (the Edit button turns into Close). */
+    private void openHistory() {
+        Locator probe = page.locator("main label:has-text('Hypertension') input[type=checkbox]").first();
+        if (probe.count() == 0 || !probe.isVisible()) page.locator("main button:text-is('Edit')").first().click();
+        probe.waitFor(new Locator.WaitForOptions().setTimeout(10000));
+        // The patient's saved conditions are ticked a moment AFTER the panel opens; touching the boxes earlier is overwritten by that load.
+        page.waitForTimeout(3000);
+    }
+
+    /** Clicks the history panel's Save (the first Save on the screen) and returns the message shown. */
+    private String saveHistory() {
+        page.locator("main button:text-is('Save')").first().click();
+        ui.waitPopup("success", 8000);
+        String got = ui.popups();
+        closeDialog();
+        return got;
+    }
+
+    private boolean isSuccess(String message) {
+        String m = message.toLowerCase();
+        return (m.contains("success") || m.contains("saved") || m.contains("updated")) && !m.contains("fail") && !m.contains("error");
+    }
+
+    /** Edit on the Vitals section leads to the Vitals Details screen. */
+    private void openVitals() {
+        page.locator("main button:text-is('Edit')").last().click();
+        page.locator("input[aria-label='Systolic BP']").waitFor(new Locator.WaitForOptions().setTimeout(15000));
+    }
+
+    private Locator vitalsSave() { return page.locator("main button:text-is('Save')").last(); }
+
+    /** Clicks Search on the Vitals Details screen: the list only shows saved vitals after that. */
+    private void refreshVitals() {
+        page.locator("main button:text-is('Search')").first().click();
+        page.waitForTimeout(3000);
+    }
+
+    /** The number in "List of Vital Details N" (-1 when the heading is not found). */
+    private int vitalsCount() {
+        Matcher m = Pattern.compile("List of Vital Details\\s+(\\d+)").matcher(bodyText());
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    /** The checkbox of one condition in the Medical/Family History panel. */
+    private Locator historyBox(String label) {
+        return page.locator("main label:has-text('" + label + "') input[type=checkbox]").first();
+    }
+
+    // ---- case runner -----------------------------------------------------------------------------------------------
+    private static String[] r(String actual, boolean ok) { return new String[]{actual, ok ? "PASS" : "FAIL"}; }
+
+    private void kase(String id, String title, String steps, String expected, Supplier<String[]> body) {
+        String[] out;
         try {
-            Object o = page.evaluate(LOGIN_STATE_JS);
-            if (o instanceof Map) {
-                @SuppressWarnings("unchecked") Map<String, Object> m = (Map<String, Object>) o;
-                return m;
-            }
-        } catch (RuntimeException ignore) { /* page navigating */ }
-        return new LinkedHashMap<>();
+            out = body.get();
+        } catch (Exception e) {
+            String why = String.valueOf(e.getMessage()).replaceAll("\\s+", " ");
+            out = new String[]{"Error: " + (why.length() > 420 ? why.substring(0, 420) + "..." : why) + " | " + safePopups(), "FAIL"};
+        }
+        try { closeDialog(); } catch (Exception ignore) { }
+        step(page, id + " - " + title, steps, expected, out[0], out[1]);
     }
 
-    /** Fill the result with the login page's state (never the password), the server answers and new console errors. */
-    private LoginResult withLoginDiagnostics(LoginResult r, String locLookup, String loginPost, int consoleBefore) {
-        Map<String, Object> st = loginState();
-        StringBuilder d = new StringBuilder();
-        d.append("URL ").append(page.url());
-        d.append("; app error '").append(st.getOrDefault("loginError", "")).append("'");
-        String msgs = String.valueOf(st.getOrDefault("messages", ""));
-        if (!msgs.isEmpty()) d.append("; on-screen messages '").append(msgs).append("'");
-        if (!String.valueOf(st.getOrDefault("invalidUser", "")).isEmpty()) d.append("; InvalidUsername=").append(st.get("invalidUser"));
-        d.append("; Organization/Department options ").append(num(st.get("locations"))).append(" (selected '").append(st.getOrDefault("location", "")).append("')");
-        d.append("; cash counters ").append(num(st.get("cashCounters"))).append(" (selected '").append(st.getOrDefault("cashCounter", "")).append("')");
-        d.append("; login name box ").append(Boolean.TRUE.equals(st.get("userFilled")) ? "filled" : "EMPTY");
-        d.append(", password box ").append(Boolean.TRUE.equals(st.get("passwordFilled")) ? "filled" : "EMPTY");
-        d.append(", request in progress ").append(Boolean.TRUE.equals(st.get("loggingIn")));
-        d.append("; GetLoginLoc ").append(locLookup).append("; POST /Account/Login ").append(loginPost);
-        d.append("; LOGIN FLOW STATE ").append(loginFlowState());
-        if (loginTrace != null) d.append("; ").append(loginTrace.summary());
-        List<String> newConsole = new ArrayList<>(consoleErrors.keySet());
-        if (newConsole.size() > consoleBefore) d.append("; console errors during login: ").append(String.join(" | ", newConsole.subList(consoleBefore, newConsole.size())));
-        r.diagnostics = d.toString();
-        try { r.shot = page.screenshot(); } catch (RuntimeException ignore) { }
-        System.out.println("TelemedicineEMR login: " + r.reason + " | " + r.diagnostics);
-        return r;
+    // ---- screen helpers --------------------------------------------------------------------------------------------
+    private Locator mrnBox() { return page.locator("input[aria-label='MRN']"); }
+    private Locator searchBtn() { return page.locator("button[aria-label='Search']"); }
+
+    private void setMrn(String v) {
+        Locator k = mrnBox();
+        k.click();
+        k.press("Control+a");
+        if (v.isEmpty()) k.press("Delete"); else k.pressSequentially(v);
     }
 
-    /** InvalidUser / LockedUser marker from a GetLoginLoc answer (only the marker; the body is not kept). */
-    private static String accountMarker(Response res) {
+    private String bodyText() { return String.valueOf(page.evaluate("() => document.body.innerText.replace(/\\s+/g,' ')")); }
+
+    /** Name shown in the patient header, "" when no patient is loaded. */
+    private String patientName() {
+        Matcher m = Pattern.compile("Name\\s+(.+?)\\s+MRN\\s+" + Pattern.quote(MRN)).matcher(bodyText());
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    private String waitName(int ms) {
+        for (int i = 0; i < ms / 500; i++) {
+            String n = patientName();
+            if (!n.isEmpty()) return n;
+            page.waitForTimeout(500);
+        }
+        return "";
+    }
+
+    private String loadPatient() {
+        setMrn(MRN);
+        searchBtn().click();
+        return waitName(15000);
+    }
+
+    private boolean waitPopup(String part, int ms) { return ui.waitPopup(part, ms); }
+
+    private String safePopups() { try { return ui.popups(); } catch (Exception e) { return ""; } }
+
+    private static String shorten(String s) { return s.length() > 160 ? s.substring(0, 160) + "..." : s; }
+
+    private void openEmr() {
+        ui.openMenu("Telemedicine", ROUTE);
+        mrnBox().waitFor(new Locator.WaitForOptions().setTimeout(20000));
+    }
+
+    /** Leaves and re-enters the screen so the next case starts with an empty EMR. */
+    private void reopenEmr() {
+        ui.go("/telemedicine/appointments");
+        openEmr();
+    }
+
+    private void ensureEmr() {
+        closeDialog();
+        if (!page.url().contains(ROUTE) || !mrnBox().isVisible()) openEmr();
+    }
+
+    private void ensurePatient() {
+        ensureEmr();
+        if (patientName().isEmpty() && loadPatient().isEmpty()) throw new IllegalStateException("The test patient " + MRN + " could not be loaded");
+    }
+
+    private void selectVisit() {
+        Locator v = page.locator("input[aria-label='Select visit']");
+        if (v.count() == 0) throw new IllegalStateException("The patient has no visit row to tick");
+        v.first().evaluate("e => { if (!e.checked) e.click(); }");
+        page.waitForTimeout(800);
+    }
+
+    private void closeDialog() {
+        Locator d = page.locator("[role=dialog]:visible, [role=alertdialog]:visible").last();
+        if (d.count() == 0) return;
+        Locator c = d.locator("button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*(Close|Cancel|OK)\\s*$", Pattern.CASE_INSENSITIVE)));
+        // OK is only used for plain information boxes; the Video Meeting e-mail popup is closed with Cancel
+        Locator cancel = d.locator("button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*(Close|Cancel)\\s*$", Pattern.CASE_INSENSITIVE)));
+        // A dialog that saved successfully closes ITSELF a moment later: do not wait 30 s for a button that is already going away.
+        Locator.ClickOptions quick = new Locator.ClickOptions().setTimeout(4000);
         try {
-            String b = res.text();
-            if (b.contains("\"InvalidUser\"")) return " - server marked the account InvalidUser (wrong login name or password)";
-            if (b.contains("\"LockedUser\"")) return " - server marked the account LockedUser (locked)";
-            if (b.trim().equals("[]") || b.trim().equals("null")) return " - empty answer";
-            return " - location list returned";
-        } catch (RuntimeException e) { return ""; }
-    }
-
-    /** What the login POST answered, classified the way LoginController does (the body is not kept). */
-    private static String loginAnswer(Response res) {
-        try {
-            String b = res.text().trim();
-            if (b.isEmpty() || b.equals("null")) return " - no user returned (the app shows 'User Already Logged in.' - an active session for this account)";
-            if (b.contains("Expired")) return " - 'Expired' (trial period expired)";
-            return " - user details returned (accepted)";
-        } catch (RuntimeException e) { return ""; }
-    }
-
-    private static int num(Object o) { return o instanceof Number ? ((Number) o).intValue() : 0; }
-
-    // =============================================================================================================
-    //  Case plumbing
-    // =============================================================================================================
-
-    @FunctionalInterface private interface CaseBody { Outcome run(); }
-
-    private void runPatientCase(String id, String scenario, String steps, String expected, CaseBody body) {
-        if (!patientAvailable) {
-            recordCase(id, scenario, steps, expected, Outcome.blocked("Not run: " + patientBlockReason, "Prerequisite: EMR-04 must load the configured test patient"));
-            return;
+            if (cancel.count() > 0) cancel.first().click(quick);
+            else if (c.count() > 0 && !d.innerText().toLowerCase().contains("email")) c.first().click(quick);
+            else page.keyboard().press("Escape");
+        } catch (RuntimeException closedByItself) {
+            // the dialog went away while we were clicking: that is the result we wanted
         }
-        runCase(id, scenario, steps, expected, body);
-    }
-
-    private void runCase(String id, String scenario, String steps, String expected, CaseBody body) {
-        Outcome o;
-        try {
-            o = body.run();
-        } catch (Throwable e) {
-            byte[] shot = null;
-            try { shot = page.screenshot(); } catch (Exception ignore) { }
-            o = Outcome.fail("AUTOMATION ERROR (" + e.getClass().getSimpleName() + "): " + errorText(e),
-                    "The script stopped before its checks completed - this is not an application result").withShot(shot);
-            closeLeftoverDialogs();
-        }
-        recordCase(id, scenario, steps, expected, o);
-    }
-
-    private void recordCase(String id, String scenario, String steps, String expected, Outcome o) {
-        switch (o.status) {
-            case "PASS" -> casesPass++;
-            case "SKIPPED" -> casesSkipped++;
-            case "BLOCKED" -> casesBlocked++;
-            default -> casesFail++;
-        }
-        String actual = o.actual + (o.remarks == null || o.remarks.isBlank() ? "" : " — REMARKS: " + o.remarks);
-        String name = id + " - " + scenario;
-        if (o.shot != null) step(o.shot, name, steps, expected, actual, o.status);
-        else if ("BLOCKED".equals(o.status) || "SKIPPED".equals(o.status)) step((byte[]) null, name, steps, expected, actual, o.status);
-        else step(page, name, steps, expected, actual, o.status);
-    }
-
-    /** Open the screen through the menu and load the test patient by MRN. */
-    private void loadTestPatient() {
-        emr.openViaMenu(BASE);
-        loadPatientOnCurrentScreen();
-    }
-
-    private void loadPatientOnCurrentScreen() {
-        emr.typeMrn(MRN);
-        emr.clickSearch();
-        String name = emr.patientHeader().getOrDefault("name", "");
-        if (!name.equalsIgnoreCase(PATIENT))
-            throw new IllegalStateException("Test patient did not load (header name '" + name + "', messages " + emr.alerts() + ")");
-    }
-
-    private void blockAll(String why) {
-        for (String[] c : new String[][]{
-                {"EMR-01", "Verify EMR screen navigation"}, {"EMR-02", "Verify empty MRN validation"}, {"EMR-03", "Verify invalid MRN"},
-                {"EMR-04", "Verify valid MRN search"}, {"EMR-05", "Verify Find Patient popup"}, {"EMR-06", "Verify Enter key search"},
-                {"EMR-07", "Verify clinical sections visibility"}, {"EMR-08", "Verify Video Meeting button"}, {"EMR-09", "Verify View Case"},
-                {"EMR-10", "Verify Email To Refer Doctor"}, {"EMR-11", "Verify Discharge Summary (outpatient)"},
-                {"EMR-12a", "Verify navigation: ICU Management"}, {"EMR-12b", "Verify navigation: OT Room"},
-                {"EMR-12c", "Verify navigation: Bills"}, {"EMR-13", "Verify Print"}})
-            recordCase(c[0], c[1], "-", "-", Outcome.blocked("Not run", why));
-    }
-
-    private void closeLeftoverDialogs() {
-        try {
-            for (int i = 0; i < 3 && emr != null && emr.openDialogCount() > 0; i++) {
-                Locator close = page.locator(".modal.in button[data-dismiss='modal'], .modal.in button.close").first();
-                if (close.count() == 0) break;
-                close.click(new Locator.ClickOptions().setTimeout(3000));
-            }
-        } catch (Exception ignore) { }
-        try { for (Page p : new ArrayList<>(context().pages())) if (p != page) closeQuietly(p); } catch (Exception ignore) { }
-    }
-
-    // =============================================================================================================
-    //  Monitoring: network, console, dialogs, write guard
-    // =============================================================================================================
-
-    private final class Monitors {
-        final Consumer<ConsoleMessage> onConsole = m -> {
-            if ("error".equals(m.type())) {
-                String where = m.location() == null ? "" : m.location().replaceFirst("^https?://[^/]+", "");
-                countConsole(m.text() + (where.isEmpty() ? "" : " @ " + where));
-            }
-        };
-        final Consumer<String> onPageError = err -> countConsole("Uncaught: " + err);
-        final Consumer<Dialog> onDialog = d -> {
-            dialogsSeen.add(apiPhase + ": " + d.type() + " \"" + firstLine(d.message()) + "\" - dismissed");
-            try { d.dismiss(); } catch (Exception ignore) { }
-        };
-        final Consumer<Response> onResponse = api::onResponse;
-        final Consumer<Request> onFinished = api::onFinished;
-        final Consumer<Request> onFailed = api::onFailed;
-        final Consumer<Page> onNewPage = p -> p.onDialog(onDialog);
-        final Consumer<Route> guard = route -> {
-            String url = route.request().url();
-            if (BLOCK_WRITES && WRITE_CALL.matcher(url).find() && !FETCH_CALL.matcher(url).find()) {
-                blockedWrites.add(apiPhase + ": " + route.request().method() + " " + pathOf(url));
-                route.abort();
-            } else {
-                route.resume();
-            }
-        };
-
-        /** Abort /api/ write calls from here on (armed after login, so sign-in itself is never touched). */
-        void armWriteGuard() { context().route("**/api/**", guard); }
-
-        void remove() {
-            try { page.offConsoleMessage(onConsole); page.offPageError(onPageError); page.offDialog(onDialog); } catch (Exception ignore) { }
-            try { context().offResponse(onResponse); context().offRequestFinished(onFinished); context().offRequestFailed(onFailed); context().offPage(onNewPage); } catch (Exception ignore) { }
-            try { context().unroute("**/api/**", guard); } catch (Exception ignore) { }
-        }
-    }
-
-    private Monitors installMonitors() {
-        Monitors m = new Monitors();
-        page.onConsoleMessage(m.onConsole);
-        page.onPageError(m.onPageError);
-        page.onDialog(m.onDialog);
-        context().onResponse(m.onResponse);
-        context().onRequestFinished(m.onFinished);
-        context().onRequestFailed(m.onFailed);
-        context().onPage(m.onNewPage);
-        // Print safety: the browser runs with --kiosk-printing, so a real window.print() would go straight to the
-        // default printer. In this context it only records that it was called.
-        context().addInitScript("window.print = function () { window.__emrPrintCalled = true; };");
-        return m;
-    }
-
-    private synchronized void countConsole(String text) {
-        String key = firstLine(text);
-        if (key.length() > 300) key = key.substring(0, 300) + "...";
-        consoleErrors.merge(key, 1, Integer::sum);
-    }
-
-    /** Per-endpoint request statistics for one capture window (EMR-04's patient load). */
-    private static final class ApiMonitor {
-        private static final class Stat {
-            int count, failed; long totalMs; long maxMs; final Map<String, Integer> statuses = new TreeMap<>();
-        }
-        private final Map<String, Stat> stats = new TreeMap<>();
-        private final Map<Request, Integer> statusOf = new IdentityHashMap<>();
-        private final List<String> failures = new ArrayList<>();
-        private volatile boolean capturing = false;
-        private boolean hasData = false;
-        private int totalSeen = 0;
-        private long startedAt, stoppedAt;
-
-        synchronized void start() { stats.clear(); statusOf.clear(); failures.clear(); capturing = true; hasData = true; startedAt = System.currentTimeMillis(); }
-        synchronized void stop() { capturing = false; stoppedAt = System.currentTimeMillis(); }
-        synchronized boolean hasData() { return hasData; }
-        synchronized int totalSeen() { return totalSeen; }
-
-        synchronized void onResponse(Response r) {
-            if (!r.url().contains("/api/")) return;
-            totalSeen++;
-            if (!capturing) return;
-            statusOf.put(r.request(), r.status());
-        }
-
-        synchronized void onFinished(Request q) {
-            if (!capturing || !q.url().contains("/api/")) return;
-            Integer status = statusOf.remove(q);
-            add(q, status == null ? "?" : String.valueOf(status), status != null && status >= 400);
-        }
-
-        synchronized void onFailed(Request q) {
-            if (!q.url().contains("/api/")) return;
-            totalSeen++;
-            if (!capturing) return;
-            String why = q.failure() == null ? "failed" : q.failure();
-            add(q, "ERR(" + why + ")", true);
-        }
-
-        private void add(Request q, String status, boolean failed) {
-            Stat s = stats.computeIfAbsent(pathOf(q.url()), k -> new Stat());
-            s.count++;
-            s.statuses.merge(status, 1, Integer::sum);
-            long ms = 0;
-            try { Timing t = q.timing(); if (t != null && t.responseEnd > 0) ms = Math.round(t.responseEnd); } catch (Exception ignore) { }
-            s.totalMs += ms; s.maxMs = Math.max(s.maxMs, ms);
-            if (failed) { s.failed++; failures.add(pathOf(q.url()) + " -> " + status); }
-        }
-
-        synchronized String headline() {
-            int calls = stats.values().stream().mapToInt(x -> x.count).sum();
-            int failed = stats.values().stream().mapToInt(x -> x.failed).sum();
-            return "Patient load: " + calls + " API calls to " + stats.size() + " endpoints in " + (stoppedAt - startedAt) / 1000.0 + " s, "
-                    + failed + " failed; " + focus("FetchEMRHistory") + ", " + focus("CommonDropdown") + ", "
-                    + focus("InvestigationFetch") + ", " + focus("FetchEMRLocalExamination");
-        }
-
-        private String focus(String part) {
-            int n = 0; Map<String, Integer> st = new TreeMap<>();
-            for (Map.Entry<String, Stat> e : stats.entrySet()) if (e.getKey().contains(part)) {
-                n += e.getValue().count; e.getValue().statuses.forEach((k, v) -> st.merge(k, v, Integer::sum)); }
-            return part + " x" + n + (st.isEmpty() ? "" : " " + st);
-        }
-
-        synchronized List<String> failedSummary() { return new ArrayList<>(failures); }
-
-        synchronized List<String> duplicatesOver(int limit) {
-            List<String> out = new ArrayList<>();
-            stats.forEach((k, v) -> { if (v.count > limit) out.add(k + " x" + v.count); });
-            return out;
-        }
-
-        synchronized String tableHtml(int dupLimit) {
-            StringBuilder sb = new StringBuilder("<table><thead><tr><th>Endpoint</th><th>Calls</th><th>HTTP status</th><th>Avg ms</th>"
-                    + "<th>Max ms</th><th>Failed</th><th>Repeated</th></tr></thead><tbody>");
-            stats.entrySet().stream()
-                    .sorted((a, b) -> Integer.compare(b.getValue().count, a.getValue().count))
-                    .forEach(e -> {
-                        Stat s = e.getValue();
-                        String st = s.statuses.entrySet().stream().map(x -> x.getKey() + " x" + x.getValue()).reduce((a, b) -> a + ", " + b).orElse("");
-                        sb.append("<tr><td>").append(esc(e.getKey())).append("</td><td>").append(s.count).append("</td><td>").append(esc(st))
-                          .append("</td><td>").append(s.count == 0 ? 0 : s.totalMs / s.count).append("</td><td>").append(s.maxMs)
-                          .append("</td><td>").append(s.failed > 0 ? "<b>" + s.failed + "</b>" : "0")
-                          .append("</td><td>").append(s.count > dupLimit ? "<b>yes (&gt;" + dupLimit + ")</b>" : s.count > 1 ? "yes" : "no")
-                          .append("</td></tr>");
-                    });
-            return sb.append("</tbody></table>").toString();
-        }
-    }
-
-    // =============================================================================================================
-    //  Report
-    // =============================================================================================================
-
-    private void finishReport() {
-        int total = casesPass + casesFail + casesSkipped + casesBlocked;
-        addSummary("Test cases (EMR-xx)", total + " total / " + casesPass + " passed / " + casesFail + " failed / "
-                + casesSkipped + " skipped / " + casesBlocked + " blocked");
-        addSummary("Defects / observations reproduced", defectsSeen.isEmpty() ? "none" : String.join("; ", defectsSeen));
-        addSummary("Console errors", consoleErrors.values().stream().mapToInt(Integer::intValue).sum() + " (" + consoleErrors.size() + " distinct)");
-        addSummary("Write calls blocked by the safety net", blockedWrites.isEmpty() ? "none" : String.join("; ", blockedWrites));
-        addSummary("Browser dialogs", dialogsSeen.isEmpty() ? "none" : String.join("; ", dialogsSeen));
-
-        StringBuilder note = new StringBuilder();
-        note.append("<b>Read-only run.</b> No Save / OK / Send was pressed; dialogs were closed with Close / Cancel; window.print was stubbed")
-            .append(BLOCK_WRITES ? "; /api/ write calls were aborted by a safety net." : ".")
-            .append(" Each row is one test case; the Actual column ends with <i>REMARKS</i> (defect details / observations).");
-        note.append("<h2>API monitoring - patient load (EMR-04)</h2>");
-        note.append(api.hasData() ? "<p>" + esc(api.headline()) + "</p>" + api.tableHtml(DUP_LIMIT) : "<p>Not captured (EMR-04 did not run).</p>");
-        note.append("<h2>Console errors</h2>");
-        if (consoleErrors.isEmpty()) note.append("<p>None recorded.</p>");
-        else {
-            note.append("<table><thead><tr><th>Count</th><th>Message (first line)</th></tr></thead><tbody>");
-            consoleErrors.forEach((k, v) -> note.append("<tr><td>").append(v).append("</td><td>").append(esc(k)).append("</td></tr>"));
-            note.append("</tbody></table>");
-        }
-        meta("Telemedicine - EMR", "Telemedicine > EMR", note.toString());
-    }
-
-    // =============================================================================================================
-    //  Small helpers
-    // =============================================================================================================
-
-    private static boolean credentialsProvided() {
-        return notBlank(System.getProperty("devhis.user", System.getenv("DEVHIS_USER")))
-            && notBlank(System.getProperty("devhis.pass", System.getenv("DEVHIS_PASS")));
-    }
-
-    private static boolean notBlank(String s) { return s != null && !s.isBlank(); }
-
-    private static boolean isVisible(Locator l) {
-        try { return l.isVisible(); } catch (PlaywrightException e) { return false; }
-    }
-
-    private static String hashOf(String url) { int i = url.indexOf('#'); return i < 0 ? "" : url.substring(i); }
-
-    private static String pathOf(String url) {
-        String p = url.replaceFirst("^https?://[^/]+", "");
-        int q = p.indexOf('?');
-        return q < 0 ? p : p.substring(0, q);
-    }
-
-    private static String firstLine(String s) { return s == null ? "" : s.split("\\R", 2)[0].trim(); }
-
-    /**
-     * The useful text of an exception. Playwright for Java formats its errors as {@code Error {\n  message='...'\n  name=...},
-     * so the first line is only "Error {" - take the message= part (and the call log line after it, if any) instead.
-     */
-    private static String errorText(Throwable e) {
-        String m = e == null ? null : e.getMessage();
-        if (m == null || m.isBlank()) return e == null ? "" : e.getClass().getSimpleName();
-        java.util.regex.Matcher mm = Pattern.compile("message='([^\\n]*)").matcher(m);
-        String text = mm.find() ? mm.group(1).trim() : firstLine(m);
-        if (text.endsWith("'")) text = text.substring(0, text.length() - 1);
-        int callLog = m.indexOf("Call log:");
-        if (callLog >= 0) {
-            String[] lines = m.substring(callLog).split("\\R");
-            for (int i = 1; i < lines.length && i <= 3; i++) {
-                String l = lines[i].replaceAll("^[\\s-]+", "").trim();
-                if (l.equals("'") || l.startsWith("name=") || l.startsWith("stack=")) break;
-                if (!l.isEmpty()) text += " | " + l;
-            }
-        }
-        return text.length() > 600 ? text.substring(0, 600) + "..." : text;
-    }
-
-    private static String str(Object o) { return o == null ? "" : String.valueOf(o).trim(); }
-
-    private static String describeBlock(Object o) {
-        if (!(o instanceof Map)) return "n/a";
-        Map<?, ?> m = (Map<?, ?>) o;
-        return Boolean.TRUE.equals(m.get("present")) ? (Boolean.TRUE.equals(m.get("visible")) ? "present, visible" : "present, hidden") : "not present";
-    }
-
-    private static Object safeEval(Page p, String js) { try { return p.evaluate(js); } catch (Exception e) { return null; } }
-
-    private static byte[] screenshotOf(Page p) {
-        try { return p.screenshot(new Page.ScreenshotOptions().setTimeout(15000)); } catch (Exception e) { return null; }
-    }
-
-    private static void closeQuietly(Page p) { try { if (p != null && !p.isClosed()) p.close(); } catch (Exception ignore) { } }
-
-    private static String esc(String s) {
-        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
-
-    /** One case's result. */
-    private static final class Outcome {
-        final String status, actual, remarks;
-        byte[] shot;
-        private Outcome(String status, String actual, String remarks) { this.status = status; this.actual = actual; this.remarks = remarks; }
-        static Outcome pass(String a, String r)    { return new Outcome("PASS", a, r); }
-        static Outcome fail(String a, String r)    { return new Outcome("FAIL", a, r); }
-        static Outcome skipped(String a, String r) { return new Outcome("SKIPPED", a, r); }
-        static Outcome blocked(String a, String r) { return new Outcome("BLOCKED", a, r); }
-        Outcome withShot(byte[] png) { this.shot = png; return this; }
+        page.waitForTimeout(700);
     }
 }

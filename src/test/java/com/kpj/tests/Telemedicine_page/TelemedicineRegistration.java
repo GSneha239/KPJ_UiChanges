@@ -1,15 +1,19 @@
 package com.kpj.tests.Telemedicine_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.Op_page.RegistrationPage;
 import com.kpj.pages.Op_page.RegistrationPage.PatientProfile;
-import com.kpj.pages.Op_page.RegistrationPage.SaveOutcome;
-import com.kpj.pages.Telemedicine_page.TelemedicineRegistrationPage;
+import com.kpj.pages.Op_page.RegistrationPageUi;
 import com.microsoft.playwright.Page;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /**
- * Telemedicine &gt; <b>Registration</b> — the SAME form/flow as OP &gt; Registration (VisitScreen), reached via the
- * Telemedicine menu. Fill every section → Save → confirm → the Registration Report + Consent form open in new tabs.
+ * Telemedicine &gt; <b>OPD Registration</b> (/telemedicine/registration) on the redesigned nHIS UI.
+ * The screen has the same form ids as OP &gt; Registration, so it reuses {@link RegistrationPageUi}; only the entry point
+ * (Telemedicine menu &gt; OPD Registration) differs. Fill every section, add a Next of Kin, Save, then follow whatever the
+ * screen opens after the save (Consent Details popup, Registration Report tab, consent form).
  */
 public class TelemedicineRegistration extends DevHisBase {
 
@@ -25,111 +29,229 @@ public class TelemedicineRegistration extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Telemedicine - Registration", "Telemedicine > Registration",
-                "Telemedicine Registration (same as OP Registration, VisitScreen): fill every section, Save, confirm; the Registration Report + Consent form open in new tabs.");
+        try { flow(); } finally { searchUnknownNric(); }
+    }
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
+    /**
+     * Search patient box (top of the screen), run last because the search copies the searched NRIC into the form: the screen
+     * is cleared first, then an unknown NRIC must give "Patient Not Found" and leave the form empty.
+     */
+    private void searchUnknownNric() {
+        RegistrationPageUi reg = new RegistrationPageUi(page);
+        try {
+            try { for (Page pg : new java.util.ArrayList<>(page.context().pages())) if (pg != page && !pg.isClosed()) pg.close(); } catch (Exception ignore) { }
+            try { page.bringToFront(); } catch (Exception ignore) { }
+            try { reg.dismissPopups(); } catch (Exception ignore) { }
+            if (!page.url().contains("/telemedicine/registration")) return;   // the screen was never reached
+            try { reg.clearForm(); } catch (Exception e) { System.out.println("clearForm before search: " + String.valueOf(e.getMessage()).split("\\R")[0]); }
+            // A well-formed NRIC (valid birth date) that nobody is registered with; an invalid one only gives "Please Enter Valid NRIC".
+            String unknown = "771212" + "10" + (1000 + java.util.concurrent.ThreadLocalRandom.current().nextInt(9000));
+            String found = reg.searchPatient("NRIC", unknown);
+            boolean notFound = found.toLowerCase().contains("not found") && reg.value("rg-first").isEmpty();
+            step(page, "Search patient (unknown NRIC)", "Search patient by NRIC " + unknown, "'Patient Not Found' and the form stays empty",
+                    found.isEmpty() ? "No message shown" : found, notFound ? "PASS" : "FAIL");
+            try { reg.dismissPopups(); } catch (Exception ignore) { }
+        } catch (Exception e) {
+            String m = String.valueOf(e.getMessage()).replaceAll("\\s+", " ");
+            step(page, "Search patient (unknown NRIC)", "Search patient by an unknown NRIC", "'Patient Not Found' and the form stays empty",
+                    "Error: " + m.substring(0, Math.min(200, m.length())), "FAIL");
+        }
+    }
 
-        TelemedicineRegistrationPage reg = new TelemedicineRegistrationPage(page);
+    private void flow() {
+        meta("Telemedicine - Registration", "Telemedicine > OPD Registration (/telemedicine/registration)",
+                "&#9888; Creates 1 NEW (randomised) patient registration.");
+        RegistrationPageUi reg = new RegistrationPageUi(page);
         PatientProfile p = PatientProfile.random();
+        // The screen auto-loads an EXISTING patient as soon as the typed name matches one (Reg. Type flips to "Registered",
+        // NRIC/DOB get replaced). The random name pool repeats, so add a unique letters-only suffix to register a truly NEW patient.
+        java.util.Random rnd = new java.util.Random();
+        StringBuilder suffix = new StringBuilder();
+        for (int i = 0; i < 5; i++) suffix.append((char) ('a' + rnd.nextInt(26)));
+        p.fullName = p.fullName + " " + Character.toUpperCase(suffix.charAt(0)) + suffix.substring(1);
         System.out.println("Telemedicine Registration: " + p.patientLine());
 
-        // 1) Open Telemedicine > Registration (VisitScreen form) + master-data.
-        boolean masterLoaded = reg.open(BASE);
-        step(page, "Open Telemedicine > Registration", "Telemedicine > Registration (VisitScreen)",
-                "Registration form + dropdown master-data loaded",
-                masterLoaded ? "Registration page loaded (" + page.url() + ")" : "Form loaded but master-data NOT populated",
-                masterLoaded ? "PASS" : "FAIL");
-        if (!masterLoaded) { addSummary("Result", "FAILED — master-data not loaded"); return; }
+        reg.login(BASE, USER, PASS);
+        step("Login", USER + " login", "Signed in", "Logged in as " + USER, "PASS");
 
-        // 2) Patient Information
-        reg.fillPatientInformation(p);
-        step(page, "Fill Patient Information", "Title, NRIC, Name+Family, Nationality, Gender, DOB, Race, Religion, Marital, Blood, Income, TIN",
-                "All patient fields accepted", "Patient Information filled: " + p.patientLine(), "PASS");
+        // 1) Telemedicine > OPD Registration (the menu item was called "Registration" on the old UI)
+        reg.open("Telemedicine", "/telemedicine/registration");
+        boolean onScreen = page.url().contains("/telemedicine/registration");
+        step(page, "Open Telemedicine > Registration", "Side menu Telemedicine > OPD Registration",
+                "Empty registration form + dropdown master-data loaded",
+                onScreen ? "Registration page loaded (" + page.url() + ")" : "Unexpected page: " + page.url(),
+                onScreen ? "PASS" : "FAIL");
+        if (!onScreen) { addSummary("Result", "FAILED - Telemedicine registration page not opened"); return; }
 
-        // 3) Attachments
-        String attached = reg.attachDocuments(ATTACH);
-        step(page, "Attach Photo / Thumb / IC Card", "Attach an image for Photo, Thumbprint and IC Card",
-                "All three files attached", attached.isEmpty() ? "No file attached" : "Attached: " + attached,
-                attached.isEmpty() ? "FAIL" : "PASS");
+        // 2) Patient Information (+ photo)
+        reg.fillPatientInformation(p, ATTACH);
+        reg.scrollTo("reg-pi-h");
+        boolean nricOk = reg.value("rg-nric").equals(p.nric);
+        step(page, "Fill Patient Information", "Identification, name, NRIC, demographics, photo", "All patient fields accepted",
+                p.patientLine() + " | on screen: DOB=" + reg.value("rg-dob") + ", NRIC=" + reg.value("rg-nric"),
+                nricOk ? "PASS" : "FAIL");
+        if (!nricOk) { addSummary("Result", "FAILED - NRIC not accepted"); return; }
 
-        // 4) Correspondence
+        // 3) Correspondence
         reg.fillCorrespondence(p);
-        step(page, "Fill Correspondence Details", "House No, Street, Address, Postcode, Mobile, Phone, E-mail",
-                "Correspondence fields accepted", "Correspondence filled: " + p.correspondenceLine(), "PASS");
+        reg.scrollTo("reg-cd-h");
+        step(page, "Fill Correspondence Details", "Address, postcode, state, city, mobile, phone, e-mail", "Correspondence fields accepted",
+                p.correspondenceLine() + " | State=" + reg.selected("ra-st") + " | City=" + reg.selected("ra-city"), "PASS");
 
-        // 5) Other Details
+        // 4) Other Details
         reg.fillOtherDetails();
-        step(page, "Fill Other Details", "Language Preferred, Occupation, Employer",
-                "Other Details accepted", "Other Details filled", "PASS");
+        reg.scrollTo("reg-od-h");
+        step(page, "Fill Other Details", "Race, language, employer", "Other Details accepted", "Other Details filled", "PASS");
 
-        // 6) Next of Kin
-        boolean kinAdded = reg.addNextOfKin(p);
-        step(page, "Add Next of Kin", p.kinTitle + " " + p.kinName + " (" + p.kinRel + ") + Same As Patient Address -> Add",
-                "Kin row added to the grid",
-                kinAdded ? "Kin added: " + p.kinName + " (" + p.kinRel + ")" : "Kin not added yet — re-ensured before Save",
-                kinAdded ? "PASS" : "MANUAL");
+        // 5) Next of Kin
+        boolean kin = reg.addNextOfKin(p);
+        reg.scrollTo("reg-kin-h");
+        String kinPopups = kin ? "" : reg.popups();
+        String cityHint = "";
+        if (!kin && kinPopups.contains("City")) {
+            Object n = page.evaluate("() => { const s=document.getElementById('rk-city'); return s ? s.options.length - 1 : -1; }");
+            cityHint = " | DEFECT: NOK City is mandatory but the City dropdown has " + n + " option(s) for the selected State"
+                    + " (the postcode lookup returns a Country id that is not in the Country list, so no City can be chosen)";
+        }
+        step(page, "Add Next of Kin", p.kinLine() + " -> Add", "Kin row in the NOK/Guarantor grid",
+                kin ? reg.kinRowByHeader() : "Kin NOT in the grid. " + kinPopups + cityHint, kin ? "PASS" : "FAIL");
 
-        // 7) Payor = Self
-        boolean payorSelf = reg.selectPayorSelf();
-        step(page, "Fill Payor Information", "Select Payor = Self",
-                "Patient marked as self-pay", payorSelf ? "Payor = Self" : "Could not select Self payor",
-                payorSelf ? "PASS" : "FAIL");
+        // 6) Payor
+        boolean self = reg.payorText().toUpperCase().contains("SELFPAY");
+        reg.scrollTo("reg-payor-h");
+        step(page, "Payor Information", "Default payor", "Self-pay payor present",
+                self ? "SELFPAY / CASH CUSTOMER is on the payor grid" : "Self-pay payor missing", self ? "PASS" : "FAIL");
 
-        // 8) Visit Information
-        reg.fillVisitInformation();
-        step(page, "Fill Visit Information", "Patient Source External, Encounter Outpatient, Department + Doctor, Queue 1, Cash",
-                "Visit set", "Visit Information filled", "PASS");
+        // 7) Visit Information
+        String visit = reg.fillVisitInformation();
+        reg.scrollTo("rv-h");
+        boolean visitOk = !reg.selected("rv-dept").isEmpty() && !reg.selected("rv-doc").isEmpty() && !reg.selected("rv-vt").isEmpty();
+        step(page, "Fill Visit Information", "Outpatient, department, doctor, visit type, queue no.",
+                "Department, doctor and visit type hold a value", visit, visitOk ? "PASS" : "FAIL");
 
-        // 9) Save -> confirm
-        String blockMsg = reg.clickSaveAwaitConfirm(p);
-        step(page, "Click Save", "Click Save", "'Do You Want To Save' dialog",
-                blockMsg == null ? "Confirm dialog shown" : "Save blocked: " + blockMsg,
-                blockMsg == null ? "PASS" : "FAIL");
-        if (blockMsg != null) { addSummary("Result", "Save blocked: " + blockMsg); return; }
-
-        SaveOutcome save = reg.confirmSaveAndAwaitSuccess();
-        step(page, "Confirm Save", "Confirm the 'Do You Want To Save' dialog",
-                "Save confirmed (verified by the Consent modal / MRN report)",
-                save.toast == null || save.toast.isEmpty() ? "Save confirmed" : save.toast, "PASS");
-
-        // 10) Consent Details modal
-        if (reg.waitConsentDetailsModal()) {
-            step(page, "Consent Details modal (PDPA)", "After Save the in-app 'Consent Details' modal appears",
-                    "'PERSONAL DATA NOTICE & CONSENT' record is shown", "Consent Details modal shown", "PASS");
-            reg.closeConsentDetailsModal();
+        // 7b) Controls that do not depend on Save: Diagnosis picker, Visit Bill service add/delete, Cash/Credit mode.
+        try {
+            String icd = reg.searchDiagnosis("Typhoid");
+            reg.scrollTo("rv-h");
+            step(page, "Diagnosis search (ICD-10)", "Search ICD-10 'Typhoid', tick a result, OK", "Provisional ICD-10 diagnosis box is filled",
+                    icd.isEmpty() ? "ICD-10 box is empty" : "ICD-10 = " + icd, icd.isEmpty() ? "FAIL" : "PASS");
+        } catch (Exception e) {
+            step(page, "Diagnosis search (ICD-10)", "Search ICD-10 'Typhoid', tick a result, OK", "Provisional ICD-10 diagnosis box is filled",
+                    "Error: " + e.getMessage().split("\\R")[0], "FAIL");
+        }
+        try {
+            Object[] add = reg.addService("con");
+            reg.scrollTo("rv-bill-h");
+            boolean added = (Integer) add[2] == (Integer) add[1] + 1;
+            step(page, "Visit Bill - add service", "Search a service, pick it, Add", "Service count goes up by 1",
+                    "Service " + add[0] + ": " + add[1] + " -> " + add[2] + " service(s)", added ? "PASS" : "FAIL");
+            if (added) {
+                int after = reg.deleteService(String.valueOf(add[0]));
+                step(page, "Visit Bill - delete service", "Delete the service just added", "Service count back to " + add[1],
+                        add[0] + " deleted: " + add[2] + " -> " + after + " service(s)", after == (Integer) add[1] ? "PASS" : "FAIL");
+            }
+        } catch (Exception e) {
+            step(page, "Visit Bill - add service", "Search a service, pick it, Add", "Service count goes up by 1",
+                    "Error: " + e.getMessage().split("\\R")[0], "FAIL");
+        }
+        try {
+            String cash = reg.paymentMode("Cash");
+            String credit = reg.paymentMode("Credit");   // back to the screen's default
+            boolean ok = cash.equals("Cash=true") && credit.equals("Credit=true");
+            step(page, "Registration mode - Cash / Credit", "Switch the payment mode to Cash, then back to Credit", "Each radio becomes selected",
+                    cash + ", " + credit, ok ? "PASS" : "FAIL");
+        } catch (Exception e) {
+            step(page, "Registration mode - Cash / Credit", "Switch the payment mode to Cash, then back to Credit", "Each radio becomes selected",
+                    "Error: " + e.getMessage().split("\\R")[0], "FAIL");
         }
 
-        // 11) Registration Report tab (report generates in new tab)
-        Page regReport = reg.findTab("RegistrationReport");
-        boolean reportOpened = regReport != null;
-        if (reportOpened) {
-            byte[] regPng = reg.captureReportTab(regReport);
-            step(regPng, "Registration Report tab (new tab)", "Save auto-opens the Registration Report",
-                    "The report shows the new MRN", "Registration Report opened: " + regReport.url(), "PASS");
+        // 7c) Popups and buttons that only read: Find Patient, ICD-11 picker, Future Orders (needs a saved patient).
+        try {
+            String fp = reg.peekPopup("Find Patient");
+            step(page, "Find Patient popup", "Click Find Patient", "Patient Search popup opens", fp.isEmpty() ? "No popup" : fp.substring(0, Math.min(120, fp.length())),
+                    fp.contains("Patient Search") ? "PASS" : "FAIL");
+        } catch (Exception e) {
+            step(page, "Find Patient popup", "Click Find Patient", "Patient Search popup opens", "Error: " + e.getMessage().split("\\R")[0], "FAIL");
+        }
+        try {
+            String icd11 = reg.peekPopup("Search ICD-11 diagnosis");
+            step(page, "ICD-11 picker popup", "Click the ICD-11 search button", "ICD-11 Provisional Diagnosis popup opens",
+                    icd11.isEmpty() ? "No popup" : icd11.substring(0, Math.min(120, icd11.length())), icd11.contains("ICD-11") ? "PASS" : "FAIL");
+        } catch (Exception e) {
+            step(page, "ICD-11 picker popup", "Click the ICD-11 search button", "ICD-11 Provisional Diagnosis popup opens", "Error: " + e.getMessage().split("\\R")[0], "FAIL");
+        }
+        boolean future = reg.buttonEnabled("Future Orders");
+        step(page, "Future Orders button", "Look at Future Orders for a patient that is not saved yet", "Disabled (a new patient has no future orders)",
+                future ? "Enabled" : "Disabled", future ? "FAIL" : "PASS");
+
+        // The new screen keeps counting the NOK entry form (emptied by "Add") as incomplete although the kin is in the grid.
+        String missing = reg.missingFields();
+        boolean onlyBlankKinForm = kin && missing.matches(".*\\((?:(?:auto-kin-title|rk-[a-z0-9]+)(?:, )?)+\\)$");
+        step(page, "Required fields", "Screen's own required-field counter", "Nothing missing",
+                missing.isEmpty() ? "No required field missing"
+                        : onlyBlankKinForm ? "UI observation: the blank NOK entry form is still counted after the kin was added - " + missing : missing,
+                missing.isEmpty() ? "PASS" : onlyBlankKinForm ? "MANUAL" : "FAIL");
+
+        // 8) Save -> confirm
+        reg.clickSave();
+        boolean asked = reg.popups().contains("Do you want to Save");
+        step(page, "Click Save", "Click Save", "'Do you want to Save?' confirmation", reg.popups(), asked ? "PASS" : "FAIL");
+        if (!asked) { addSummary("Result", "Save blocked: " + reg.popups()); return; }
+        reg.confirmSave();
+        Matcher mrn = Pattern.compile("Saved: MRN (\\d+)").matcher("");
+        for (int i = 0; i < 60 && !mrn.reset(reg.popups()).find(); i++) page.waitForTimeout(500);
+        boolean saved = mrn.reset(reg.popups()).find();
+        step(page, "Confirm Save", "Press Save on 'Do you want to Save?'", "Patient saved with a new MRN",
+                saved ? "Saved: MRN " + mrn.group(1) : "No 'Saved: MRN' message - " + reg.popups(), saved ? "PASS" : "FAIL");
+        if (!saved) { addSummary("Result", "Not saved"); return; }
+        addSummary("MRN", mrn.group(1));
+
+        // 9) Consent Details popup
+        boolean consent = reg.waitDialog(20000) && reg.dialog().innerText().contains("Consent Details");
+        step(page, "Consent Details popup", "After Save the 'Consent Details' popup appears", "Popup for the saved patient",
+                consent ? "Consent Details popup shown" : "Popup did not appear", consent ? "PASS" : "FAIL");
+
+        // 10) Registration Report tab
+        RegistrationPage old = new RegistrationPage(page);
+        Page report = null;
+        for (int i = 0; i < 40 && (report = old.findTab("RegistrationReport")) == null; i++) page.waitForTimeout(500);
+        if (report == null) {
+            step(page, "Registration Report tab", "Save auto-opens the Registration Report", "Report opens", "Report tab did NOT open", "FAIL");
         } else {
-            step(page, "Registration Report tab (new tab)", "Save auto-opens the Registration Report",
-                    "The report opens in a new tab", "No Registration Report tab opened", "FAIL");
+            report.waitForTimeout(3000);
+            String broken = old.describeIfBrokenPage(report);
+            step(old.captureReportTab(report), "Registration Report tab", "Save auto-opens the Registration Report", "Report opens",
+                    broken.isEmpty() ? "Report opened: " + report.url() : "Failed to load - " + broken, broken.isEmpty() ? "PASS" : "FAIL");
         }
+        if (!consent) { addSummary("Result", report != null ? "Registered; consent popup missing" : "Registered; no report"); return; }
 
-        // 12) Patient Registration Form consent (auto-opened)
-        Page patientForm = reg.findTab("TH_EF_293");
-        if (patientForm == null) patientForm = reg.findConsentFormTab();
-        if (patientForm != null) {
-            boolean consentSubmitted = reg.submitPatientForm(patientForm);
-            byte[] formPng = reg.captureFullForm(patientForm);
-            step(formPng, "Patient Registration Form (submitted)", "Submit -> confirm 'Yes'; capture the full form",
-                    "'Form Submitted Successfully' — full form",
-                    consentSubmitted ? "Form Submitted Successfully (" + patientForm.url() + ")" : "Consent submit not confirmed",
-                    consentSubmitted ? "PASS" : "FAIL");
+        // 11) Consent form: the popup is locked to the PDPA notice; Save opens the form in the document application.
+        step(page, "Consent form in popup", "The popup names the form", "PERSONAL DATA NOTICE & CONSENT",
+                reg.dialog().innerText().replaceAll("\\s+", " "), "MANUAL");
+        Page form = null;
+        try {
+            form = page.context().waitForPage(new com.microsoft.playwright.BrowserContext.WaitForPageOptions().setTimeout(30000),
+                    () -> reg.dialog().locator("button:has-text('Save')").click());
+        } catch (Exception e) {
+            System.out.println("No consent form tab: " + e.getMessage().split("\\R")[0] + " | " + reg.popups());
         }
+        if (form == null) {
+            step(page, "Consent form tab", "Press Save on Consent Details", "Form opens in the document application",
+                    "No form tab opened. " + reg.popups(), "FAIL");
+            addSummary("Result", "Registered MRN " + mrn.group(1) + "; consent form not opened");
+            return;
+        }
+        form.waitForLoadState();
+        form.waitForTimeout(6000);
+        System.out.println("FORM: " + form.url());
+        boolean submitted = old.submitPatientForm(form);
+        step(old.captureFullForm(form), "Consent form tab", "Consent Details -> Save -> Submit", "Form opens and is submitted",
+                submitted ? "Form Submitted Successfully" : "Form tab opened but submit was not confirmed. " + old.lastPatientFormLoadError,
+                submitted ? "PASS" : "FAIL");
 
         try { for (Page pg : new java.util.ArrayList<>(page.context().pages())) if (pg != page && !pg.isClosed()) pg.close(); } catch (Exception ignore) { }
         try { page.bringToFront(); } catch (Exception ignore) { }
-
-        addSummary("Registered", p.patientLine() + " | " + (save.toast == null || save.toast.isEmpty() ? "saved" : save.toast));
-        addSummary("Result", reportOpened ? "Registered; report opened" : "Not confirmed");
+        addSummary("Registered", p.patientLine() + " | MRN " + mrn.group(1));
+        addSummary("Result", report != null ? "Registered; report opened" : "Registered; report not opened");
     }
 }

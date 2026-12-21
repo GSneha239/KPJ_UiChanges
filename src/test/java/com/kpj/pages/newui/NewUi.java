@@ -24,6 +24,51 @@ public class NewUi {
         page.waitForTimeout(3500);
     }
 
+    /** Opens a screen the way a user does: expand the side-menu group, click the link. Falls back to {@link #go} if the link is missing. */
+    public void openMenu(String group, String href) {
+        try {
+            if (page.locator("a[href='" + href + "']:visible").count() == 0)
+                page.locator("button:has-text('" + group + "')").filter(new Locator.FilterOptions().setHasText(group)).first().click();
+            page.locator("a[href='" + href + "']").first().click();
+            page.waitForTimeout(3500);
+        } catch (Exception e) {
+            System.out.println("openMenu " + group + " -> " + href + " failed (" + String.valueOf(e.getMessage()).split("\\R")[0] + "); opening by route");
+            go(href);
+        }
+    }
+
+    /**
+     * Chooses a date with the calendar popup - dates are never typed. Opens the popup from the field, steps the month with
+     * the Previous/Next Month buttons and clicks the (enabled, in-month) day cell.
+     */
+    public void pickDate(String id, java.time.LocalDate target) {
+        page.locator("#" + id).scrollIntoViewIfNeeded();
+        page.locator("#" + id).click();
+        Locator panel = page.locator(".p-datepicker-panel:visible").last();
+        panel.waitFor(new Locator.WaitForOptions().setTimeout(8000));
+        for (int i = 0; i < 36; i++) {
+            java.time.YearMonth shown = java.time.YearMonth.of(
+                    Integer.parseInt(panel.locator(".p-datepicker-select-year").innerText().trim()),
+                    monthNo(panel.locator(".p-datepicker-select-month").innerText().trim()));
+            int diff = java.time.YearMonth.from(target).compareTo(shown);
+            if (diff == 0) break;
+            panel.locator("button[aria-label='" + (diff > 0 ? "Next Month" : "Previous Month") + "']").click();
+            page.waitForTimeout(250);
+        }
+        Locator day = panel.locator("td.p-datepicker-day-cell:not(.p-datepicker-other-month) span.p-datepicker-day:not(.p-disabled)")
+                .filter(new Locator.FilterOptions().setHasText(java.util.regex.Pattern.compile("^\\s*" + target.getDayOfMonth() + "\\s*$")));
+        if (day.count() == 0) throw new IllegalStateException("Day " + target + " is not selectable in the calendar popup");
+        day.first().click();
+        page.waitForTimeout(500);
+    }
+
+    private static int monthNo(String name) {
+        for (java.time.Month m : java.time.Month.values())
+            if (m.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH).equalsIgnoreCase(name)
+                    || m.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH).equalsIgnoreCase(name)) return m.getValue();
+        throw new IllegalStateException("Unknown month in the calendar header: " + name);
+    }
+
     public void type(String id, String value) {
         Locator f = page.locator("#" + id);
         f.click();
@@ -62,7 +107,11 @@ public class NewUi {
         openDropdown(id);
         Locator o = options().filter(new Locator.FilterOptions().setHasText(
                 java.util.regex.Pattern.compile("^\\s*" + text.replaceAll("([^A-Za-z0-9 ])", "\\\\$1") + "\\s*$", java.util.regex.Pattern.CASE_INSENSITIVE)));
-        if (o.count() == 0) throw new IllegalStateException("No option '" + text + "' in #" + id + ": " + options().allInnerTexts().stream().limit(20).toList());
+        if (o.count() == 0) {
+            String all = options().allInnerTexts().stream().limit(20).toList().toString();
+            closeDropdown();
+            throw new IllegalStateException("No option '" + text + "' in #" + id + ": " + all);
+        }
         o.first().click();
         page.waitForTimeout(700);
     }
