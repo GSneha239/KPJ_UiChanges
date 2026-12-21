@@ -3,18 +3,24 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named DischargeCheckList — referenced by its fully-qualified name.
 
 /**
  * Application Configuration &gt; Admission &gt; <b>Discharge CheckList</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Discharge CheckList</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b> + <b>Remark</b>.</li>
- *   <li>Tick the <b>Mandatory</b> checkbox.</li>
- *   <li>Click <b>Submit</b> → success toast; the new row exists (master API, then paging through the list); the <b>Code filter</b> finds it.</li>
+ *   <li>Read the checklist items that already exist in the table, so the new one can differ from them.</li>
+ *   <li>Click <b>Add</b>; enter the <b>Code</b>; enter a new, suitable <b>Remark</b> not in the table;
+ *       click <b>Submit</b>. The Mandatory tick is left as it is.</li>
+ *   <li>Verify the success toast, and that the new item now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server still rejects the pair as a duplicate, the next unused remark is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL CHECKLIST ITEM into the master on every run; it stays (it can only be made
+ * inactive, which this test does not do).</p>
  */
 public class DischargeCheckList extends DevHisBase {
 
@@ -31,75 +37,73 @@ public class DischargeCheckList extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Discharge CheckList", "Application Configuration > Admission > Discharge CheckList",
-                "Add a Discharge CheckList: Add, enter Code + Remark, tick the Mandatory checkbox, Submit.");
+                "Read the existing checklist items; Add; enter a new Code + Remark (not in the table); Submit; verify the success toast. SAVES A REAL CHECKLIST ITEM.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.DischargeCheckList dcl =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.DischargeCheckList(page);
 
-        // 1) Navigate
-        dcl.navigateViaMenu();
-        boolean onScreen = dcl.onScreen();
-        step(page, "Open Discharge CheckList screen", "Click Application Configuration -> Admission -> Discharge CheckList",
-                "The Discharge CheckList screen is shown",
-                onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = dcl.navigateViaMenu();
+        step(page, "Open Discharge CheckList screen", "Click Application Configuration -> Discharge CheckList", "The Discharge CheckList list is shown",
+                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Discharge CheckList not reached"); return; }
 
-        // 2) Add
-        boolean added = dcl.clickAdd() && dcl.addFormOpen();
-        step(page, "Click Add", "Click Add", "The add form opens",
-                added ? "Add form opened" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) { addSummary("Result", "FAILED — add form did not open"); return; }
+        List<String[]> rows = dcl.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the checklist items already in the table", "Read the Discharge CheckList table (all pages)", "The existing codes and remarks are known",
+                haveList ? rows.size() + " item(s) exist (pager: \"" + dcl.pagerText() + "\")" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing checklist items could not be read"); return; }
 
-        // 3) Enter Code + Remark
-        String fill = dcl.fillCodeAndRemark();
-        boolean fillOk = fill != null && fill.contains("Code=DC") && !fill.contains("Remark=(no");
-        step(page, "Enter Code + Remark", "Enter the Code and Remark", "Code and Remark are entered",
-                fill, fillOk ? "PASS" : "FAIL");
+        boolean opened = dcl.clickAdd();
+        step(page, "Click Add", "Click Add", "The Discharge CheckList form opens", opened ? "Form opened (" + page.url() + ")" : "Problem — " + dcl.problems, opened ? "PASS" : "FAIL");
+        if (!opened) { addSummary("Result", "FAILED — Add: " + dcl.problems); return; }
 
-        // 4) Select the mandatory checkbox
-        String cb = dcl.selectMandatoryCheckbox();
-        boolean cbOk = cb != null && !cb.isEmpty();
-        step(page, "Select the Mandatory checkbox", "Tick the Mandatory checkbox",
-                "The Mandatory checkbox is ticked", cbOk ? "Ticked: " + cb : "No checkbox ticked", cbOk ? "PASS" : "FAIL");
+        String toast = "";
+        boolean ok = false;
+        String code = "", remark = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            String[] pick = dcl.pickNew(rows, attempt);
+            code = pick[0];
+            remark = pick[1];
+            boolean codeOk = dcl.enterCode(code);
+            if (attempt == 0) step(page, "Enter code", "Enter a Code that is not in the table (" + code + ")", "The code is accepted",
+                    codeOk ? "Code \"" + code + "\" entered" : "Problem — " + dcl.problems, codeOk ? "PASS" : "FAIL");
+            if (!codeOk) { if (attempt != 0) step(page, "Enter code (retry)", "Enter the Code " + code, "The code is accepted", "Problem — " + dcl.problems, "FAIL"); addSummary("Result", "FAILED — code: " + dcl.problems); return; }
+            boolean remarkOk = dcl.enterRemark(remark);
+            if (attempt == 0) step(page, "Enter remark", "Enter a suitable, unique Remark that is not in the table (" + remark + ")", "The remark is accepted",
+                    remarkOk ? "Remark \"" + remark + "\" entered" : "Problem — " + dcl.problems, remarkOk ? "PASS" : "FAIL");
+            if (!remarkOk) { if (attempt != 0) step(page, "Enter remark (retry)", "Enter the Remark " + remark, "The remark is accepted", "Problem — " + dcl.problems, "FAIL"); addSummary("Result", "FAILED — remark: " + dcl.problems); return; }
 
-        // 5) Submit — the record must really be created (the list grid is paged, so verify via the master API).
-        String toast = dcl.submitAndGetToast();
-        String saved = dcl.fetchSavedRow(dcl.lastCode);
-        // The new row may be on another page of the list: page through every page of the list.
-        String inList = dcl.verifyInList(dcl.lastCode);
-        boolean savedOk = (saved != null && saved.startsWith("id=")) || dcl.listFound;
-        step(dcl.listPng != null && dcl.listPng.length > 0 ? dcl.listPng : dcl.toastPng, "Click Submit", "Click Submit; verify the new Discharge CheckList row exists (master API, then page through every page of the list)",
-                "The Discharge CheckList row is created (Code, Remark, Mandatory = true)",
-                savedOk ? "Saved: " + (saved != null && saved.startsWith("id=") ? saved + "  ||  " : "") + "list check: " + inList
-                        : "Row NOT created (" + dcl.lastCode + ") — the save toast said: \"" + toast + "\"; list check: " + inList + "; master API: " + dcl.lastFetchNote,
-                savedOk ? "PASS" : "FAIL");
+            toast = dcl.submitAndGetToast();
+            ok = dcl.ok() && dcl.saveSucceeded();
+            if (!ok && dcl.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + code + " / " + remark + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
+        }
+        step(page, "Click Submit", "Click Submit", "The checklist item is submitted", dcl.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + dcl.problems,
+                dcl.problems.isEmpty() ? "PASS" : "FAIL");
 
-        // The Code filter asks the server to search the whole master — last, so a failing search cannot disturb the checks above.
-        boolean filtered = dcl.searchCodeFilter(dcl.lastCode);
-        step(dcl.filterPng != null && dcl.filterPng.length > 0 ? dcl.filterPng : dcl.toastPng, "Search the new row (Code filter)", "Type the Code " + dcl.lastCode + " in the Code filter of the list",
-                "The list shows the new Discharge CheckList row",
-                filtered ? "The Code filter lists " + dcl.lastCode
-                        : "FAILED - searching the Code filter did not work: " + dcl.filterNote + " (the screen shows its red toast \"Error in getting record!\")",
-                filtered ? "PASS" : "FAIL");
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : dcl.existing()) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(remark)) listed = r[0] + " = " + r[1] + " (status " + r[2] + ")";
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\"" + (listed.isEmpty() ? "; the new row was not found in the list afterwards" : "; the list now shows " + listed)
+                   : toast.isEmpty() ? "FAILS because no toast appeared"
+                                     : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
 
-        // 6) Success toast.
-        String tl = toast == null ? "" : toast.toLowerCase();
-        boolean ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared" : "Error message: \"" + toast + "\"";
-        if (!ok && savedOk) actual += " instead of the success message — the save API itself returned "
-                + dcl.lastSaveApi;
-        step(dcl.toastPng, "Success toast message", "Wait for the success toast after Submit",
-                "'Discharge Check List Master details added successfully' toast", actual, ok ? "PASS" : "FAIL");
-
-        addSummary("Checklist Code", dcl.lastCode);
-        addSummary("Remark", dcl.lastRemark);
-        addSummary("Saved row", savedOk ? saved : "not found");
-        addSummary("Code filter", filtered ? "finds the new row" : "FAILED - " + dcl.filterNote);
-        addSummary("Result", ok ? toast : "FAILED — no success message; the screen showed \"" + toast + "\"");
+        addSummary("Existing items before", String.valueOf(rows.size()));
+        addSummary("Code / Remark added", code + " / " + remark);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

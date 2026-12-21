@@ -15,7 +15,9 @@ public class LoginPage extends BasePage {
 
     // ---- locators --------------------------------------------------------
 
-    private String loginNameInput()     { return "input[placeholder='Login Name']"; }
+    // Matches both the old UI ("Login Name") and the redesigned UI ("Enter your login name"), confirmed
+    // live on nhistestl2.sancyberhad.com, Dec 2026 — the redesign changed the placeholder text wholesale.
+    private String loginNameInput()     { return "input[placeholder='Login Name'], input[placeholder='Enter your login name']"; }
     private String passwordInput()      { return "input[type='password']"; }
     private String loginButton()         { return "button[type='submit'], button:has-text('Login')"; }
     private String counterSelect()      { return "select"; }
@@ -294,8 +296,13 @@ public class LoginPage extends BasePage {
         long end = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < end) {
             if (isLoginFormVisible()) return true;
-            // Authenticated shell: the app is on a hash route and no longer under /Account.
-            if (!page.url().toLowerCase().contains("/account")) return false;
+            // Authenticated shell: not on a login path. Confirmed live the redesigned UI serves its login
+            // screen at "/login" (not "/Account") - checking for "/account" alone made this always true on
+            // that URL, so every login() call believed it was "already authenticated" from its very first
+            // check and skipped entering credentials entirely, leaving the test stuck, unauthenticated, on
+            // the real login page for the rest of the run.
+            String path = page.url().toLowerCase();
+            if (!path.contains("/account") && !path.contains("/login")) return false;
             page.waitForTimeout(300);
         }
         return isLoginFormVisible();

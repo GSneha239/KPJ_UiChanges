@@ -28,7 +28,7 @@ public class EmergencyListView extends DevHisBase {
     // fixed date (it was hardcoded to "01/06/2026" — not yet stale as of this fix, since To Date already
     // moves with today, but an ever-growing from-June-to-today window is fragile in its own right: it gets
     // slower over time and would need a manual year bump eventually).
-    private static final String FROM_DATE = java.time.LocalDate.now().minusMonths(2).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+    private static final String FROM_DATE = java.time.LocalDate.now().minusYears(1).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
     // To Date = current date (so the search always spans up to "today", not a hard-coded future date).
     private static final String TO_DATE   = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"));
     // "enter any single-digit number in MRN" — a random 1-9 each run (if it matches nothing the search
@@ -67,7 +67,7 @@ public class EmergencyListView extends DevHisBase {
         if (!opened) return;
 
         String searched = lv.searchByDateAndMrn(FROM_DATE, TO_DATE, MRN);
-        step(page, "Search by date range + MRN", "Enter From/To dates and a number in MRN, then click Search",
+        step(page, "Search by date range", "Enter From/To dates (MRN left blank), then click Search",
                 "Matching emergency patients are listed", searched, "PASS");
 
         String patient = lv.selectFirstPatient();

@@ -106,6 +106,6 @@ public class Emergency_Admission extends DevHisBase {
         }
         page.bringToFront();
 
-        addSummary("Application URL", BASE + "/#/EmergencyAdmission");
+        addSummary("Application URL", BASE + com.kpj.pages.Emergency_page.Emergency_Admission.PATH);
     }
 }

@@ -3,17 +3,25 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named BedSideAmenities — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Admission &gt; <b>Bed Side Amenities</b>.
+ * Application Configuration &gt; Admission &gt; <b>Bed Side Amenities</b> (the menu item itself is now
+ * named "Bed Side Attachments" in the redesigned UI, but the screen is still Bed Side Amenities).
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Bed Side Amenities</b>.</li>
- *   <li>Enter <b>Code</b> + <b>Remark</b>.</li>
- *   <li>Tick any one record in the table.</li>
- *   <li>Click <b>Submit</b> → success toast.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Enter a new, unique <b>Code</b> + <b>Description</b> directly on the list page (there is no
+ *       separate Add form on this redesigned screen).</li>
+ *   <li>Click <b>Submit</b>; verify the success toast and that the row now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server rejects the pair as a duplicate, the next unused description is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL AMENITY into the master on every run; it stays (it can only be made inactive, which
+ * this test does not do).</p>
  */
 public class BedSideAmenities extends DevHisBase {
 
@@ -30,51 +38,61 @@ public class BedSideAmenities extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Bed Side Amenities", "Application Configuration > Admission > Bed Side Amenities",
-                "Add a Bed Side Amenity: enter Code + Remark, tick a record in the table, Submit.");
+                "Read the existing amenities; enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL AMENITY.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.BedSideAmenities bsa =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.BedSideAmenities(page);
 
-        // 1) Navigate, then WAIT for the screen to finish loading. Filling while the app still shows the previous
-        //    screen ("TRANSFER") with a blank form lets the later re-render wipe the values — the step screenshot
-        //    then shows an empty form even though the write "succeeded".
-        bsa.navigateViaMenu();
-        boolean onScreen = bsa.onScreen() && bsa.waitForScreenReady();
-        step(page, "Open Bed Side Amenities screen", "Click Application Configuration -> Bed Side Amenities; wait for the screen to load",
-                "The Bed Side Amenities screen is shown (Form Name resolved, grid loaded)",
-                onScreen ? "Opened " + bsa.currentScreen() : "Did NOT reach a loaded screen - " + bsa.currentScreen(),
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = bsa.navigateViaMenu();
+        step(page, "Open Bed Side Amenities screen", "Click Application Configuration -> Bed Side Amenities", "The Bed Side Amenities screen is shown",
+                on ? "Opened " + bsa.currentScreen() : "Did NOT reach the screen (" + bsa.currentScreen() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Bed Side Amenities not reached"); return; }
 
-        // 2) Enter Code + Remark — asserted by READING THE VALUES BACK out of the DOM, not by trusting the write.
-        String fill = bsa.fillCodeAndRemark();
-        System.out.println("BedSideAmenities fill => " + fill);
-        boolean fillOk = bsa.valuesPresent();
-        step(page, "Enter Code + Remark", "Enter the Code and Remark",
-                "Code and Remark are entered AND still present on screen",
-                fill + (fillOk ? "" : "  <-- values are NOT on screen (cleared by a re-render)"),
-                fillOk ? "PASS" : "FAIL");
+        List<String[]> rows = bsa.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the amenities already in the table", "Read the Bed Side Amenities table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " amenity(ies) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing amenities could not be read"); return; }
 
-        // 3) Select any record from the table
-        String rec = bsa.selectFirstRecord();
-        boolean recOk = rec != null && !rec.isEmpty();
-        step(page, "Select a record", "Tick any one record's checkbox in the table",
-                "A record is selected", recOk ? "Selected: " + rec : "No record selected", recOk ? "PASS" : "FAIL");
+        String toast = "";
+        boolean ok = false;
+        String fill = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            fill = bsa.fillCodeAndDescription(rows, attempt);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    bsa.ok() ? fill : "Problem — " + bsa.problems, bsa.ok() ? "PASS" : "FAIL");
+            if (!bsa.ok()) { if (attempt != 0) step(page, "Enter Code + Description (retry)", "Enter the Code + Description", "Both fields are accepted", "Problem — " + bsa.problems, "FAIL"); addSummary("Result", "FAILED — " + bsa.problems); return; }
 
-        // 4) Submit -> success toast. A non-success toast (e.g. a server "Error!") FAILs the test.
-        String toast = bsa.submitWithRetries();
-        String tl = toast == null ? "" : toast.toLowerCase();
-        boolean ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : "Save failed — server returned: \"" + toast + "\"");
-        step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
+            toast = bsa.submitAndGetToast();
+            ok = bsa.ok() && bsa.saveSucceeded();
+            if (!ok && bsa.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
+        }
+        step(page, "Click Submit", "Click Submit", "The amenity is submitted", bsa.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + bsa.problems,
+                bsa.problems.isEmpty() ? "PASS" : "FAIL");
 
-        addSummary("Amenity Code", bsa.lastCode);
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : bsa.existing()) if (r[0].equalsIgnoreCase(bsa.lastCode) && r[1].equalsIgnoreCase(bsa.lastDescription)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\"" + (listed.isEmpty() ? "; the new row was not found in the list afterwards" : "; the list now shows " + listed)
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
+        addSummary("Existing amenities before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", bsa.lastCode + " / " + bsa.lastDescription);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

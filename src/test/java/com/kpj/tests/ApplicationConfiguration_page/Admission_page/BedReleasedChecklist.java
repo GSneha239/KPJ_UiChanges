@@ -3,24 +3,26 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named BedReleasedChecklist — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Admission &gt; <b>Bed Released Checklist</b>.
+ * Application Configuration &gt; Admission &gt; <b>Bed Released CheckList</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Bed Released Checklist</b>.</li>
- *   <li>Select any record in the table.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b> + <b>Remark</b>.</li>
- *   <li>Tick the mandatory checkbox.</li>
- *   <li>Click <b>Submit</b> → success toast.</li>
+ *   <li>Read the checklist items that already exist in the table, so the new one can differ from them.</li>
+ *   <li>Click <b>Add</b>; enter the <b>Code</b>; enter a new, suitable <b>Remark</b> not in the table;
+ *       click <b>Submit</b>. The Mandatory tick is left as it is.</li>
+ *   <li>Verify the success toast, and that the new item now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server still rejects the pair as a duplicate, the next unused remark is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL CHECKLIST ITEM into the master on every run; it stays (it can only be made
+ * inactive, which this test does not do).</p>
  */
 public class BedReleasedChecklist extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the Code / Remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public BedReleasedChecklist() { super("ApplicationConfig_Admission_BedReleasedChecklist"); }
 
@@ -34,76 +36,74 @@ public class BedReleasedChecklist extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Admission - Bed Released Checklist", "Application Configuration > Admission > Bed Released Checklist",
-                "Add a Bed Released Checklist: select a record, Add, enter Code + Remark, tick the mandatory checkbox, Submit.");
+        meta("Application Configuration - Admission - Bed Released CheckList", "Application Configuration > Admission > Bed Released CheckList",
+                "Read the existing checklist items; Add; enter a new Code + Remark (not in the table); Submit; verify the success toast. SAVES A REAL CHECKLIST ITEM.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.BedReleasedChecklist brc =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.BedReleasedChecklist(page);
 
-        // 1) Navigate
-        brc.navigateViaMenu();
-        boolean onScreen = brc.onScreen();
-        step(page, "Open Bed Released Checklist screen", "Click Application Configuration -> Bed Released Checklist",
-                "The Bed Released Checklist screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = brc.navigateViaMenu();
+        step(page, "Open Bed Released CheckList screen", "Click Application Configuration -> Bed Released CheckList", "The Bed Released CheckList list is shown",
+                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Bed Released CheckList not reached"); return; }
 
-        // 2) Select any record from the table
-        String rec = brc.selectFirstRecord();
-        boolean recOk = rec != null && !rec.isEmpty();
-        step(page, "Select a record", "Tick any one record in the table",
-                "A record is selected", recOk ? "Selected: " + rec : "No record selected", recOk ? "PASS" : "FAIL");
+        List<String[]> rows = brc.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the checklist items already in the table", "Read the Bed Released CheckList table (all pages)", "The existing codes and remarks are known",
+                haveList ? rows.size() + " item(s) exist (pager: \"" + brc.pagerText() + "\")" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing checklist items could not be read"); return; }
 
-        // 3) Add
-        boolean added = brc.clickAdd();
-        step(page, "Click Add", "Click Add", "The add form opens",
-                added ? "Add clicked" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+        boolean opened = brc.clickAdd();
+        step(page, "Click Add", "Click Add", "The Bed Released CheckList form opens", opened ? "Form opened (" + page.url() + ")" : "Problem — " + brc.problems, opened ? "PASS" : "FAIL");
+        if (!opened) { addSummary("Result", "FAILED — Add: " + brc.problems); return; }
 
-        // 4) Enter Code + Remark, tick the mandatory checkbox once, then Submit — retry with fresh details on
-        // "already exists" (Code and/or Remark can collide with existing records).
-        String fill = "", toast = "";
-        boolean cbOk = false;
-        String cb = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = brc.fillCodeAndRemark(attempt);
-            used++;
-            if (attempt == 0) {
-                cb = brc.selectMandatoryCheckbox();
-                cbOk = cb != null && !cb.isEmpty();
-            }
+        String toast = "";
+        boolean ok = false;
+        String code = "", remark = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            String[] pick = brc.pickNew(rows, attempt);
+            code = pick[0];
+            remark = pick[1];
+            boolean codeOk = brc.enterCode(code);
+            if (attempt == 0) step(page, "Enter code", "Enter a Code that is not in the table (" + code + ")", "The code is accepted",
+                    codeOk ? "Code \"" + code + "\" entered" : "Problem — " + brc.problems, codeOk ? "PASS" : "FAIL");
+            if (!codeOk) { if (attempt != 0) step(page, "Enter code (retry)", "Enter the Code " + code, "The code is accepted", "Problem — " + brc.problems, "FAIL"); addSummary("Result", "FAILED — code: " + brc.problems); return; }
+            boolean remarkOk = brc.enterRemark(remark);
+            if (attempt == 0) step(page, "Enter remark", "Enter a suitable, unique Remark that is not in the table (" + remark + ")", "The remark is accepted",
+                    remarkOk ? "Remark \"" + remark + "\" entered" : "Problem — " + brc.problems, remarkOk ? "PASS" : "FAIL");
+            if (!remarkOk) { if (attempt != 0) step(page, "Enter remark (retry)", "Enter the Remark " + remark, "The remark is accepted", "Problem — " + brc.problems, "FAIL"); addSummary("Result", "FAILED — remark: " + brc.problems); return; }
+
             toast = brc.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("BedReleasedChecklist: attempt " + used + " (" + fill + ") already exists — changing the details");
+            ok = brc.ok() && brc.saveSucceeded();
+            if (!ok && brc.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + code + " / " + remark + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
         }
+        step(page, "Click Submit", "Click Submit", "The checklist item is submitted", brc.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + brc.problems,
+                brc.problems.isEmpty() ? "PASS" : "FAIL");
 
-        boolean fillOk = fill != null && fill.contains("Code=RC") && !fill.contains("Remark=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code + Remark", "Enter the Code and Remark", "Code and Remark are entered",
-                fillActual, fillOk ? "PASS" : "FAIL");
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : brc.existing()) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(remark)) listed = r[0] + " = " + r[1] + " (status " + r[2] + ")";
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\"" + (listed.isEmpty() ? "; the new row was not found in the list afterwards" : "; the list now shows " + listed)
+                   : toast.isEmpty() ? "FAILS because no toast appeared"
+                                     : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
 
-        // 5) Select the mandatory checkbox
-        step(page, "Select the mandatory checkbox", "Tick the mandatory checkbox",
-                "The mandatory checkbox is ticked", cbOk ? "Ticked: " + cb : "No checkbox ticked", cbOk ? "PASS" : "FAIL");
-
-        // 6) Submit -> success toast. A non-success toast (e.g. a server "Error!") FAILs the test.
-        String actual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "")
-                + (toast == null || toast.isEmpty() ? "No toast appeared" : (ok ? toast : "Save failed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        addSummary("Checklist Code", brc.lastCode);
-        addSummary("Remark", brc.lastRemark);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        addSummary("Existing items before", String.valueOf(rows.size()));
+        addSummary("Code / Remark added", code + " / " + remark);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

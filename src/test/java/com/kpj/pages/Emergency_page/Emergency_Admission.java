@@ -1,541 +1,376 @@
 package com.kpj.pages.Emergency_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
+import com.microsoft.playwright.options.SelectOption;
 
 /**
- * Emergency &gt; <b>Emergency Admission</b> (route {@code #/EmergencyAdmission}) — a full IPD admission.
+ * Emergency &gt; <b>Emergency Admission</b> (route {@code /emergency/admission}) — a full IPD admission.
  *
- * <p>Navigated by CLICKING the menu tab (Emergency → Emergency Admission), not a direct URL. Flow verified
- * live 2026-07-10 (AdmissionID 10435 → "Patient Admitted Successfully."). The Save
- * ({@code IUDAdmission()}) runs a data-driven validation ({@code ValidationListAdmission}) requiring, in
- * order: Patient Name/Gender, Admission Location, Department, Doctor, Admission Type, Patient Source, Bed
- * Class, Ward, Billing Class, Bed (Bed is SKIPPED when {@code Admission.NonPresenceAdmission} is truthy),
- * plus {@code Admission.AdmissionPurposeID} (whose failure oddly shows "Please Select Encounter Type!").
+ * <p>Rewritten for the redesigned nHIS UI (Angular/Ivy + PrimeNG + AG Grid, confirmed live on
+ * nhistestl2.sancyberhad.com, Dec 2026). The old AngularJS-scope implementation (below, pre-rewrite) always
+ * crashed with {@code ReferenceError: angular is not defined} right after Patient Information. This screen
+ * is now driven as "admit an already-registered patient" rather than "register a brand new one": Patient
+ * Information is filled by searching the Patient Search popup (broad name search, pick the first real
+ * result) rather than typing a new registration from scratch — Admission inherently assumes the patient has
+ * already been registered elsewhere (e.g. via Emergency Registration).</p>
+ *
+ * <p>Confirmed live: Admission Information's own two required fields (Primary Doctor*, Encounter Type*;
+ * everything else in that section is pre-filled from the patient's visit) and Vacant Bed Selection
+ * (Room Type* then an actual bed picked from the "Census Bed List" table) both fill and validate
+ * successfully. The one known, confirmed-genuine blocker is the SAME NOK/Guarantor "City" cascade defect
+ * documented on Emergency Registration Conscious: the postcode lookup API returns a real city id
+ * server-side, but the City &lt;select&gt;'s options are never populated from it. When the selected patient's
+ * NOK record already has a valid stored City, Country/State are deliberately left untouched here (touching
+ * either wipes the stored City back to empty) — only Passport is safely fillable in that case.</p>
  */
 public class Emergency_Admission extends BasePage {
 
     public Emergency_Admission(Page page) { super(page); }
 
-    // Identification/contact captured in fillPatientSection and force-re-applied at the Save click (a later
-    // patient-lookup / admission cascade can clear them, blocking Save with "Please Enter NRIC / Email").
-    private String pNric, pEmail, pMobile, pFullName, pFamilyName, pDob, pGender;
-    private int pGenderId;
+    /** The MRN of the patient picked by {@link #fillPatientSection()}, for logging/diagnostics. */
+    private String selectedMrn = "";
 
     // ---- navigation via the menu tab (not a direct URL) -------------------
 
-    /** Expand the <b>Emergency</b> left-menu treeview and click the <b>Emergency Admission</b> link. */
-    public boolean navigateViaMenu() {
-        // Wait for the left menu to render (the SPA boots the nav a beat after login).
-        try {
-            page.waitForFunction("() => window.angular && [...document.querySelectorAll('li > a')].some(a=>/^\\s*Emergency\\s*$/i.test((a.textContent||'').trim()))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(30000));
-        } catch (Exception ignore) { System.out.println("navigateViaMenu: Emergency menu did not render in time"); }
-        waitForAngular(800);
-        // Expand the Emergency menu (real click — its ng handler toggles the submenu).
-        Object emTagged = page.evaluate("() => { const lis=[...document.querySelectorAll('li')];"
-                + " const emLi=lis.find(li=>{ const a=li.querySelector(':scope > a'); return a && /^\\s*Emergency\\s*$/i.test((a.textContent||'').trim()); });"
-                + " const a=emLi&&emLi.querySelector(':scope > a'); if(!a) return false; a.id='__emMenuTab'; return true; }");
-        if (Boolean.TRUE.equals(emTagged)) {
-            try { page.locator("#__emMenuTab").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("navigateViaMenu: Emergency menu click failed - " + e.getMessage()); }
-        } else {
-            System.out.println("navigateViaMenu: Emergency menu not found");
-        }
-        waitForAngular(800);
-        // Click the Emergency Admission submenu link.
-        Object adTagged = page.evaluate("() => { const a=[...document.querySelectorAll('a')].find(x=>/emergency admission/i.test((x.textContent||'').trim()) && (x.getAttribute('href')||'').includes('EmergencyAdmission') && x.offsetParent!==null)"
-                + " || [...document.querySelectorAll('a')].find(x=>(x.getAttribute('href')||'')==='#/EmergencyAdmission'); if(!a) return false; a.id='__emAdmitTab'; return true; }");
-        if (Boolean.TRUE.equals(adTagged)) {
-            try { page.locator("#__emAdmitTab").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("navigateViaMenu: Emergency Admission click failed - " + e.getMessage()); }
-        } else {
-            System.out.println("navigateViaMenu: Emergency Admission link not found");
-        }
-        // Wait for the admission form (Save button present).
-        try {
-            page.waitForFunction("() => window.angular && document.querySelector(\"button[ng-click='IUDAdmission();']\") && /EmergencyAdmission/i.test(location.hash)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(30000));
-        } catch (Exception ignore) { System.out.println("navigateViaMenu: admission form not ready in time"); }
-        waitForAngular(1500);
-        return page.url().toLowerCase().contains("emergencyadmission");
-    }
-
-    // ---- fill the admission details --------------------------------------
+    /** The real URL path this screen now lives at in the redesigned UI (confirmed live, Dec 2026). */
+    public static final String PATH = "/emergency/admission";
 
     /**
-     * Section 1 — <b>Patient Information</b>, filled the same way as OP Registration (Nationality BEFORE
-     * ICCardType so the NRIC field stays enabled; NRIC prefix matches DOB and its parity matches Gender).
-     * Returns a summary of the patient.
+     * Open the sidebar drawer, expand <b>Emergency</b> and click <b>Emergency Admission</b> (href
+     * {@code /emergency/admission}).
+     *
+     * <p>Rewritten for the redesigned nHIS UI (confirmed live, nhistestl2 environment, Dec 2026): the left
+     * menu is no longer an AngularJS treeview — it is a drawer opened by a "Toggle menu" button, with
+     * leaf screens as real {@code <a href>} links carrying a stable URL path. Driven by clicks, not a
+     * direct URL navigation: a full page load drops the SPA's in-memory session (confirmed live). Matched
+     * by exact href rather than {@code includes('EmergencyAdmission')}, since the sibling "Emergency List
+     * View" link's href ({@code /emergency/admission-list}) also contains this path as a prefix.</p>
+     */
+    public boolean navigateViaMenu() {
+        try {
+            if (page.locator("input[placeholder='Search menu']").count() == 0) {
+                page.locator("button[aria-label='Toggle menu']").first().click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(10000));
+            }
+        } catch (Exception e) { System.out.println("navigateViaMenu: could not open the menu drawer - " + e.getMessage()); }
+        waitForAngular(400);
+        try {
+            if (page.locator("a[href='" + PATH + "']").count() == 0) {
+                page.locator("button:has-text('Emergency')").first().click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(10000));
+            }
+        } catch (Exception e) { System.out.println("navigateViaMenu: could not expand the Emergency group - " + e.getMessage()); }
+        waitForAngular(400);
+        try {
+            page.locator("a[href='" + PATH + "']").first().click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(10000));
+        } catch (Exception e) {
+            System.out.println("navigateViaMenu: Emergency Admission link not found - " + e.getMessage());
+            return false;
+        }
+        try { page.waitForURL(u -> u.endsWith(PATH), new Page.WaitForURLOptions().setTimeout(20000)); }
+        catch (Exception ignore) { System.out.println("navigateViaMenu: admission form not ready in time"); }
+        waitForAngular(800);
+        return page.url().endsWith(PATH);
+    }
+
+    // ---- fill the admission details (redesigned UI) ------------------------
+
+    /**
+     * Section 1 — <b>Patient Information</b>.
+     *
+     * <p>Confirmed live this REQUIRES two separate steps, not one: (1) the "Find Patient" popup (broad name
+     * search) is used only to gather a list of candidate MRNs — selecting a row there does NOT actually
+     * populate the registration fields (confirmed live: after clicking its Select button, {@code #rg-first}
+     * stayed empty and Save answered "Please Enter Patient Name", even though the on-screen "Patient
+     * summary" badge showed the right name). (2) The real fields are populated by the separate inline
+     * "MRN No." search box + its own "Search" button — but ONLY for a patient who is not already admitted;
+     * a patient with an active admission answers "Patient Already Admitted" and leaves the fields blank
+     * instead, so candidates are tried in turn until one is accepted.</p>
      */
     public String fillPatientSection() {
-        java.util.Random rnd = new java.util.Random();
-        boolean male = rnd.nextBoolean();
-        String gender = male ? "Male" : "Female";
-        String prefix = male ? "Mr." : "Ms.";
-        String[] mNames = {"John Peter", "David Smith", "Michael Brown", "James Wilson"};
-        String[] fNames = {"Mary Jane", "Sarah Test", "Emma Watson", "Linda Carter"};
-        String fullName = (male ? mNames : fNames)[rnd.nextInt(4)];
-        String familyName = fullName.substring(fullName.lastIndexOf(' ') + 1);
-        int byear = 1970 + rnd.nextInt(35), bmonth = 1 + rnd.nextInt(12), bday = 1 + rnd.nextInt(28);
-        String dob = String.format("%02d/%02d/%04d", bday, bmonth, byear);
-        String[] placeCodes = {"10", "14", "08", "12", "01", "07"};
-        int serial = (int) Math.abs(System.nanoTime() % 10000);
-        // Malaysian NRIC last digit encodes gender (odd=male, even=female) — the admission form cross-checks
-        // it (ChkTitByGenderNRIC) and clears Gender on a mismatch, so keep the parity consistent.
-        if (male == (serial % 2 == 0)) serial = (serial + 1) % 10000;
-        String nric = String.format("%02d%02d%02d", byear % 100, bmonth, bday)
-                + placeCodes[rnd.nextInt(placeCodes.length)] + String.format("%04d", serial);
-        int genderId = male ? 2 : 3;
+        java.util.List<String> candidates = gatherCandidateMrns("a");
+        if (candidates.isEmpty()) return "no candidate patients found via the Find Patient search";
+        String accepted = null;
+        String lastReason = "";
+        for (String mrn : candidates) {
+            String reason = searchInlineByMrn(mrn);
+            if (reason.isEmpty()) { accepted = mrn; break; }
+            lastReason = reason;
+        }
+        if (accepted == null) {
+            com.kpj.core.Reasons.add("none of the " + candidates.size() + " candidate patients tried could be used for admission (last reason: " + lastReason + ")");
+            return "could not find an admittable patient among " + candidates.size() + " candidates tried (last: " + lastReason + ")";
+        }
+        selectedMrn = accepted;
+        int missing = sectionMissingCount("Patient Information");
+        String nok = fillNokBestEffort();
+        return "Patient selected: MRN " + selectedMrn
+                + (missing == 0 ? " | Patient Information complete" : missing > 0 ? " | Patient Information still shows " + missing + " missing field(s)" : "")
+                + (nok.isEmpty() ? "" : " | " + nok);
+    }
 
-        setSelLike("Registration.NationalityID", "Malaysian");
-        setSelLike("Registration.PrefixID", prefix);
-        setSelLike("Registration.GenderID", gender);
-        setSelIfPresent("Registration.RaceID", "Malay");
-        setSelIfPresent("Registration.ReligionID", "Islam");
-        setSelIfPresent("Registration.MaritalStatusID", "Single");
-        setSelIfPresent("Registration.BloodGroupID", "O");
-        // Identification Type (ICCardType): wait for the dropdown to load, select "New IC", VERIFY it stuck — a
-        // slow-loading dropdown makes setSel no-op, leaving the 12-digit NRIC field absent → Save blocks with
-        // "Please Enter NRIC / Passport No / Other Identification No". Retry until the model is actually set.
+    /** Open the "Find Patient" popup, search broadly by name, and read back up to 8 candidate MRNs (3rd column of each result row) without selecting any of them. */
+    private java.util.List<String> gatherCandidateMrns(String nameQuery) {
         try {
-            page.waitForFunction("() => { const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')==='Registration.ICCardTypeID'); return e && e.options.length>1; }",
+            page.locator("button:has-text('Find Patient')").first().click(new Locator.ClickOptions().setTimeout(10000));
+            page.waitForSelector(".p-dialog", new Page.WaitForSelectorOptions().setTimeout(10000));
+        } catch (Exception e) {
+            System.out.println("gatherCandidateMrns: could not open Find Patient - " + e.getMessage());
+            return java.util.Collections.emptyList();
+        }
+        waitForAngular(600);
+        Locator dialog = page.locator(".p-dialog").last();
+        try {
+            Locator nameInput = dialog.locator("#ps-name");
+            nameInput.click(new Locator.ClickOptions().setTimeout(8000));
+            nameInput.fill("");
+            nameInput.pressSequentially(nameQuery, new Locator.PressSequentiallyOptions().setDelay(30));
+            nameInput.press("Enter");
+        } catch (Exception e) {
+            System.out.println("gatherCandidateMrns: could not type/submit the search - " + e.getMessage());
+        }
+        // Wait for the RESULT of the search specifically (the "N patients" pagination text), not just any
+        // row - the dialog can show earlier/unrelated rows (or none) for a moment right after it opens, so
+        // waiting on "table tbody tr" alone is not proof the "a" search has actually come back yet.
+        try {
+            page.waitForFunction("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+                    + " const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
+                    + " return [...document.querySelectorAll('*')].filter(vis).some(e => /\\d+\\s*patients?\\b/i.test(norm(e.textContent)) && e.children.length===0); }",
                     null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { System.out.println("fillPatientSection: ICCardType dropdown did not populate in time"); com.kpj.core.Reasons.add("the IC Card Type dropdown did not populate (no options loaded in time)"); }
-        for (int a = 0; a < 4; a++) {
-            setSel("Registration.ICCardTypeID", "New IC");
-            waitForAngular(300);
-            boolean set = Boolean.TRUE.equals(page.evaluate("() => { const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')==='Registration.ICCardTypeID'); const c=e?angular.element(e).controller('ngModel'):null; return c && c.$modelValue!=null && c.$modelValue!==''; }"));
-            if (set) break;
-            System.out.println("fillPatientSection: Identification Type not set yet — retrying (attempt " + (a + 1) + ")");
+        } catch (Exception e) {
+            System.out.println("gatherCandidateMrns: the patient-count pagination text never appeared - " + e.getMessage());
         }
-        fillModel("Registration.FirstName", fullName);
-        fillModel("Registration.FamilyName", familyName);
-        waitForAngular(400);
-        // NRIC via the 12-maxlength model input (transiently guarded), then DOB — verify it committed, retry if not.
-        for (int a = 0; a < 4; a++) {
-            page.evaluate("(v)=>{const e=[...document.querySelectorAll(\"input[ng-model='Registration.NationalId']\")].find(x=>x.getAttribute('maxlength')==='12')||document.querySelector(\"input[ng-model='Registration.NationalId']\");"
-                    + "if(e){const c=angular.element(e).controller('ngModel');e.value=v;if(c){c.$setViewValue(v);c.$render();}e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));}}", nric);
-            waitForAngular(300);
-            boolean nricSet = Boolean.TRUE.equals(page.evaluate("(v) => [...document.querySelectorAll(\"input[ng-model='Registration.NationalId']\")].some(x=>x.value===v)", nric));
-            if (nricSet) break;
-            System.out.println("fillPatientSection: NRIC not committed yet — retrying (attempt " + (a + 1) + ")");
+        waitForAngular(800);
+        java.util.List<String> mrns;
+        int rowCount;
+        try {
+            mrns = dialog.locator("table tbody tr td:nth-child(3)").allTextContents();
+            rowCount = dialog.locator("table tbody tr").count();
+        } catch (Exception e) {
+            mrns = java.util.Collections.emptyList();
+            rowCount = -1;
         }
-        fillModel("Registration.DateOfBirth", dob);
-        waitForAngular(400);
-        // Email + Mobile — the Save validation requires them ("Please Enter Email" / "Please Enter Mobile No").
-        String email = familyName.toLowerCase() + (rnd.nextInt(9000) + 1000) + "@example.com";
-        String mobile = "12" + String.format("%08d", rnd.nextInt(90000000) + 10000000);
-        fillModel("Registration.Email", email);
-        fillModel("Registration.MobileNo", mobile);
-        // Re-assert Gender + Email + Mobile + NRIC + ICCardType on EVERY Registration object in the DOM (the
-        // validation reads a specific Registration scope that may differ from the one under #txtFirstName) — Save
-        // requires them. ICCardType value is read from the live select (New IC) so the NRIC format is accepted.
-        page.evaluate("(a) => { const ict=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')==='Registration.ICCardTypeID'); const ictVal=ict?(angular.element(ict).controller('ngModel')||{}).$modelValue:null;"
-                + " const seen=new Set(); document.querySelectorAll('*').forEach(el=>{ try{ const s=angular.element(el).scope(); let x=s; for(let i=0;i<15&&x;i++){ if(x.Registration && typeof x.Registration==='object' && !seen.has(x.Registration)){ seen.add(x.Registration); const reg=x.Registration;"
-                + " const apply=function(){ reg.GenderID=a.g; if(!reg.Email) reg.Email=a.email; if(!reg.MobileNo) reg.MobileNo=a.mobile; if(!reg.NationalId) reg.NationalId=a.nric; if(ictVal!=null && !reg.ICCardTypeID) reg.ICCardTypeID=ictVal; };"
-                + " if(x.$apply){ x.$apply(apply); } else { apply(); } } x=x.$parent; } }catch(e){} }); }",
-                java.util.Map.of("g", genderId, "email", email, "mobile", mobile, "nric", nric));
-        waitForAngular(300);
-        pNric = nric; pEmail = email; pMobile = mobile; pGenderId = genderId;
-        pFullName = fullName; pFamilyName = familyName; pDob = dob; pGender = gender;
-        return "Patient: " + prefix + " " + fullName + " | " + gender + " | " + dob + " | NRIC " + nric + " | " + email + " | " + mobile;
+        System.out.println("gatherCandidateMrns: " + rowCount + " row(s), MRN cells=" + mrns);
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String m : mrns) {
+            String t = m == null ? "" : m.trim();
+            if (!t.isEmpty() && !out.contains(t)) out.add(t);
+            if (out.size() >= 8) break;
+        }
+        try { dialog.locator("button[aria-label='Close']").first().click(new Locator.ClickOptions().setTimeout(5000)); } catch (Exception ignore) { }
+        waitForAngular(500);
+        return out;
     }
 
     /**
-     * Section 2 — <b>Admission Information</b>. Set Location + Department (loads the doctor list), wait,
-     * then in ONE apply set EVERY required admission field to the known-good master-data IDs verified live
-     * (the lists load async/inconsistently, but the Save validation only checks non-empty and the server
-     * accepts these IDs). Non-Presence=1 skips physical Bed selection. Anchor the final apply to an
-     * ADMISSION-section element (else the Registration scope's Admission object is used and nothing sticks).
+     * Type an MRN into the inline "MRN No." search box (Patient Information's own, not NOK's — the first
+     * one in DOM order) and click its "Search" button. Returns "" when {@code #rg-first} ends up non-empty
+     * (the patient is usable), else a short reason (e.g. "Patient Already Admitted").
+     */
+    private String searchInlineByMrn(String mrn) {
+        try {
+            Locator mrnInput = page.locator("input[placeholder='Enter MRN No.']").first();
+            mrnInput.click(new Locator.ClickOptions().setTimeout(8000));
+            mrnInput.fill("");
+            mrnInput.pressSequentially(mrn, new Locator.PressSequentiallyOptions().setDelay(30));
+            page.locator("button[aria-label='Search patient']").first().click(new Locator.ClickOptions().setTimeout(8000));
+        } catch (Exception e) {
+            return "could not search inline for MRN " + mrn + " - " + e.getMessage();
+        }
+        waitForAngular(2500);
+        Object firstVal = page.evaluate("() => { const e=document.getElementById('rg-first'); return e ? e.value : ''; }");
+        if (firstVal != null && !firstVal.toString().trim().isEmpty()) return "";
+        // Not populated - read the toast (e.g. "Patient Already Admitted") to explain why this candidate was rejected.
+        Object toastText = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+                + " const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
+                + " const t=[...document.querySelectorAll('[class*=toast],[role=alert]')].filter(vis).map(e=>norm(e.textContent)).filter(Boolean);"
+                + " return t[t.length-1]||''; }");
+        String toast = toastText == null ? "" : toastText.toString().trim();
+        return toast.isEmpty() ? "Patient Information was not populated (unknown reason)" : toast;
+    }
+
+    /**
+     * Read the "Admission sections" nav's trailing missing-field count for the section whose button text
+     * starts with {@code sectionNamePrefix} (e.g. "Patient Information", "NOK/Guarantor",
+     * "Admission Information", "Vacant Bed Selection"). Returns -1 when the section/nav cannot be found.
+     */
+    private int sectionMissingCount(String sectionNamePrefix) {
+        Object r = page.evaluate("(prefix) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+                + " const nav=[...document.querySelectorAll('nav')].find(n => /admission sections/i.test(n.getAttribute('aria-label')||''));"
+                + " if(!nav) return -1;"
+                + " const btn=[...nav.querySelectorAll('button')].find(b => norm(b.textContent).startsWith(prefix));"
+                + " if(!btn) return -1;"
+                + " const tail=norm(btn.textContent).slice(prefix.length);"
+                + " const m=tail.match(/\\d+/); return m ? parseInt(m[0],10) : 0; }", sectionNamePrefix);
+        return r == null ? -1 : ((Number) r).intValue();
+    }
+
+    /**
+     * NOK/Guarantor — fills Passport No. ({@code #rk-pp}) when empty (always safe). CONFIRMED GENUINE APP
+     * DEFECT (same one documented on Emergency Registration Conscious): the City dropdown ({@code #rk-city})
+     * is only ever populated by the server for a patient whose NOK record already has one saved — the
+     * postcode lookup API returns a real city id, but the City &lt;select&gt;'s options are never built from
+     * it client-side. So: if City already holds a real value, Country/State ({@code #rk-cty}/{@code #rk-st})
+     * are deliberately left untouched (selecting either wipes the stored City back to "--Select--", confirmed
+     * live by reproducing it once during investigation). If City is empty (a patient with no prior NOK
+     * address), Country → State → City is attempted the same way as Registration Conscious, and the same
+     * failure is logged via {@link com.kpj.core.Reasons} rather than silently left unexplained.
+     */
+    private String fillNokBestEffort() {
+        Object before = page.evaluate("() => { const city=document.getElementById('rk-city');"
+                + " return city ? (city.selectedIndex>0 && city.options.length>1) : false; }");
+        boolean cityAlreadyValid = Boolean.TRUE.equals(before);
+        Object r = page.evaluate("() => { const pp=document.getElementById('rk-pp'); if(!pp) return 'no Passport field';"
+                + " if((pp.value||'').trim()) return 'Passport already filled';"
+                + " const v='A'+Math.floor(10000000+Math.random()*89000000); pp.value=v;"
+                + " pp.dispatchEvent(new Event('input',{bubbles:true})); pp.dispatchEvent(new Event('blur',{bubbles:true}));"
+                + " return 'Passport filled'; }");
+        String passport = r == null ? "" : r.toString();
+        waitForAngular(300);
+        if (cityAlreadyValid) {
+            return "NOK: " + passport + "; Country/State left unchanged to protect the existing City value (known app defect — see class doc)";
+        }
+        // No prior City value — attempt the cascade; City is expected to fail (confirmed systemic defect).
+        try { page.locator("#rk-cty").selectOption(new SelectOption().setLabel("Malaysia")); } catch (Exception ignore) { }
+        waitForAngular(800);
+        String state = pickFirstRealOption("rk-st");
+        waitForAngular(800);
+        Object cityOptCount = page.evaluate("() => { const c=document.getElementById('rk-city'); return c ? c.options.length : -1; }");
+        int cityOpts = cityOptCount == null ? -1 : ((Number) cityOptCount).intValue();
+        if (cityOpts > 1) {
+            String city = pickFirstRealOption("rk-city");
+            return "NOK: " + passport + "; Country=Malaysia, State=" + state + ", City=" + city;
+        }
+        com.kpj.core.Reasons.add("NOK/Guarantor City dropdown has no options after Country/State were set (same confirmed app defect as Emergency Registration Conscious — the postcode lookup never populates the City <select>)");
+        return "NOK: " + passport + "; Country=Malaysia, State=" + state + ", City could NOT be set (confirmed app defect, not a script issue)";
+    }
+
+    /** Select the first non-placeholder option of a plain &lt;select&gt; by element id, Playwright-driven. Returns the option text, or a short reason it could not be done. */
+    private String pickFirstRealOption(String id) {
+        Object r = page.evaluate("(id) => { const e=document.getElementById(id); if(!e) return null;"
+                + " const real=o=>o.value && !/^-*\\s*select\\s*-*$/i.test((o.textContent||'').trim());"
+                + " const cur=e.options[e.selectedIndex]; if(cur && real(cur)) return 'ALREADY:'+cur.textContent.trim();"
+                + " const opt=[...e.options].find(real); return opt ? opt.textContent.trim() : null; }", id);
+        if (r == null) return "(no options)";
+        String s = r.toString();
+        if (s.startsWith("ALREADY:")) return s.substring(8);
+        try {
+            page.locator("#" + id).selectOption(new SelectOption().setLabel(s));
+        } catch (Exception e) {
+            return "(select failed: " + e.getMessage() + ")";
+        }
+        waitForAngular(400);
+        return s;
+    }
+
+    /**
+     * Section 2 — <b>Admission Information</b> + <b>Vacant Bed Selection</b>. Confirmed live: for a
+     * patient selected via {@link #fillPatientSection()}, every Admission Information field EXCEPT
+     * <b>Primary Doctor*</b> ({@code #ad-doc}) and <b>Encounter Type*</b> ({@code #ad-enc}) is already
+     * pre-filled from the patient's visit — only those two need a real option picked. Vacant Bed Selection
+     * needs a Room Type with at least one vacant bed (confirmed NOT always zero — some room types, e.g.
+     * "2 BEDDED", regularly have well over a hundred free beds even when others show none) and then an
+     * actual bed ticked from the "Census Bed List" table ({@code Save} answers "Please Select Bed" without
+     * one, even though Room Type alone satisfies the section's own "required" indicator).
      */
     public String fillAdmissionSection() {
-        loadAdmissionLists();
-        page.evaluate("() => { const e=document.querySelector(\"select[ng-model='Admission.AdmissionLocationID']\") || document.querySelector(\"input[ng-model='Registration.FirstName']\"); const sc=angular.element(e).scope(); let s=sc, adm=null; for(let i=0;i<15&&s;i++){ if(!adm&&s.Admission)adm=s.Admission; s=s.$parent; }"
-                + " sc.$apply(function(){ if(adm){ adm.AdmissionLocationID=1; } if(typeof sc.fnSetDepartment==='function') sc.fnSetDepartment();"
-                + "   if(adm){ adm.DepartmentID=1; } if(typeof sc.fnDeparmentChange==='function') sc.fnDeparmentChange(); if(typeof sc.onEmergencyOnCallChange==='function') sc.onEmergencyOnCallChange(); }); }");
-        try {
-            page.waitForFunction("() => { let ok=false; document.querySelectorAll('*').forEach(el=>{ if(ok)return; try{ const s=angular.element(el).scope(); if(s && Array.isArray(s.drpDoctor) && s.drpDoctor.length) ok=true; }catch(e){} }); return ok; }",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { System.out.println("fillAdmissionDetails: doctor list not loaded in time"); com.kpj.core.Reasons.add("the Doctor dropdown did not load (no options loaded in time)"); }
-        waitForAngular(600);
-        // Final apply — all known-good IDs (Dept=1, Doctor=15300, Type=4 Emergency Admission, Source=1,
-        // BedClass=21 Emergency Room, Ward=58 Emergency, Billing=4 Emergency, Purpose=3, Encounter=3).
-        Object rest = page.evaluate("() => { const e=document.querySelector(\"select[ng-model='Admission.DepartmentID']\") || document.querySelector(\"select[ng-model='Admission.AdmissionLocationID']\"); const sc=angular.element(e).scope(); let s=sc, adm=null, vis=null; for(let i=0;i<15&&s;i++){ if(!adm&&s.Admission)adm=s.Admission; if(!vis&&s.Visit)vis=s.Visit; s=s.$parent; }"
-                + " let drd=null; document.querySelectorAll('*').forEach(el=>{ try{ const s2=angular.element(el).scope(); if(s2 && !drd && Array.isArray(s2.drpDoctor) && s2.drpDoctor.length) drd=s2.drpDoctor; }catch(e){} });"
-                + " const docPick=(drd&&drd.find(d=>d.value)&&drd.find(d=>d.value).value)||15300;"
-                + " sc.$apply(function(){ if(adm){ adm.AdmissionLocationID=1; adm.DepartmentID=1; adm.DoctorID=docPick; adm.AttendingDoctorID=docPick;"
-                + "   adm.AdmissionTypeID=4; adm.PatientSourceID=1; adm.BedClassID=21; adm.WardID=58; adm.BillingClassID=4;"
-                + "   adm.NonPresenceAdmission=1; adm.AdmissionPurposeID=3; } if(vis) vis.EncounterTypeID=3; });"
-                + " return 'Dept=1 | AttendingDoctor='+docPick+' | Type=Emergency Admission | Source=1 | BedClass=Emergency Room | Ward=Emergency | Billing=Emergency | Purpose=Emergency'; }");
-        waitForAngular(800);
-        // Department THEN Doctor — both must go through their own DOM selects, and in that order (changing the
-        // department reloads the doctor list and clears the doctor).
-        String dept = ensureDepartmentSelected();
-        String doc = ensureDoctorSelected();
-        String cash = ensureCashCounterSelected();
-        String others = ensureAdmissionDropdowns();
-        String bound = bindEmptyMandatorySelects();
-        return "Admission: " + (rest == null ? "" : rest.toString().trim()) + " | " + dept + " | " + doc + " | " + cash + " | " + others
-                + (bound.isEmpty() ? "" : " | bound-after-fill: " + bound);
+        String doc = pickFirstRealOptionNamed("ad-doc", "Primary Doctor");
+        String enc = pickFirstRealOptionNamed("ad-enc", "Encounter Type");
+        String bed = selectVacantBedAndPickBed();
+        return "Admission: " + doc + " | " + enc + " | " + bed;
     }
 
-    /**
-     * Select a real option in every MANDATORY dropdown of the form that is still empty, then read the model back.
-     *
-     * <p>The known-good ids assigned in {@link #fillAdmissionSection()} cover Department, Doctor, Type, Source, Bed Class, Ward, Billing
-     * Class and Purpose, but the <b>Admission Information</b> panel (collapsed on load) also has <b>Ref Entity Type*</b> and the
-     * dependent <b>Ref Entity Name*</b>, Primary Doctor*, Encounter Type* and Room Type* - nothing here ever touched them, so Save
-     * answered "Please Select Ref Entity type !" (2026-11-04). Same remedy as IP &gt; Admission: expand the panel, bind each empty one to
-     * its first real option and give a dependent list (Ref Entity Name loads from a server call after the type changes) up to three more
-     * passes, ~2 s apart.</p>
-     *
-     * @return the fields it had to fix ("" when everything was already bound)
-     */
-    public String bindEmptyMandatorySelects() {
-        page.evaluate("() => { const p=document.querySelector('#collapseFour');"
-                + " if(p && !p.classList.contains('in')){ const h=document.querySelector(\"a[href='#collapseFour'],[data-target='#collapseFour']\"); if(h) h.click(); } }");
-        waitForAngular(700);
-        StringBuilder all = new StringBuilder();
-        String s = "";
-        for (int pass = 0; pass < 4; pass++) {
-            s = bindOnce();
-            if (!s.isEmpty()) { if (all.length() > 0) all.append(" ; "); all.append(s); }
-            if (!s.contains("(no options)")) break;
-            waitForAngular(2000);
+    /** Like {@link #pickFirstRealOption(String)}, but labels the result and logs a Reason when the field has no options at all. */
+    private String pickFirstRealOptionNamed(String id, String label) {
+        String picked = pickFirstRealOption(id);
+        if ("(no options)".equals(picked)) {
+            com.kpj.core.Reasons.add("the " + label + " dropdown (#" + id + ") has no options on this environment");
         }
-        String result = all.toString();
-        if (!result.isEmpty()) {
-            System.out.println("Emergency bindEmptyMandatorySelects: " + result);
-            com.kpj.core.Reasons.add("mandatory dropdown(s) had no value after the fill - " + result
-                    + (s.contains("(no options)") ? " ['(no options)' = that list is EMPTY on this environment]" : " [bound to the first option]"));
-            waitForAngular(900);
-        }
-        return result;
+        return label + "=" + picked;
     }
 
     /**
-     * "Reason of Admission Payment Type/ Financial Class" ({@code Admission.ReasonOfAdmission}, a plain text box) - mandatory on Save:
-     * with it empty the Emergency Admission answers "Please Enter Reason of Admission Payment Type/ Financial Class!" (2026-11-04, build
-     * v2026.11.03.392.5). Filled only when empty, judged by the Angular MODEL as well as the shown text (a later re-bind can reset the model
-     * while the text stays on screen). Same routine as IP &gt; Admission. Returns what was done, "" when absent or already filled.
+     * Try each Room Type option in turn ({@code #bd-rt}) until one shows a vacant count &gt; 0 (read from the
+     * "N vacant" badge next to the Vacant Bed Selection heading), then tick the first bed in the "Census Bed
+     * List" table (NOT the look-alike "Non Census Bed List" table, which is a separate, usually-empty list).
+     * A real Playwright click is required here — a raw JS {@code .click()} on the checkbox input was
+     * confirmed NOT to register during live investigation (the visible control is a custom wrapper around a
+     * hidden native input), while a genuine mouse click does.
      */
-    public String fillReasonOfAdmissionIfEmpty() {
-        Object r = page.evaluate("() => { const A=window.angular; const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const vis=x=>!!x && !!(x.offsetWidth||x.offsetHeight||x.getClientRects().length);"
-                + " let e=[...document.querySelectorAll('select,input,textarea')].find(x=>(x.getAttribute('ng-model')||'')==='Admission.ReasonOfAdmission');"
-                + " let via='';"
-                + " if(!e){"
-                + "   const lab=[...document.querySelectorAll('label')].find(l=>/reason\\s*of\\s*admission/i.test(norm(l.textContent)) && vis(l));"
-                + "   if(lab){"
-                + "     e=(lab.htmlFor && document.getElementById(lab.htmlFor)) || [...document.querySelectorAll('select,input,textarea')]"
-                + "       .find(x=>(lab.compareDocumentPosition(x)&Node.DOCUMENT_POSITION_FOLLOWING) && vis(x) && !/^(hidden|checkbox|radio)$/i.test(x.type||''));"
-                + "     if(e) via=' [found by its label, ng-model='+(e.getAttribute('ng-model')||'?')+']'; } }"
-                + " if(!e) return '';"
-                + " if(e.tagName==='SELECT'){ const real=o=>o.value && !/^-*\\s*select\\s*-*$/i.test(norm(o.textContent));"
-                + "   const cur=e.options[e.selectedIndex]; if(cur && real(cur)) return '';"
-                + "   const i=[...e.options].findIndex(real); if(i<0) return '(dropdown has no options)';"
-                + "   e.selectedIndex=i; e.dispatchEvent(new Event('change',{bubbles:true})); try{ A.element(e).triggerHandler('change'); }catch(x){}"
-                + "   const $=window.jQuery; if($){ try{ $(e).trigger('change'); }catch(x){} }"
-                + "   return 'dropdown = '+norm(e.options[e.selectedIndex].textContent)+via; }"
-                + " const c=A.element(e).controller('ngModel'); const mv=c?String(c.$modelValue==null?'':c.$modelValue).trim():String(e.value||'').trim();"
-                + " const shown=(e.value||'').trim();"
-                + " if(shown && mv) return '';"
-                + " const v='Auto reason of admission'; e.focus(); e.value=v; if(c){ c.$setViewValue(v); c.$render(); }"
-                + " e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); e.dispatchEvent(new Event('blur',{bubbles:true}));"
-                + " return 'text = '+v+via+(shown && !mv ? ' [the box showed text but its model was empty - entered again]' : ''); }");
-        waitForAngular(300);
-        return r == null ? "" : r.toString();
-    }
-
-    /** One pass over the mandatory dropdowns that hold no value: bind each to its first real option (Encounter Type: the emergency one). */
-    private String bindOnce() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const A=window.angular; const $=window.jQuery;"
-                + " const labelOf=e=>{ let n=e.closest('.form-group,.form-line,.row,.col-sm-2,.col-sm-3,.col-sm-4,.col-sm-6,.col-md-2,.col-md-3,.col-md-4,.col-md-6,td,div');"
-                + "   for(let i=0;i<5&&n;i++){ const l=n.querySelector('label,.control-label'); if(l && norm(l.textContent)) return norm(l.textContent); n=n.parentElement; } return ''; };"
-                + " const chosen=e=>{ const o=e.options[e.selectedIndex]; const t=o?norm(o.textContent):'';"
-                + "   return (o && o.value && !/^-*\\s*select\\s*-*$/i.test(t)) ? t : ''; };"
-                + " const out=[];"
-                + " [...document.querySelectorAll('select')].filter(e=>e.offsetParent!==null)"
-                + "  .filter(e=>(e.getAttribute('ng-model')||'').indexOf('colFilter')<0 && (e.getAttribute('ng-model')||'').indexOf('grid.')<0)"
-                + "  .forEach(e=>{ const lab=labelOf(e);"
-                // Pricing Policy is only needed (and only populated) for an Insurance payor, so an empty one is not a defect here.
-                + "    if(/pricing\\s*policy/i.test(lab)) return;"
-                + "    const mandatory=/\\*/.test(lab) || e.hasAttribute('required') || e.hasAttribute('ng-required');"
-                + "    if(!mandatory || chosen(e)) return;"
-                + "    const real=[...e.options].filter(o=>o.value && !/^-*\\s*select\\s*-*$/i.test(norm(o.textContent)));"
-                + "    if(!real.length){ out.push(lab.replace(/\\*/g,'').trim()+'=(no options)'); return; }"
-                + "    const pick=((/encounter\\s*type/i.test(lab)) && real.find(o=>/emergency/i.test(norm(o.textContent)))) || real[0];"
-                + "    e.value=pick.value; e.dispatchEvent(new Event('change',{bubbles:true}));"
-                + "    try{A.element(e).triggerHandler('change');}catch(x){} if($){try{$(e).trigger('change');}catch(x){}}"
-                + "    out.push(lab.replace(/\\*/g,'').trim()+'='+(chosen(e)||'(did not bind)')); });"
-                + " return out.join(', '); }");
-        return r == null ? "" : r.toString();
-    }
-
-    /**
-     * Admission Type, Patient Source, Bed Class, Ward, Billing Class and Admission Purpose. Assigning their ids on the scope does NOT stick
-     * (Save then answers "Please Select a valid Admission Type !!!!"), so each is picked from its OWN option list through selectedIndex +
-     * change and read back — preferring the Emergency option where there is one, else the first real option. Order matters: a Bed Class
-     * change reloads the Ward list, so Ward is chosen after it.
-     */
-    public String ensureAdmissionDropdowns() {
-        Object r = page.evaluate("async () => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const real=o=>o.value && !/^-*\\s*select\\s*-*$/i.test(norm(o.textContent));"
-                + " const sleep=ms=>new Promise(r=>setTimeout(r,ms)); const $=window.jQuery;"
-                + " const pick=async(model,rx)=>{ const tail=model.split('.').pop(); let sel=null;"
-                + "   for(let w=0;w<10;w++){ sel=document.querySelector(\"select[ng-model='\"+model+\"']\"); if(sel && [...sel.options].some(real)) break; await sleep(500); }"
-                + "   if(!sel) return tail+'=(no select)';"
-                + "   const cur=sel.options[sel.selectedIndex]; if(cur && real(cur) && (!rx || rx.test(norm(cur.textContent)))) return tail+'='+norm(cur.textContent)+' (kept)';"
-                + "   let i=rx? [...sel.options].findIndex(o=>real(o)&&rx.test(norm(o.textContent))) : -1; if(i<0) i=[...sel.options].findIndex(real);"
-                + "   if(i<0) return tail+'=(no options)';"
-                + "   sel.selectedIndex=i; sel.dispatchEvent(new Event('change',{bubbles:true}));"
-                + "   try{ window.angular.element(sel).triggerHandler('change'); }catch(e){} if($){try{$(sel).trigger('change');}catch(e){}}"
-                + "   await sleep(900); return tail+'='+norm(sel.options[sel.selectedIndex].textContent); };"
-                + " const out=[];"
-                + " out.push(await pick('Admission.AdmissionTypeID',/emergency/i));"
-                + " out.push(await pick('Admission.PatientSourceID',null));"
-                + " out.push(await pick('Admission.BedClassID',/emergency/i));"
-                + " out.push(await pick('Admission.WardID',/emergency/i));"
-                + " out.push(await pick('Admission.BillingClassID',/emergency/i));"
-                + " out.push(await pick('Admission.AdmissionPurposeID',/emergency/i));"
-                + " return out.join(' | '); }");
-        waitForAngular(400);
-        return r == null ? "(admission dropdowns: null)" : r.toString();
-    }
-
-    /**
-     * Load the Admission Type, Patient Source, Bed Class, Billing Class, Doctor and Location lists. The screen fills them with its own
-     * {@code FillAdmissionDropDown()} (found in the browser, 2026-10-27), which runs only once and is gated by
-     * {@code IsFillAdmissionDropDown}; until it has run, every one of those dropdowns holds just "--Select--" and Save answers "Please
-     * Select a valid Admission Type !!!!". It is therefore run here (flag reset first) and the Admission Type list waited for.
-     */
-    public void loadAdmissionLists() {
-        page.evaluate("() => { const e=document.querySelector(\"select[ng-model='Admission.AdmissionLocationID']\") || document.querySelector(\"input[ng-model='Registration.FirstName']\");"
-                + " const sc=angular.element(e).scope(); sc.$apply(function(){ sc.IsFillAdmissionDropDown=0; if(typeof sc.FillAdmissionDropDown==='function') sc.FillAdmissionDropDown(); }); }");
+    private String selectVacantBedAndPickBed() {
+        Locator roomTypeSelect = page.locator("#bd-rt");
+        java.util.List<String> roomTypes;
         try {
-            page.waitForFunction("() => { const s=document.querySelector(\"select[ng-model='Admission.AdmissionTypeID']\");"
-                    + " return !!s && s.options.length>1; }", null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) { System.out.println("Emergency_Admission: the Admission Type list did not load after FillAdmissionDropDown()"); }
-        waitForAngular(800);
+            roomTypes = roomTypeSelect.locator("option").allTextContents();
+        } catch (Exception e) {
+            com.kpj.core.Reasons.add("the Vacant Bed Selection Room Type dropdown (#bd-rt) was not found");
+            return "Room Type=(not found)";
+        }
+        String chosenRoom = null;
+        for (String raw : roomTypes) {
+            String t = raw == null ? "" : raw.trim();
+            if (t.isEmpty() || t.equalsIgnoreCase("select")) continue;
+            try { roomTypeSelect.selectOption(new SelectOption().setLabel(t)); } catch (Exception e) { continue; }
+            waitForAngular(1300);
+            Object vacantText = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+                    + " const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
+                    + " const el=[...document.querySelectorAll('*')].filter(vis).find(e => /\\d+\\s*vacant/i.test(norm(e.textContent)) && e.children.length===0);"
+                    + " return el ? norm(el.textContent) : ''; }");
+            String vt = vacantText == null ? "" : vacantText.toString();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)\\s*vacant", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(vt);
+            int vacant = m.find() ? Integer.parseInt(m.group(1)) : 0;
+            if (vacant > 0) { chosenRoom = t; break; }
+        }
+        if (chosenRoom == null) {
+            com.kpj.core.Reasons.add("Vacant Bed Selection: no Room Type currently has a vacant bed on this environment");
+            return "Room Type=(no room type currently has a vacant bed)";
+        }
+        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+                + " const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
+                + " const heading=[...document.querySelectorAll('h2,h3,h4')].filter(vis).find(h=>/census bed list/i.test(norm(h.textContent)) && !/non.census/i.test(norm(h.textContent)));"
+                + " if(heading) heading.scrollIntoView(); }");
+        waitForAngular(400);
+        // Some rows (e.g. Government-reserved beds, confirmed live via their row class "gov off") render their
+        // checkbox DISABLED - clicking one (even with force) never actually checks it, so Save still answers
+        // "Please Select Bed" despite no exception being thrown. Pick the first NOT-disabled one instead.
+        Locator bedCheckbox = page.locator("input[type=checkbox][aria-label^='Select bed']:not([disabled])").first();
+        String bedLabel;
+        try {
+            bedLabel = bedCheckbox.getAttribute("aria-label");
+            if (bedLabel == null) throw new RuntimeException("no enabled bed checkbox found");
+            bedCheckbox.scrollIntoViewIfNeeded();
+            bedCheckbox.click(new Locator.ClickOptions().setTimeout(8000));
+        } catch (Exception e) {
+            com.kpj.core.Reasons.add("Vacant Bed Selection: Room Type \"" + chosenRoom + "\" has vacant beds, but no ENABLED bed checkbox could be ticked in the Census Bed List (" + e.getMessage() + ")");
+            return "Room Type=" + chosenRoom + " | Bed=(could not tick a bed)";
+        }
+        waitForAngular(400);
+        return "Room Type=" + chosenRoom + " | Bed=" + bedLabel.replaceFirst("(?i)^select bed\\s*", "");
     }
 
     /**
-     * <b>Cash Counter</b> — Save answers "Please Select a valid Cash Counter !!!!" while the counter box is empty. The box is found by its
-     * model name (anything with "CashCounter") or its label, and a real option is picked through the select's own change handling and
-     * read back. Reports "(no cash counter field)" when the form has none, so a missing field is not mistaken for a selected one.
+     * Click <b>Save</b> and return the toast text. Confirmed live: a successful admission opens new report
+     * tabs the same way the old UI did, so the test's own tab-watching logic is unchanged.
      */
-    public String ensureCashCounterSelected() {
-        Object r = page.evaluate("async () => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const vis=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
-                + " const real=o=>o.value && !/^-*\\s*select\\s*-*$/i.test(norm(o.textContent));"
-                + " const find=()=>[...document.querySelectorAll('select')].find(x=>/cash\\s*counter/i.test((x.getAttribute('ng-model')||'')+' '+(x.id||'')+' '+(x.name||'')));"
-                + " let sel=null; for(let w=0;w<10;w++){ sel=find(); if(sel && [...sel.options].some(real)) break; await new Promise(r=>setTimeout(r,500)); }"
-                + " if(!sel) return 'CashCounter=(no cash counter field)';"
-                + " const cur=sel.options[sel.selectedIndex]; if(cur && real(cur)) return 'CashCounter='+norm(cur.textContent)+' (already selected)';"
-                + " const i=[...sel.options].findIndex(real); if(i<0) return 'CashCounter=(no options: '+sel.options.length+')';"
-                + " sel.selectedIndex=i; sel.dispatchEvent(new Event('change',{bubbles:true}));"
-                + " try{ window.angular.element(sel).triggerHandler('change'); }catch(e){} const $=window.jQuery; if($){try{$(sel).trigger('change');}catch(e){}}"
-                + " await new Promise(r=>setTimeout(r,600));"
-                + " return 'CashCounter='+norm(sel.options[sel.selectedIndex].textContent)+' ['+(sel.getAttribute('ng-model')||'?')+']'; }");
-        waitForAngular(400);
-        return r == null ? "CashCounter=(null)" : r.toString();
-    }
-
-    /**
-     * <b>Department</b> ({@code Admission.DepartmentID}) — Save's "Please Select Department First Then Doctor !"
-     * guard. The scope {@code $apply} assignment above does NOT stick here (the model stays {@code undefined} and
-     * the select shows "--Select--"), so select <b>Emergency Department</b> from the select's own option list via
-     * selectedIndex + change. This also refills the Doctor list (2 → 64 options) and clears the Doctor, so
-     * {@link #ensureDoctorSelected()} must run AFTER this. Returns the selected department.
-     */
-    public String ensureDepartmentSelected() {
-        Object r = page.evaluate("async () => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const real=o=>o.value && !/^-*\\s*select\\s*-*$/i.test(norm(o.textContent));"
-                + " let sel=null;"
-                + " for(let w=0;w<20;w++){ sel=document.querySelector(\"select[ng-model='Admission.DepartmentID']\"); if(sel && [...sel.options].some(real)) break; await new Promise(r=>setTimeout(r,500)); }"
-                + " if(!sel) return 'Dept=(no select)';"
-                + " let i=[...sel.options].findIndex(o=>real(o) && /emergency/i.test(norm(o.textContent)));"
-                + " if(i<0) i=[...sel.options].findIndex(real);"
-                + " if(i<0) return 'Dept=(no options)';"
-                + " sel.selectedIndex=i; sel.dispatchEvent(new Event('change',{bubbles:true})); const $=window.jQuery; if($){try{$(sel).trigger('change');}catch(e){}}"
-                + " await new Promise(r=>setTimeout(r,2500));"
-                // The Doctor list is filled from the Department, and Save refuses without a Doctor ("Please Select a valid Cash Counter !!!!" /
-                // "Please Select Doctor!"). When the Emergency department has no doctor loaded, walk the other departments until one does.
-                + " const docOk=()=>{ const d=document.querySelector(\"select[ng-model='Admission.DoctorID']\"); return !!d && [...d.options].some(real); };"
-                + " const tried=[norm(sel.options[i].textContent)+(docOk()?'':' (no doctors)')];"
-                + " if(!docOk()){ let n=0;"
-                + "   for(let k=0;k<sel.options.length && n<25 && !docOk();k++){ const o=sel.options[k]; if(!real(o) || k===i) continue; n++;"
-                + "     sel.selectedIndex=k; sel.dispatchEvent(new Event('change',{bubbles:true})); if($){try{$(sel).trigger('change');}catch(e){}}"
-                + "     for(let w=0;w<8 && !docOk();w++) await new Promise(r=>setTimeout(r,500));"
-                + "     tried.push(norm(o.textContent)+(docOk()?' (has doctors)':' (no doctors)')); if(docOk()){ i=k; } } }"
-                + " let val=null; document.querySelectorAll('*').forEach(el=>{ if(val)return; try{ const s=window.angular.element(el).scope(); let x=s; for(let k=0;k<15&&x;k++){ if(x.Admission){ val=x.Admission.DepartmentID; return; } x=x.$parent; } }catch(e){} });"
-                + " return 'Dept='+norm(sel.options[sel.selectedIndex].textContent)+' (DepartmentID='+JSON.stringify(val)+')'+(tried.length>1? ' [departments tried: '+tried.join(', ')+']' : ''); }");
-        waitForAngular(400);
-        return r == null ? "Dept=(null)" : r.toString();
-    }
-
-    /**
-     * <b>Doctor</b> ({@code Admission.DoctorID}) — the field Save's "Please Select Doctor!" guard checks. It is a
-     * SEPARATE dropdown from Attending Doctor ({@code Admission.AttendingDoctorID}): it is filtered by Department /
-     * Sub Department and so carries its own short option list. Assigning the Attending Doctor's id to it does NOT
-     * stick — Angular resets the model to 0 because that id isn't among its options — so pick from its OWN list via
-     * selectedIndex + change. Its options load async after the department change, so poll for a real one.
-     * Returns the selected doctor (or why it could not be selected). Same fix as IP &gt; Admission.
-     */
-    public String ensureDoctorSelected() {
-        Object r = page.evaluate("async () => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const real=sel=>[...sel.options].findIndex(o=>o.value && !/^-*\\s*select\\s*-*$/i.test(norm(o.textContent)));"
-                + " let sel=null;"
-                + " for(let w=0;w<20;w++){ sel=document.querySelector(\"select[ng-model='Admission.DoctorID']\"); if(sel && real(sel)>=0) break; await new Promise(r=>setTimeout(r,500)); }"
-                + " if(!sel) return 'Doctor=(no select)';"
-                + " const i=real(sel); if(i<0) return 'Doctor=(no options)';"
-                + " sel.selectedIndex=i; sel.dispatchEvent(new Event('change',{bubbles:true})); const $=window.jQuery; if($){try{$(sel).trigger('change');}catch(e){}}"
-                + " await new Promise(r=>setTimeout(r,600));"
-                + " let val=null; document.querySelectorAll('*').forEach(el=>{ if(val)return; try{ const s=window.angular.element(el).scope(); let x=s; for(let k=0;k<15&&x;k++){ if(x.Admission){ val=x.Admission.DoctorID; return; } x=x.$parent; } }catch(e){} });"
-                + " return 'Doctor='+norm(sel.options[i].textContent)+' (DoctorID='+JSON.stringify(val)+')'; }");
-        waitForAngular(400);
-        return r == null ? "Doctor=(null)" : r.toString();
-    }
-
-    /** Click <b>Save</b> ({@code IUDAdmission();}) and return the toast (verified live:
-     *  <b>"Patient Admitted Successfully."</b>). Synthetic click (the Save button is far right / off-viewport);
-     *  robust capture (watch .toast, 30s, re-scan). */
     public String saveAdmissionAndGetToast() {
-        // Department + Doctor are the admission fields the later cascades can drop — re-assert both here (department
-        // first), or Save answers "Please Select Department First Then Doctor !" / "Please Select Doctor!".
-        if (!Boolean.TRUE.equals(page.evaluate("() => { let v=null; document.querySelectorAll('*').forEach(el=>{ if(v!=null)return; try{ const s=window.angular.element(el).scope(); let x=s; for(let k=0;k<15&&x;k++){ if(x.Admission){ v=x.Admission.DepartmentID; return; } x=x.$parent; } }catch(e){} }); return !!v; }"))) {
-            { String d = ensureDepartmentSelected(); System.out.println("saveAdmission: re-assert " + d); if (d.contains("(no options)") || d.contains("(no select)")) com.kpj.core.Reasons.add("the Department dropdown is EMPTY (no options loaded), so Department - and the Doctor that cascades from it - cannot be set"); }
-        }
-        { String d = ensureDoctorSelected(); System.out.println("saveAdmission: re-assert " + d); if (d.contains("(no options)") || d.contains("(no select)")) com.kpj.core.Reasons.add("the Doctor dropdown is EMPTY (no options loaded) for the selected Department"); }
-        // Pre-save fill (2 passes) — re-set every mandatory patient field via the ACTUAL DOM inputs/selects (NOT
-        // just scope properties: the validation reads the input-committed model). setSel(force) re-selects
-        // Gender/ICCardType (they flip during the async cascade); the NationalId goes through the 12-maxlength input.
-        // Mirrors the IP Admission save that reliably clears "Please Enter NRIC / Email / Passport No".
-        for (int pass = 0; pass < 2; pass++) {
-            page.evaluate("(a) => {"
-                    + " const setSel=(ng,txt,force)=>{ const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')===ng); if(!e) return; const cur=(e.options[e.selectedIndex]||{}).text||''; const okCur=e.selectedIndex>0 && cur && !/^-*\\s*select\\s*-*$/i.test(cur.trim());"
-                    + "   if(!force && okCur) return; let i=[...e.options].findIndex(o=>(o.textContent||'').trim().toLowerCase()===(''+txt).toLowerCase()); if(i<0){ if(okCur) return; i=[...e.options].findIndex(o=>o.value && !/^-*\\s*select\\s*-*$/i.test((o.textContent||'').trim())); } if(i<0) return; e.selectedIndex=i; e.dispatchEvent(new Event('change',{bubbles:true})); const $=window.jQuery; if($){try{$(e).trigger('change');}catch(err){}} };"
-                    + " const setInp=(ng,v)=>{ const e=[...document.querySelectorAll('input,textarea')].find(x=>x.getAttribute('ng-model')===ng && (x.offsetParent!==null || !x.getAttribute('maxlength'))); if(!e) return; if((e.value||'').trim()) return; const c=angular.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); };"
-                    + " setSel('Registration.GenderID',a.gender,true); setSel('Registration.RaceID','Malay',true); setSel('Registration.ReligionID','Islam',true); setSel('Registration.MaritalStatusID','Single',true); setSel('Registration.BloodGroupID','O',true); setSel('Registration.ICCardTypeID','New IC',true); setSel('Registration.MobileCountryCode','60',true);"
-                    + " setInp('Registration.FirstName',a.first); setInp('Registration.FamilyName',a.family); setInp('Registration.DateOfBirth',a.dob); setInp('Registration.MobileNo',a.mobile); setInp('Registration.Email',a.email);"
-                    + " const nr=[...document.querySelectorAll(\"input[ng-model='Registration.NationalId']\")].find(x=>x.getAttribute('maxlength')==='12'); if(nr && !(nr.value||'').trim()){ const c=angular.element(nr).controller('ngModel'); nr.value=a.nric; if(c){c.$setViewValue(a.nric);c.$render();} nr.dispatchEvent(new Event('input',{bubbles:true})); nr.dispatchEvent(new Event('change',{bubbles:true})); }"
-                    + " return true; }",
-                    java.util.Map.of("gender", pGender == null ? "Male" : pGender, "first", pFullName == null ? "" : pFullName,
-                            "family", pFamilyName == null ? "" : pFamilyName, "dob", pDob == null ? "" : pDob,
-                            "mobile", pMobile == null ? "" : pMobile, "email", pEmail == null ? "" : pEmail, "nric", pNric == null ? "" : pNric));
-            waitForAngular(900);
-        }
-        // The Department/Doctor cascades above can drop a mandatory box (Ref Entity Name reloads after its type) - re-bind any left empty.
-        { String b = bindEmptyMandatorySelects(); if (!b.isEmpty()) System.out.println("saveAdmission: re-bound " + b); }
-        // Entered right before Save, not in the fill step: on IP > Admission the same box entered early made Save refuse with an unnamed
-        // "Please fill in all the mandatory fields!", and typed just before Save it saves.
-        { String rsn = fillReasonOfAdmissionIfEmpty(); if (!rsn.isEmpty()) System.out.println("saveAdmission: Reason of Admission " + rsn); }
-        page.evaluate("(a) => { window.__adToasts=[]; if(window.__adObs) window.__adObs.disconnect();"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__adToasts.includes(t)) window.__adToasts.push(t); }); };"
-                + " window.__adObs=new MutationObserver(grab); window.__adObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                // FORCE a fallback Passport Expiry on every Registration object + re-force Gender/ICCardType via the
-                // real selects, then click Save in the SAME tick (ICCardType flips to Passport during the async save).
-                + " const seen=new Set(); document.querySelectorAll('*').forEach(el=>{ try{ const s=angular.element(el).scope(); let x=s; for(let i=0;i<15&&x;i++){ const reg=x.Registration; if(reg && typeof reg==='object' && !seen.has(reg)){ seen.add(reg); reg.PassportExpirydate='31/12/2045'; } x=x.$parent; } }catch(e){} });"
-                + " const forceSel=(ng,txt)=>{ const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')===ng); if(!e) return; let i=[...e.options].findIndex(o=>(o.textContent||'').trim().toLowerCase()===(''+txt).toLowerCase()); if(i<0) return; e.selectedIndex=i; e.dispatchEvent(new Event('change',{bubbles:true})); const $=window.jQuery; if($){try{$(e).trigger('change');}catch(err){}} };"
-                + " forceSel('Registration.GenderID',a.gender); forceSel('Registration.ICCardTypeID','New IC');"
-                + " const b=[...document.querySelectorAll('button')].find(x=>x.getAttribute('ng-click')==='IUDAdmission();' && x.offsetParent!==null); if(b) b.click(); }",
-                java.util.Map.of("gender", pGender == null ? "Male" : pGender));
+        Locator saveBtn = page.locator("button").filter(new Locator.FilterOptions().setHasText(java.util.regex.Pattern.compile("^save$", java.util.regex.Pattern.CASE_INSENSITIVE))).first();
+        page.evaluate("() => { window.__eaToasts=[]; if(window.__eaObs) window.__eaObs.disconnect();"
+                + " const grab=()=>{ document.querySelectorAll('[class*=toast],[role=alert]').forEach(el=>{ if(!(el.offsetWidth||el.offsetHeight||el.getClientRects().length)) return;"
+                + "   const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__eaToasts.includes(t)) window.__eaToasts.push(t); }); };"
+                + " window.__eaObs=new MutationObserver(grab); window.__eaObs.observe(document.body,{childList:true,subtree:true}); grab(); }");
         try {
-            page.waitForFunction("() => (window.__adToasts||[]).some(a=>/admitted|success|please|select|enter/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(30000));
+            saveBtn.click(new Locator.ClickOptions().setTimeout(10000));
+        } catch (Exception e) {
+            return "could not click Save - " + e.getMessage();
+        }
+        try {
+            page.waitForFunction("() => (window.__eaToasts||[]).length > 0", null, new Page.WaitForFunctionOptions().setTimeout(20000));
         } catch (Exception ignore) {
             page.waitForTimeout(3000);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__adToasts||[]).includes(t)) (window.__adToasts=window.__adToasts||[]).push(t); }); }");
         }
-        Object r = page.evaluate("() => { const a=window.__adToasts||[]; return a.find(x=>/admitted successfully/i.test(x)) || a.find(x=>/admitted|success/i.test(x)) || a[0] || ''; }");
+        Object r = page.evaluate("() => { const a=window.__eaToasts||[]; return a.find(x=>/admitted/i.test(x)) || a[a.length-1] || ''; }");
         waitForAngular(500);
         return r == null ? "" : r.toString().trim();
-    }
-
-    // ---- low-level helpers (same style as RegistrationPage) --------------
-
-    /** Select a select2/ng-options dropdown (by ng-model) to the option with the given visible text. */
-    /**
-     * Select an option by text tolerantly, and SAY SO when the wanted text is not there.
-     *
-     * <p>{@link #setSel(String, String)} matches the option text EXACTLY and, on no match, does <b>nothing</b> —
-     * silently leaving the field unset. KLG/DSH spell the nationality "Malaysia" where this asked for "Malaysian",
-     * so the patient nationality never bound on those environments and nothing said so. (The sibling screens had the
-     * mirror-image bug: they fell back to the FIRST option and stored Afghanistan.)</p>
-     *
-     * <p>Normalised match (case/punctuation-insensitive) → prefix → substring, the fuzzy steps only for values of
-     * 4+ characters so "Mr." cannot prefix-match "Mrs". Warns loudly when it has to take the first option.</p>
-     */
-    private String setSelLike(String ngModel, String wanted) {
-        Object r = page.evaluate("([ng,txt]) => { const norm=s=>(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');"
-                + " const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')===ng); if(!e) return null;"
-                + " const opts=[...e.options].map((o,i)=>({o,i,t:(o.textContent||'').trim(),n:norm(o.textContent)}))"
-                + "   .filter(x=>x.o.value && !/^-*\\s*select\\s*-*$/i.test(x.t));"
-                + " if(!opts.length) return null;"
-                // Matching order matters. Asking for "Malaysia" once matched "Malay" - a RACE, not a nationality -
-                // because "malaysia".startsWith("malay"). So: exact first; then an option that EXTENDS the wanted
-                // text (Malaysian for Malaysia), shortest such option first; and only then an option the wanted
-                // text extends, and ONLY when it is at least 80% as long, which keeps "Malaysia"/"Malaysian" and
-                // rejects "Malay". Every fuzzy step still needs 4+ characters, so "Mr." can never reach "Mrs".
-                + " const MIN=4, NEAR=0.8; const w=norm(txt); let m=null, how='';"
-                + " if(w){ m=opts.find(x=>x.n===w); if(m) how='exact';"
-                + "   if(!m && w.length>=MIN){ const ext=opts.filter(x=>x.n.startsWith(w)).sort((a,b)=>a.n.length-b.n.length);"
-                + "     if(ext.length){ m=ext[0]; how='extends'; } }"
-                + "   if(!m && w.length>=MIN){ const sub=opts.filter(x=>x.n.length>=MIN && w.startsWith(x.n) && x.n.length>=w.length*NEAR)"
-                + "       .sort((a,b)=>b.n.length-a.n.length); if(sub.length){ m=sub[0]; how='near-prefix'; } }"
-                + "   if(!m && w.length>=MIN){ const c=opts.filter(x=>x.n.length>=MIN && (x.n.indexOf(w)>=0||w.indexOf(x.n)>=0)"
-                + "       && x.n.length>=w.length*NEAR).sort((a,b)=>b.n.length-a.n.length); if(c.length){ m=c[0]; how='contains'; } } }"
-                + " if(!m){ m=opts[0]; how='FIRST-OPTION-FALLBACK'; }"
-                + " const A=window.angular,$=window.jQuery;"
-                + " e.value=m.o.value; const c=A.element(e).controller('ngModel'); if(c){c.$setViewValue(m.o.value);c.$render();}"
-                + " if($){try{$(e).trigger('change'); $(e).select2('val',m.o.value);}catch(x){}}"
-                + " e.dispatchEvent(new Event('change',{bubbles:true}));"
-                + " return JSON.stringify({text:m.t, how}); }",
-                java.util.Arrays.asList(ngModel, wanted));
-        waitForAngular(150);
-        if (r == null) return "";
-        String s = r.toString();
-        java.util.regex.Matcher mt = java.util.regex.Pattern.compile("\"text\":\"([^\"]*)\"").matcher(s);
-        java.util.regex.Matcher mh = java.util.regex.Pattern.compile("\"how\":\"([^\"]*)\"").matcher(s);
-        String text = mt.find() ? mt.group(1) : "", how = mh.find() ? mh.group(1) : "";
-        if ("FIRST-OPTION-FALLBACK".equals(how)) {
-            System.out.println("setSelLike: WARNING " + ngModel + " has no option like \"" + wanted
-                    + "\" — fell back to the first option \"" + text + "\" (WRONG DATA will be saved)");
-            com.kpj.core.Reasons.add("the " + ngModel.replaceAll("^\\w+\\.", "").replaceAll("ID$", "") + " dropdown has no option like \"" + wanted + "\" on this environment - its FIRST option \"" + text + "\" was selected instead");
-        } else if (!"exact".equals(how)) {
-            System.out.println("setSelLike: " + ngModel + " \"" + wanted + "\" matched \"" + text + "\" (" + how + ")");
-        }
-        return text;
-    }
-
-    private void setSel(String ngModel, String optionText) {
-        page.evaluate("([ng,txt])=>{const $=window.jQuery;const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')===ng);"
-                + "if(!e)return;const o=[...e.querySelectorAll('option')].find(x=>x.textContent.trim()===txt);if(!o)return;e.value=o.value;"
-                + "const c=angular.element(e).controller('ngModel');if(c){c.$setViewValue(o.value);c.$render();}"
-                + "if($){try{$(e).trigger('change');$(e).select2('val',o.value);}catch(err){}}e.dispatchEvent(new Event('change',{bubbles:true}));}",
-                java.util.Arrays.asList(ngModel, optionText));
-        waitForAngular(150);
-    }
-
-    /** Like setSel but tolerant: if the exact option text isn't present, pick the first real option. */
-    private void setSelIfPresent(String ngModel, String optionText) {
-        page.evaluate("([ng,txt])=>{const $=window.jQuery;const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')===ng);"
-                + "if(!e)return;let o=[...e.querySelectorAll('option')].find(x=>x.textContent.trim()===txt);"
-                + "if(!o) o=[...e.querySelectorAll('option')].find(x=>x.value && !/^-*\\s*select/i.test((x.textContent||'').trim()));"
-                + "if(!o)return;e.value=o.value;const c=angular.element(e).controller('ngModel');if(c){c.$setViewValue(o.value);c.$render();}"
-                + "if($){try{$(e).trigger('change');$(e).select2('val',o.value);}catch(err){}}e.dispatchEvent(new Event('change',{bubbles:true}));}",
-                java.util.Arrays.asList(ngModel, optionText));
-        waitForAngular(150);
-    }
-
-    /** Fill an input/textarea (by ng-model) via the Angular model. */
-    private void fillModel(String ngModel, String value) {
-        page.evaluate("([ng,v])=>{const e=[...document.querySelectorAll('input,textarea')].find(x=>x.getAttribute('ng-model')===ng&&(x.offsetParent!==null||!x.getAttribute('maxlength')));"
-                + "if(!e)return;const c=angular.element(e).controller('ngModel');e.value=v;if(c){c.$setViewValue(v);c.$render();}"
-                + "e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));}",
-                java.util.Arrays.asList(ngModel, value));
     }
 
     // ---- report rasterization ---------------------------------------------

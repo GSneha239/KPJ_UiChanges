@@ -94,10 +94,10 @@ public class RoomType extends DevHisBase {
             }
         }
         step("Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
-                ok ? "PASSES because the toast is a success message: \"" + toast + "\"" + (rt.lastSaveMessage.isEmpty() ? "" : " and the server answered \"" + rt.lastSaveMessage + "\"")
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
                         + (listed.isEmpty() ? "; the new row was not found in the list afterwards" : "; the list now shows " + listed)
-                   : toast.isEmpty() ? "FAILS because no toast appeared — " + rt.saveDiagnosis()
-                                     : "FAILS because the toast is not a success message: \"" + toast + "\" — " + rt.saveDiagnosis(),
+                   : toast.isEmpty() ? "FAILS because no toast appeared"
+                                     : "FAILS because the toast is not a success message: \"" + toast + "\"",
                 ok ? "PASS" : "FAIL");
 
         addSummary("Existing room types before", String.valueOf(rows.size()));
