@@ -27,16 +27,19 @@ public abstract class IpUiBase extends DevHisBase {
     /** The screen's own steps; the screen is already open when this runs. */
     protected abstract void screen();
 
-    protected String description() { return "IP > " + title; }
+    protected String description() { return area() + " > " + title; }
+
+    /** The top side-menu group of the screen ("IP" here; other modules override it). */
+    protected String area() { return "IP"; }
 
     @Override
     protected void body() {
-        meta("IP - " + title, "IP > " + (groups.length > 0 ? String.join(" > ", groups) + " > " : "") + title, description());
+        meta(area() + " - " + title, area() + " > " + (groups.length > 0 ? String.join(" > ", groups) + " > " : "") + title, description());
         ui = new NewUi(page);
         ui.login(BASE, USER, PASS);
         step("Login", USER + " login", "Signed in", "Logged in as " + USER, "PASS");
         boolean ok = openScreen();
-        step(page, "Open " + title, "Side menu: IP > " + (groups.length > 0 ? String.join(" > ", groups) + " > " : "") + title,
+        step(page, "Open " + title, "Side menu: " + area() + " > " + (groups.length > 0 ? String.join(" > ", groups) + " > " : "") + title,
                 "The " + title + " screen is shown", ok ? "Opened " + page.url().replaceFirst("https?://[^/]+", "") + " - " + heading() : "Did NOT open (now on " + page.url() + ")",
                 ok ? "PASS" : "FAIL");
         if (!ok) return;
@@ -63,7 +66,7 @@ public abstract class IpUiBase extends DevHisBase {
     protected boolean openScreen() {
         Locator link = page.locator("a[href='" + route + "']");
         for (int i = 0; i < 3 && !link.first().isVisible(); i++) {
-            expand("IP");
+            expand(area());
             for (String g : groups) expand(g);
         }
         try {
@@ -87,7 +90,7 @@ public abstract class IpUiBase extends DevHisBase {
     /** Menu hop to another IP screen. */
     protected boolean goTo(String route2, String... groups2) {
         Locator link = page.locator("a[href='" + route2 + "']");
-        for (int i = 0; i < 3 && !link.first().isVisible(); i++) { expand("IP"); for (String g : groups2) expand(g); }
+        for (int i = 0; i < 3 && !link.first().isVisible(); i++) { expand(area()); for (String g : groups2) expand(g); }
         try { link.first().click(); page.waitForURL(u -> u.endsWith(route2), new Page.WaitForURLOptions().setTimeout(15000)); }
         catch (Exception e) { ui.go(route2); }
         page.waitForTimeout(3500);
@@ -302,5 +305,68 @@ public abstract class IpUiBase extends DevHisBase {
             step(page, name + " - error", "Run the " + name + " section", "No error", m + " | " + ui.popups(), "FAIL");
             try { closeDialog(); } catch (Exception ignore) { }
         }
+    }
+
+    /**
+     * Picks a patient the way a person does when the MRN box refuses an MRN: the search icon beside it opens "Patient Search";
+     * type a few digits, Search, click a row's Select. {@code status} is an optional status button ("Deceased", "Discharged"...),
+     * {@code nameRegex} an optional preference for the patient's name (a test-looking one first). Returns the MRN, or "" when nothing was picked.
+     */
+    /** MRNs the lookup helper must pass over (patients a screen already refused). */
+    protected final java.util.Set<String> lookupSkip = new java.util.HashSet<>();
+
+    protected String pickPatientViaLookup(String status, String nameRegex, String... mrnFragments) {
+        return pickPatientViaLookupAt(null, status, nameRegex, mrnFragments);
+    }
+
+    /** Same, for screens whose lookup icon has no label: it is the 2nd button after the MRN box {@code mrnBoxId}. */
+    protected String pickPatientViaLookupAt(String mrnBoxId, String status, String nameRegex, String... mrnFragments) {
+        for (String frag : mrnFragments) {
+            Locator open = mrnBoxId != null ? page.locator("#" + mrnBoxId).locator("xpath=following::button[2]")
+                    : page.locator("button[aria-label='Search patient']:visible").first();
+            if (open.count() == 0) return "";
+            open.click();
+            page.waitForTimeout(2000);
+            Locator d = page.locator("[role=dialog]:visible").last();
+            if (status != null && !status.isEmpty()) {
+                Locator sb = d.locator("button:text-is('" + status + "')");
+                if (sb.count() > 0 && !sb.first().isEnabled()) {
+                    // the status chips only work for inpatients
+                    Locator ipd = d.locator("button:text-is('IPD')");
+                    if (ipd.count() > 0 && ipd.first().isEnabled()) { ipd.first().click(); page.waitForTimeout(600); }
+                }
+                if (sb.count() > 0 && sb.first().isEnabled()) sb.first().click();
+            }
+            if (!frag.isEmpty()) {
+                Locator m = d.locator("#ps-mrn");
+                m.click();
+                m.press("Control+a");
+                m.pressSequentially(frag);
+            }
+            d.locator("button[type=submit]").first().click();
+            page.waitForTimeout(5000);
+            Locator rows = d.locator("tr:has(button[aria-label^='Select '])");
+            int n = rows.count();
+            if (n == 0) { System.out.println("LOOKUP " + status + "/" + frag + ": no rows"); closeDialog(); continue; }
+            Locator pickRow = null;
+            // rows already used and refused (lookupSkip) are passed over; a name match is preferred
+            for (int pass = 0; pass < 2 && pickRow == null; pass++) {
+                for (int i = 0; i < n && pickRow == null; i++) {
+                    String mr = String.valueOf(rows.nth(i).locator("button[aria-label^='Select ']").first().getAttribute("aria-label")).replace("Select ", "").trim();
+                    if (lookupSkip.contains(mr)) continue;
+                    if (pass == 0 && nameRegex != null && !java.util.regex.Pattern.compile(nameRegex, java.util.regex.Pattern.CASE_INSENSITIVE).matcher(rows.nth(i).innerText()).find()) continue;
+                    pickRow = rows.nth(i);
+                }
+            }
+            if (pickRow == null) { System.out.println("LOOKUP " + frag + ": every row already tried"); closeDialog(); continue; }
+            Locator b = pickRow.locator("button[aria-label^='Select ']").first();
+            String mrn = String.valueOf(b.getAttribute("aria-label")).replace("Select ", "").trim();
+            String name = pickRow.innerText().replaceAll("\\s+", " ");
+            b.click();
+            page.waitForTimeout(3500);
+            System.out.println("LOOKUP picked " + mrn + " | " + name.substring(0, Math.min(90, name.length())));
+            return mrn;
+        }
+        return "";
     }
 }
