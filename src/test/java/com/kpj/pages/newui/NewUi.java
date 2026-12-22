@@ -42,13 +42,35 @@ public class NewUi {
      * the Previous/Next Month buttons and clicks the (enabled, in-month) day cell.
      */
     public void pickDate(String id, java.time.LocalDate target) {
+        for (int tries = 0; ; tries++) {
+            try { pickDateOnce(id, target); return; }
+            catch (com.microsoft.playwright.PlaywrightException e) {
+                // the calendar closed or changed under us: close it and pick again
+                if (tries >= 2) throw e;
+                page.keyboard().press("Escape");
+                page.waitForTimeout(1000);
+            }
+        }
+    }
+
+    private void pickDateOnce(String id, java.time.LocalDate target) {
         page.locator("#" + id).scrollIntoViewIfNeeded();
-        page.locator("#" + id).click();
         Locator panel = page.locator(".p-datepicker-panel:visible").last();
-        panel.waitFor(new Locator.WaitForOptions().setTimeout(8000));
+        for (int attempt = 0; ; attempt++) {
+            page.locator("#" + id).click();
+            try {
+                panel.locator(".p-datepicker-select-year").waitFor(new Locator.WaitForOptions().setTimeout(6000));
+                break;
+            } catch (com.microsoft.playwright.PlaywrightException e) {
+                // the calendar did not open: close whatever is there and click the box again
+                if (attempt >= 2) throw e;
+                page.keyboard().press("Escape");
+                page.waitForTimeout(800);
+            }
+        }
         for (int i = 0; i < 36; i++) {
             java.time.YearMonth shown = java.time.YearMonth.of(
-                    Integer.parseInt(panel.locator(".p-datepicker-select-year").innerText().trim()),
+                    Integer.parseInt(panel.locator(".p-datepicker-select-year").innerText(new Locator.InnerTextOptions().setTimeout(5000)).trim()),
                     monthNo(panel.locator(".p-datepicker-select-month").innerText().trim()));
             int diff = java.time.YearMonth.from(target).compareTo(shown);
             if (diff == 0) break;

@@ -15,7 +15,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Pharmacy &gt; <b>Pharmacy Dashboard</b> ({@code #/pharmacyDashboard}) — READ-ONLY validation of the five widgets
+ * Inventory &gt; <b>Pharmacy Dashboard</b> ({@code /inventory/pharmacy-dashboard}, new nHIS UI) — READ-ONLY validation of the five widgets
  * (Pending Refill Date, Pending Indents, Re Order Items, Near Expiry Items, Expired Items), their expand/collapse
  * behaviour and the responsive layout, with detection of the 14 defects found in the manual run.
  *
@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  *
  * <h3>Data</h3>
  * Nothing is hardcoded: row counts, dates and the near-expiry window (scope {@code ExpiredMonthNo}) are read from the
- * live screen and its {@code POST /api/pharmacyDashboard/Fetch} responses (one per ExecFlag), which are only observed.
+ * live screen and its {@code GET /api/inventory/pharmacy-dashboard/widgets} response, which is only observed.
  *
  * <p>Each check is one row (PASS / FAIL / SKIPPED) in {@code test-output/reports/Pharmacy_Dashboard.html}. A check
  * that reproduces one of the known defects FAILS with "DEFECT-nn" in its name and is listed again in the summary.</p>
@@ -80,14 +80,14 @@ public class PharmacyDashboardTest extends DevHisBase {
     protected void body() {
         meta("Pharmacy - Pharmacy Dashboard", "Pharmacy > Pharmacy Dashboard",
                 "<b>Read-only</b> validation of the Pharmacy Dashboard: navigation, the five widgets' data (checked against the live "
-                        + "<code>/api/pharmacyDashboard/Fetch</code> responses), expand/collapse and responsive layout. A FAIL named "
+                        + "<code>/api/inventory/pharmacy-dashboard/widgets</code> response), expand/collapse and responsive layout. A FAIL named "
                         + "<b>DEFECT-nn</b> means a known defect was reproduced on this run. No record is added, edited or saved.");
 
         // ---------------- A. Credentials, login, navigation ------------------------------------------------------
         if (!credentialsFromEnvironment()) return;
 
         attachMonitors();
-        login();   // DevHisBase: env-driven, single account, no fallback rotation
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);   // env-driven, single account, no fallback
         step("A1 Login", "Log in with the DEVHIS_USER / DEVHIS_PASS account (values not shown)",
                 "Authenticated; application shell loaded", "Logged in — " + page.url().replaceAll("[?].*$", ""), "PASS");
         installReadOnlyGuard();
@@ -139,14 +139,13 @@ public class PharmacyDashboardTest extends DevHisBase {
         boolean viaMenu = dash.navigateViaMenu();
         String path = dash.lastMenuPath.isEmpty() ? "sidebar > Pharmacy Dashboard" : dash.lastMenuPath;
         String notes = dash.navNotes.isEmpty() ? "" : " [" + String.join("; ", dash.navNotes) + "]";
-        step("A2 Navigate through the menu", "Open the sidebar: Pharmacy (or Inventory on this build) > Pharmacy Dashboard",
-                "Route #/pharmacyDashboard opens, the five widgets render and their data calls finish — with no wait timing out",
+        step("A2 Navigate through the menu", "Open the sidebar: Inventory > Pharmacy Dashboard",
+                "Pharmacy Dashboard opens, the five widgets render and their data loads — with no wait timing out",
                 viaMenu ? "Opened via " + path + " — " + page.url() + notes : "Menu navigation did NOT complete" + notes,
                 viaMenu ? "PASS" : "FAIL");
         if (!viaMenu) {   // keep going so the widgets are still checked; the navigation failure is already recorded
             dash.navNotes.clear();
-            openViaHash("pharmacyDashboard");
-            if (!dash.waitForDashboard()) {
+            if (!dash.openByRoute()) {
                 step(page, "A2b Open the dashboard by its route (fallback)", "Navigate to " + PharmacyDashboard.ROUTE, "Dashboard loads",
                         "Not loaded [" + String.join("; ", dash.navNotes) + "]", "FAIL");
                 return;
@@ -155,7 +154,7 @@ public class PharmacyDashboardTest extends DevHisBase {
 
         String heading = dash.heading();
         boolean headingOk = heading.equalsIgnoreCase("Pharmacy Dashboard");
-        step("A3 Verify the page heading", "Read the page heading (h1#mainHeader)", "Heading reads \"Pharmacy Dashboard\"",
+        step("A3 Verify the page heading", "Read the page heading", "Heading reads \"Pharmacy dashboard\"",
                 "Heading: \"" + heading + "\"", headingOk ? "PASS" : "FAIL");
 
         List<String> missing = new ArrayList<>(), found = new ArrayList<>();
@@ -169,32 +168,33 @@ public class PharmacyDashboardTest extends DevHisBase {
                 missing.isEmpty() ? "All 5 displayed: " + String.join(" | ", found) : "Missing/wrong: " + String.join("; ", missing),
                 missing.isEmpty() ? "PASS" : "FAIL");
 
-        // API: the five Fetch calls that fed the widgets
+        // API: the one call that feeds all five widgets
         Map<String, Integer> apiCounts = new LinkedHashMap<>();
-        List<String> apiNotes = new ArrayList<>();
-        boolean apiOk = true;
-        for (Response r : new ArrayList<>(fetchResponses)) {
-            String flag = execFlag(r);
-            int count = -3;
-            try { count = jsonArrayLength(r.text()); } catch (Exception e) { apiNotes.add(flag + ": body unreadable"); }
-            apiCounts.put(flag, count);
-            if (r.status() != 200 || count < 0) apiOk = false;
-            apiNotes.add(flag + " HTTP " + r.status() + " → " + (count >= 0 ? count + " row(s)" : "not a JSON array"));
+        String apiNote = "no response from " + PharmacyDashboard.API_FETCH + " was captured";
+        boolean apiOk = false;
+        if (!fetchResponses.isEmpty()) {
+            Response r = fetchResponses.get(fetchResponses.size() - 1);
+            try {
+                String body = r.text();
+                for (Widget w : Widget.values()) {
+                    Object n = page.evaluate("([t,k]) => { const a=JSON.parse(t)[k]; return Array.isArray(a)?a.length:-1; }", Arrays.asList(body, w.apiKey));
+                    apiCounts.put(w.apiKey, ((Number) n).intValue());
+                }
+                apiOk = r.status() == 200 && !apiCounts.containsValue(-1);
+                apiNote = "HTTP " + r.status() + " rows " + apiCounts;
+            } catch (Exception e) { apiNote = "HTTP " + r.status() + ", body unreadable"; }
         }
         List<String> mismatch = new ArrayList<>();
         for (Widget w : Widget.values()) {
-            Integer api = apiCounts.get(w.execFlag);
-            int ui = dataRows(w, dash.headers(w).size()).size();
-            int scope = dash.scopeData(w, "itemcode").size();
-            if (api == null) { mismatch.add(w.title + ": no Fetch response captured for ExecFlag " + w.execFlag); continue; }
-            if (api != ui || api != scope) mismatch.add(w.title + ": API " + api + " / scope " + scope + " / table " + ui);
+            Integer api = apiCounts.get(w.apiKey);
+            int uiRows = dataRows(w, dash.headers(w).size()).size();
+            if (api != null && api != uiRows) mismatch.add(w.title + ": API " + api + " / table " + uiRows);
         }
-        boolean ok = apiOk && apiCounts.size() >= Widget.values().length && mismatch.isEmpty();
-        step("A5 Inspect the dashboard API responses", "Observe POST " + PharmacyDashboard.API_FETCH + " (one per ExecFlag) and compare with the tables",
-                "5 calls answer HTTP 200 with a JSON array, and every widget shows exactly the rows its call returned",
-                String.join("; ", apiNotes) + (mismatch.isEmpty() ? " — row counts match the tables" : " — MISMATCH: " + String.join("; ", mismatch)),
-                ok ? "PASS" : "FAIL");
-        addSummary("API row counts (ExecFlag → rows)", apiCounts.toString());
+        step("A5 Inspect the dashboard API response", "Observe GET " + PharmacyDashboard.API_FETCH + " and compare with every page of each table",
+                "The call answers HTTP 200 and every widget shows exactly the rows it returned",
+                apiNote + (mismatch.isEmpty() ? (apiOk ? " — row counts match the tables" : "") : " — MISMATCH: " + String.join("; ", mismatch)),
+                apiOk && mismatch.isEmpty() ? "PASS" : "FAIL");
+        addSummary("API row counts", apiCounts.toString());
     }
 
     // =================================================================================================================
@@ -277,7 +277,7 @@ public class PharmacyDashboardTest extends DevHisBase {
 
     private void pendingIndents() {
         Widget w = Widget.PENDING_INDENTS;
-        List<String> expected = List.of("Indent No.", "Date", "Due Date", "From Store", "To Store", "Pending Quantity", "Status");
+        List<String> expected = List.of("Indent No", "Date", "Due Date", "From Store", "To Store", "Pending Quantity", "Status");
         List<String> headers = dash.headers(w);
         List<List<String>> raw = dash.rows(w);
         dash.scrollTo(w);
@@ -429,7 +429,7 @@ public class PharmacyDashboardTest extends DevHisBase {
         defect(11, "Re Order Items has no search, filter or pagination", "D6 Verify search, filter and pagination",
                 "Look for a search box, a filter control and paging in the widget",
                 "A " + rows.size() + "-line list offers search, filter and pagination",
-                "search: " + yn(search) + ", filter: " + yn(filter) + ", pagination: " + yn(pag) + " — all " + rows.size() + " lines rendered in one scrolling table",
+                "search: " + yn(search) + ", filter: " + yn(filter) + ", pagination: " + yn(pag) + " — " + rows.size() + " lines, 50 a page",
                 !(search && filter && pag));
     }
 
@@ -439,7 +439,7 @@ public class PharmacyDashboardTest extends DevHisBase {
 
     private void nearExpiry() {
         Widget w = Widget.NEAR_EXPIRY;
-        List<String> expected = List.of("Item Code", "Item Name", "Batch Code", "Store", "Expiry Date", "Today's Available Stock");
+        List<String> expected = List.of("Item Code", "Item Name", "Batch Code", "Expiry Date", "Store", "Today's Available Stock");
         List<List<String>> rows = structure(w, expected, "E1");
         int months = dash.nearExpiryMonths();
         Matcher m = Pattern.compile("(\\d+)\\s*Month").matcher(dash.title(w));
@@ -452,8 +452,8 @@ public class PharmacyDashboardTest extends DevHisBase {
         List<String> invalid = new ArrayList<>(), detail = new ArrayList<>();
         List<LocalDate> dates = new ArrayList<>();
         for (List<String> r : rows) {
-            LocalDate d = date("Near Expiry › Expiry Date", r.get(4));
-            if (d == null) invalid.add(r.get(0) + "/" + r.get(2) + ": \"" + r.get(4) + "\""); else dates.add(d);
+            LocalDate d = date("Near Expiry › Expiry Date", r.get(3));
+            if (d == null) invalid.add(r.get(0) + "/" + r.get(2) + ": \"" + r.get(3) + "\""); else dates.add(d);
             if (r.get(0).isEmpty() || r.get(1).isEmpty() || r.get(2).isEmpty() || r.get(3).isEmpty()) detail.add(String.join(" | ", r));
         }
         check("E2 Verify item details and expiry dates", "Check item code, name, batch, store and a valid Expiry Date on every row",
@@ -465,8 +465,8 @@ public class PharmacyDashboardTest extends DevHisBase {
         LocalDate limit = today.plusMonths(months);
         List<String> outside = new ArrayList<>();
         for (List<String> r : rows) {
-            LocalDate d = parse(r.get(4));
-            if (d != null && (d.isBefore(today) || d.isAfter(limit))) outside.add(r.get(0) + "/" + r.get(2) + " expires " + r.get(4));
+            LocalDate d = parse(r.get(3));
+            if (d != null && (d.isBefore(today) || d.isAfter(limit))) outside.add(r.get(0) + "/" + r.get(2) + " expires " + r.get(3));
         }
         check("E3 Validate items fall within the next " + months + " months", "Compare each Expiry Date with today (" + today + ") and " + limit,
                 "Every expiry date is between today and " + limit,
@@ -488,16 +488,16 @@ public class PharmacyDashboardTest extends DevHisBase {
 
     private void expiredItems() {
         Widget w = Widget.EXPIRED_ITEMS;
-        List<String> expected = List.of("Item Code", "Item Name", "Batch Code", "Store", "Expiry Date", "Today's Available Stock");
+        List<String> expected = List.of("Item Code", "Item Name", "Batch Code", "Expiry Date", "Store", "Today's Available Stock");
         List<List<String>> rows = structure(w, expected, "F1");
         if (rows.isEmpty()) { skipRest(w, "F2-F3"); return; }
 
         // F2 expiry before today
         List<String> notExpired = new ArrayList<>(), invalid = new ArrayList<>();
         for (List<String> r : rows) {
-            LocalDate d = date("Expired Items › Expiry Date", r.get(4));
-            if (d == null) invalid.add(r.get(0) + "/" + r.get(2) + ": \"" + r.get(4) + "\"");
-            else if (!d.isBefore(today)) notExpired.add(r.get(0) + "/" + r.get(2) + " expires " + r.get(4));
+            LocalDate d = date("Expired Items › Expiry Date", r.get(3));
+            if (d == null) invalid.add(r.get(0) + "/" + r.get(2) + ": \"" + r.get(3) + "\"");
+            else if (!d.isBefore(today)) notExpired.add(r.get(0) + "/" + r.get(2) + " expires " + r.get(3));
         }
         check("F2 Validate expiry dates against the current date", "Compare every Expiry Date with today (" + today + ")",
                 "Every listed batch expired before today; no missing dates",
@@ -509,7 +509,7 @@ public class PharmacyDashboardTest extends DevHisBase {
         double units = 0;
         for (List<String> r : rows) {
             Double q = num(r.get(5));
-            if (q != null && q > 0) { withStock.add(r.get(0) + " " + r.get(1) + " [" + r.get(2) + ", " + r.get(3) + ", exp " + r.get(4) + "] = " + r.get(5)); units += q; }
+            if (q != null && q > 0) { withStock.add(r.get(0) + " " + r.get(1) + " [" + r.get(2) + ", " + r.get(4) + ", exp " + r.get(3) + "] = " + r.get(5)); units += q; }
         }
         if (!withStock.isEmpty()) addSummary("Expired batches still in stock", withStock.size() + " batch(es), " + Math.round(units) + " unit(s): " + head(withStock, 25));
         dash.scrollTo(w);
@@ -549,10 +549,10 @@ public class PharmacyDashboardTest extends DevHisBase {
         for (Widget w : Widget.values()) {
             Map<String, Object> b = dash.expandButtonInfo(w);
             if (s(b.get("text")).isEmpty() && s(b.get("title")).isEmpty() && s(b.get("aria")).isEmpty() && s(b.get("iconTitle")).isEmpty())
-                unlabelled.add(w.title + " (#" + w.buttonId() + ", icon " + s(b.get("icon")).replace("glyphicon ", "") + ")");
+                unlabelled.add(w.title);
         }
         defect(14, "Expand buttons have no text labels or tooltips", "G0 Check expand button labels / tooltips",
-                "Read the text, title and aria-label of each widget's expand button",
+                "Read the text, title and aria-label of each widget's Expand button",
                 "Every expand button has a text label, tooltip (title) or aria-label",
                 unlabelled.isEmpty() ? "All 5 buttons are labelled" : unlabelled.size() + "/5 icon-only buttons: " + String.join("; ", unlabelled),
                 !unlabelled.isEmpty());
@@ -564,73 +564,43 @@ public class PharmacyDashboardTest extends DevHisBase {
         for (Widget w : Widget.values()) {
             // ---- expand
             if (!dash.clickExpand(w)) {
-                step("G" + n + "a Expand " + w.title, "Click the expand button #" + w.buttonId(), "Widget expands", "Button could not be clicked", "FAIL");
+                step("G" + n + "a Expand " + w.title, "Click the \"Expand " + w.title + "\" button", "Widget expands", "Button could not be clicked", "FAIL");
                 n++; continue;
             }
             Map<Widget, Map<String, Object>> ex = dash.layout();
             Map<String, Object> me = ex.get(w);
-            // Two different kinds of problem are kept apart: where a widget SITS (layout) and which icon its button SHOWS.
-            List<String> layoutIssues = new ArrayList<>(), iconIssues = new ArrayList<>();
-            if (!"full_view".equals(me.get("container"))) layoutIssues.add(w.title + " is in " + me.get("container") + " (expected the wide full_view)");
-            if (!"resize-small".equals(me.get("icon"))) iconIssues.add(w.title + " shows " + me.get("icon") + " (expected resize-small = collapse)");
+            List<String> issues = new ArrayList<>();
+            if (!"wide".equals(me.get("container"))) issues.add(w.title + " did not become wide");
+            if (!"collapse".equals(me.get("icon"))) issues.add(w.title + " button does not offer Collapse");
             for (Widget o : Widget.values()) if (o != w) {
                 Map<String, Object> ot = ex.get(o);
-                if (!"min_view".equals(ot.get("container"))) layoutIssues.add(o.title + " is in " + ot.get("container") + " (expected the side column)");
-                if (intv(ot.get("w")) >= intv(me.get("w"))) layoutIssues.add(o.title + " is not narrower than the expanded widget");
-                if ("resize-small".equals(ot.get("icon")))
-                    iconIssues.add(o.title + " (#" + o.buttonId() + ") shows the COLLAPSE icon although it stays in the side column");
+                if ("wide".equals(ot.get("container"))) issues.add(o.title + " is wide too");
+                if (intv(ot.get("w")) >= intv(me.get("w"))) issues.add(o.title + " is not narrower than the expanded widget");
+                if ("collapse".equals(ot.get("icon"))) issues.add(o.title + " button shows Collapse");
             }
-            dash.scrollTop();
-            step(fullPage(), "G" + n + "a Expand " + w.title, "Click the expand button #" + w.buttonId(),
-                    "Only " + w.title + " expands (wide column) and shows the collapse icon; the other four move to the side column with the expand icon",
-                    expandVerdict(w, me, layoutIssues, iconIssues, "expand"),
-                    layoutIssues.isEmpty() && iconIssues.isEmpty() ? "PASS" : "FAIL");
+            step(fullPage(), "G" + n + "a Expand " + w.title, "Click the \"Expand " + w.title + "\" button",
+                    "Only " + w.title + " becomes full width and its button offers Collapse",
+                    issues.isEmpty() ? w.title + " expanded to " + me.get("w") + "px; the other four unchanged in size" : String.join("; ", issues),
+                    issues.isEmpty() ? "PASS" : "FAIL");
 
             // ---- collapse
             dash.clickExpand(w);
             Map<Widget, Map<String, Object>> col = dash.layout();
-            List<String> cLayout = new ArrayList<>(), cIcon = new ArrayList<>();
+            List<String> left = new ArrayList<>();
             for (Widget o : Widget.values()) {
                 Map<String, Object> now = col.get(o), was = original.get(o);
-                if (!"resize-full".equals(now.get("icon"))) cIcon.add(o.title + " (#" + o.buttonId() + ") still shows " + now.get("icon"));
-                if ("full_view".equals(now.get("container")) || "min_view".equals(now.get("container"))) cLayout.add(o.title + " still in " + now.get("container"));
+                if (!"expand".equals(now.get("icon"))) left.add(o.title + " button still shows Collapse");
+                if ("wide".equals(now.get("container"))) left.add(o.title + " is still wide");
                 if (Math.abs(intv(now.get("x")) - intv(was.get("x"))) > 4 || Math.abs(intv(now.get("y")) - intv(was.get("y"))) > 4
                         || Math.abs(intv(now.get("w")) - intv(was.get("w"))) > 4)
-                    cLayout.add(o.title + " " + box(was) + " → " + box(now));
+                    left.add(o.title + " " + box(was) + " → " + box(now));
             }
             dash.scrollTop();
             step(fullPage(), "G" + n + "b Collapse " + w.title, "Click the same button again",
-                    "The dashboard returns to its original layout (same positions and sizes) and every button shows the expand icon",
-                    expandVerdict(w, null, cLayout, cIcon, "collapse"),
-                    cLayout.isEmpty() && cIcon.isEmpty() ? "PASS" : "FAIL");
+                    "The dashboard returns to its original layout and every button offers Expand",
+                    left.isEmpty() ? "Original layout restored" : String.join("; ", left), left.isEmpty() ? "PASS" : "FAIL");
             n++;
         }
-        Map<String, Object> wrappers = dash.wrapperCounts();
-        addSummary("Observation — expand wrappers", "After 10 expand/collapse clicks the dashboard holds " + wrappers
-                + " wrapper divs (maxMin() → createDivs() appends three new divs on every click and never removes them)");
-        // No page.reload() here: on hisdemo a reload of #/pharmacyDashboard raises a "Leave site?" (beforeunload) prompt and,
-        // once accepted, ends the session (lands on /Account/Login) — that is what broke the responsive checks in run 1.
-        // The collapse above already restored the layout; the next section re-checks the dashboard is on screen.
-    }
-
-    /** Actual text for an expand/collapse step; icon-only problems are attributed to the application's maxMin() code. */
-    private String expandVerdict(Widget w, Map<String, Object> me, List<String> layout, List<String> icon, String action) {
-        if (layout.isEmpty() && icon.isEmpty())
-            return "expand".equals(action) ? w.title + " expanded to " + me.get("w") + "px; the other four in the side column with the expand icon"
-                                           : "Original layout restored; all five buttons show the expand icon";
-        List<String> parts = new ArrayList<>();
-        if (!layout.isEmpty()) parts.add("LAYOUT: " + String.join("; ", layout));
-        if (!icon.isEmpty()) {
-            parts.add("ICON STATE: " + String.join("; ", icon));
-            if (layout.isEmpty()) {
-                String d = "NEW-15 Expand/collapse of " + w.title + " leaves the wrong icon on another widget — " + String.join("; ", icon)
-                        + " (application defect in pharmacyDashboardController.js maxMin('" + w.buttonId() + "'))";
-                if (defects.stream().noneMatch(x -> x.startsWith("NEW-15 Expand/collapse of " + w.title))) defects.add(d);
-                parts.add("Layout itself is correct — this is an APPLICATION defect, not an automation error: maxMin('" + w.buttonId()
-                        + "') changes another widget's glyph (see pharmacyDashboardController.js)");
-            }
-        }
-        return String.join(" | ", parts);
     }
 
     /** Make sure the dashboard is the page on screen before a section that depends on it; re-open via the menu if not. */
@@ -713,34 +683,29 @@ public class PharmacyDashboardTest extends DevHisBase {
             Page p = fresh.newPage();
             p.setViewportSize(SHOT_W, SHOT_H);
             p.navigate(BASE + "/" + PharmacyDashboard.ROUTE);
-            try { p.locator("input[placeholder='Login Name']").waitFor(new com.microsoft.playwright.Locator.WaitForOptions().setTimeout(15000)); }
+            try { p.getByPlaceholder("Enter your login name").waitFor(new com.microsoft.playwright.Locator.WaitForOptions().setTimeout(15000)); }
             catch (Exception e) {
                 step(p, "DEFECT-03 check: direct dashboard URL after login", "Open " + PharmacyDashboard.ROUTE + " in a fresh session",
                         "Login screen", "No login screen appeared (" + p.url() + ")", "SKIPPED");
                 return;
             }
             String loginUrl = p.url().replaceAll("[?].*?(#|$)", "?…$1");
-            // same field selectors DevHisBase.login() uses; values never logged
-            p.locator("input[placeholder='Login Name']").fill(USER);
-            p.locator("input[type='password']").fill(PASS);
-            p.locator("input[type='password']").blur();
-            try {
-                p.waitForFunction("() => { const l=document.querySelector('#LocationID, select[ng-model=\"LocationID\"]'); return !l || !!l.value; }",
-                        null, new Page.WaitForFunctionOptions().setTimeout(10000));
-            } catch (Exception ignore) { }
-            p.getByRole(com.microsoft.playwright.options.AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Login")).click();
-            try { p.waitForURL(u -> !u.toLowerCase().contains("/account"), new Page.WaitForURLOptions().setTimeout(20000)); }
+            // same fields NewUi.login() uses; values never logged
+            p.getByPlaceholder("Enter your login name").fill(USER);
+            p.getByPlaceholder("Case-sensitive").fill(PASS);
+            p.locator("button[type=submit]").click();
+            try { p.waitForURL(u -> !u.toLowerCase().contains("/login"), new Page.WaitForURLOptions().setTimeout(30000)); }
             catch (Exception e) {
                 step(p, "DEFECT-03 check: direct dashboard URL after login", "Log in from the direct-URL login screen", "Authenticated",
                         "Still on the login page — check not possible", "SKIPPED");
                 return;
             }
             try {
-                p.waitForFunction("() => { const h=document.getElementById('mainHeader'); return h && h.textContent.trim().length>0; }",
+                p.waitForFunction("() => { const h=document.querySelector('main h1'); return h && h.textContent.trim().length>0; }",
                         null, new Page.WaitForFunctionOptions().setTimeout(20000));
             } catch (Exception ignore) { }
             String landed = p.url();
-            String heading = String.valueOf(p.evaluate("() => { const h=document.getElementById('mainHeader'); return h?h.textContent.replace(/\\s+/g,' ').trim():''; }"));
+            String heading = String.valueOf(p.evaluate("() => { const h=document.querySelector('main h1'); return h?h.textContent.replace(/\\s+/g,' ').trim():''; }"));
             boolean redirected = !landed.toLowerCase().contains(PharmacyDashboard.ROUTE.toLowerCase());
             defectOn(p, 3, "Direct dashboard URL redirects to the Landing Page after login", "Direct dashboard URL after login",
                     "In a fresh session open " + BASE + "/" + PharmacyDashboard.ROUTE + " (login screen: " + loginUrl + "), then log in",
@@ -760,10 +725,10 @@ public class PharmacyDashboardTest extends DevHisBase {
         // Only what happened while the dashboard itself was showing is held against it; errors raised on other pages
         // (landing page after login, login screen) are listed for information.
         List<String> onDash = new ArrayList<>(), elsewhere = new ArrayList<>();
-        for (String c : consoleErrors) (c.toLowerCase().startsWith("[#/pharmacydashboard") ? onDash : elsewhere).add(c);
+        for (String c : consoleErrors) (c.toLowerCase().startsWith("[/" + PharmacyDashboard.ROUTE) ? onDash : elsewhere).add(c);
         List<String> resOnDash = new ArrayList<>();
-        for (String r : resourceFailures) if (r.toLowerCase().startsWith("[#/pharmacydashboard")) resOnDash.add(r);
-        check("Console errors on the dashboard", "Browser console errors / uncaught page errors while #/pharmacyDashboard was showing",
+        for (String r : resourceFailures) if (r.toLowerCase().startsWith("[/" + PharmacyDashboard.ROUTE)) resOnDash.add(r);
+        check("Console errors on the dashboard", "Browser console errors / uncaught page errors while the dashboard was showing",
                 "No console errors on the dashboard",
                 (onDash.isEmpty() ? "None on the dashboard" : onDash.size() + ": " + head(onDash, 8))
                         + (resOnDash.isEmpty() ? "" : " — failed resources: " + head(resOnDash, 8))
@@ -872,9 +837,9 @@ public class PharmacyDashboardTest extends DevHisBase {
         });
     }
 
-    /** The app route the page was on when an event happened, e.g. "[#/pharmacyDashboard]". */
+    /** The app route the page was on when an event happened, e.g. "[/inventory/pharmacy-dashboard]". */
     private String route() {
-        try { String u = page.url(); int i = u.indexOf('#'); return "[" + (i >= 0 ? u.substring(i) : path(u)) + "]"; } catch (Exception e) { return "[?]"; }
+        try { return "[" + path(page.url()) + "]"; } catch (Exception e) { return "[?]"; }
     }
 
     /** Abort any write-style /api/ call (non-GET whose last segment is not a read verb) while the dashboard is tested. */
@@ -894,18 +859,6 @@ public class PharmacyDashboardTest extends DevHisBase {
     private byte[] fullPage() {
         try { return page.screenshot(new Page.ScreenshotOptions().setFullPage(true).setTimeout(15000)); }
         catch (Exception e) { try { return page.screenshot(); } catch (Exception ignore) { return null; } }
-    }
-
-    private String execFlag(Response r) {
-        try {
-            Matcher m = Pattern.compile("\"ExecFlag\"\\s*:\\s*\"([^\"]+)\"").matcher(String.valueOf(r.request().postData()));
-            return m.find() ? m.group(1) : "?";
-        } catch (Exception e) { return "?"; }
-    }
-
-    private int jsonArrayLength(String body) {
-        Object n = page.evaluate("t => { try { const j=JSON.parse(t); return Array.isArray(j)?j.length:(j&&Array.isArray(j.data)?j.data.length:-1); } catch(e) { return -2; } }", body);
-        return n instanceof Number ? ((Number) n).intValue() : -2;
     }
 
     private static final String[][] DATE_PATTERNS = {

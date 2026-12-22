@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is named CurrentItemStock — referenced by its fully-qualified name.
 
@@ -40,7 +39,7 @@ public class CurrentItemStockPrintItemLabel extends DevHisBase {
                 "Select a stock row by clicking it, click Print Item Label and verify the item label (a new tab with the QR and the selected "
                         + "item's code, batch and name) is generated.");
 
-        new LoginPage(page).login(BASE, USER, PASS);
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.CurrentItemStock cis = new com.kpj.pages.Inventory_page.CurrentItemStock(page);

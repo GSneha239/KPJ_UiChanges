@@ -1,41 +1,45 @@
 package com.kpj.tests.OT_page;
 
 import com.kpj.core.DevHisBase;
-import com.microsoft.playwright.Page;
-import com.microsoft.playwright.Request;
+import com.kpj.pages.newui.NewUi;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.options.SelectOption;
 
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.util.*;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.regex.Pattern;
-
-// The page object has the same simple name — it is referenced by its fully-qualified name.
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Operation Theatre &gt; <b>OT Details - Bill</b> ({@code #/OTDetailsListopdbill}) — full functional test (OB-01 … OB-24).
+ * OT &gt; <b>Procedure Details</b> (/ot/details) on the redesigned UI (the old "OT Details") - a full functional test.
  *
- * <p>List: page load and defaults, Search by date range, the data the grid shows, MRN search and filter, OT Theatre / OT Table filter, the
- * Status checkbox, Edit, Bill (OPD and IPD records), Print, Investigation View, File Linking and Back. Form (New): Title list, Reg. Type default,
- * validations (patient, MRN, From Time, OT Theatre), the "use current time" checkboxes, Total Minutes, Save, the screen shown after Save, and Bill on
- * the record just saved. Console / API errors at the end. Report: {@code test-output/reports/OT_OTDetailsBill.html}.</p>
+ * <ol>
+ *   <li>List: filters (Patient Type, MRN, dates, OT Theatre, OT Table), Search and the "N record(s)" counter.</li>
+ *   <li><b>New</b>: Save with nothing filled shows the validation chain "Please Add From Time" -> "Please Add To Time" -> "Please Select OT Theatre" ->
+ *       "Please Select OT Result" -> "Please Select Procedure Type" -> "Please Select Anesthesia Type".</li>
+ *   <li>An admitted patient (-Dod.mrn, default 1100339387) by MRN; From / To time with the "Current time" ticks (no times are typed); OT Theatre, OT Result,
+ *       OT Status, Procedure Type, Anesthesia Type; <b>Save</b> -> "OT Detail Saved Successfully".</li>
+ *   <li>The saved record is found in the list by MRN; <b>Investigation View</b> opens for the selected record; <b>Edit</b> opens the saved values; the Remarks are changed and
+ *       saved, and the next Edit shows the new Remarks.</li>
+ * </ol>
  *
- * <h3>Data</h3>
- * <ul>
- *   <li><b>Each run creates one OT Details record</b> (Save) for the admitted patient {@code -Dob.mrn} (default 1100339440), today 10:00–11:00 AM,
- *       General OT, Successful, Completed, Minor, the first Anesthesia Type. Use {@code -Dob.save=false} to skip the Save cases.</li>
- *   <li>The Status checkbox is clicked on one record and, if the change was saved, clicked again so the record ends Active.</li>
- *   <li>Bill only opens the OPD / IPD Bill screen and checks the patient was handed over — no bill is generated or saved.</li>
- *   <li>The list search range is {@code -Dob.from} (default: 25 days ago) to today.</li>
- * </ul>
- *
- * <pre>
- *   mvn -o test -Dtest=com.kpj.tests.OT_page.OTDetailsBill -Ddevhis.postrun=off
- * </pre>
+ * <p>Dates are never typed. This test SAVES and EDITS a real OT Detail; {@code -Dod.save=false} stops before Save.</p>
  */
 public class OTDetailsBill extends DevHisBase {
 
-    public OTDetailsBill() { super("OT_OTDetailsBill"); }
+    protected static final String MRN = System.getProperty("od.mrn", "1100339387");
+    private static final boolean DO_SAVE = !"false".equalsIgnoreCase(System.getProperty("od.save", "true"));
+    private static final String EDITED_REMARK = "Edited by automation";
+
+    /** Screen being tested: OT Details - OPD Bill and Cath Lab Details are the same component with their own route. */
+    protected final String route, newRoute, subGroup, screenName;
+    protected NewUi ui;
+
+    public OTDetailsBill() {
+        super("OT_OTDetailsBill");
+        this.route = "/ot/details/opd-bill";
+        this.newRoute = "/ot/details/new";
+        this.subGroup = null;
+        this.screenName = "OT Details - OPD Bill";
+    }
 
     public static void main(String[] args) {
         OTDetailsBill t = new OTDetailsBill();
@@ -45,499 +49,512 @@ public class OTDetailsBill extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-    private static final Pattern API = Pattern.compile("^https?://[^/]+/api/", Pattern.CASE_INSENSITIVE);
-
-    private com.kpj.pages.OT_page.OTDetailsBill ob;
-    private final LocalDate today = LocalDate.now();
-    private final String from = System.getProperty("ob.from", today.minusDays(25).format(DMY));
-    private final String mrnNew = System.getProperty("ob.mrn", "1100339440");
-    private final boolean doSave = !"false".equalsIgnoreCase(System.getProperty("ob.save", "true"));
-
-    private final List<String> consoleErrors = new CopyOnWriteArrayList<>();
-    private final List<String> apiFailures = new CopyOnWriteArrayList<>();
-    private final List<String> defects = new ArrayList<>();
-    private final List<String> observations = new ArrayList<>();
-    private Map<String, Object> firstRow = new LinkedHashMap<>();
-    private Object savedId = null;
-    private int listRows = 0;
-
-    private static final class R {
-        String desc, expected, actual = "", status = "PASS";
-        R(String desc, String expected) { this.desc = desc; this.expected = expected; }
-        R set(String actual, boolean ok) { this.actual = actual; this.status = ok ? "PASS" : "FAIL"; return this; }
-        R set(String actual, String status) { this.actual = actual; this.status = status; return this; }
+    /** The visible buttons of the screen (name, aria-label or title), for a failure message. */
+    private String visibleButtons() {
+        return String.valueOf(page.locator("main button:visible").evaluateAll("els => els.map(e => (e.textContent.trim() || e.getAttribute('aria-label') || e.title || '?').replace(/\\\\s+/g,' ').slice(0,18)).join(' | ')"));
     }
-    private interface Body { R run(); }
 
-    // =================================================================================================================
+    protected String mainText() { return page.locator("main").innerText().replaceAll("\\s+", " ").trim(); }
+
+    private List<String> optionTexts(String id) {
+        List<String> out = new ArrayList<>();
+        for (String o : page.locator("#" + id + " option").allInnerTexts()) { String t = o.trim(); if (!t.isEmpty() && !t.startsWith("--")) out.add(t); }
+        return out;
+    }
+
+    private String select(String id, String want, int waitMs) {
+        List<String> opts = optionTexts(id);
+        if (opts.isEmpty()) return "";
+        String pick = opts.get(0);
+        for (String o : opts) if (o.equalsIgnoreCase(want)) { pick = o; break; }
+        page.locator("#" + id).selectOption(new SelectOption().setLabel(pick));
+        page.waitForTimeout(waitMs);
+        return pick;
+    }
+
+    /** Clicks Save and returns the message the screen shows (the toast lives about 5 seconds, so it is polled right after the click). */
+    private String save() {
+        for (int i = 0; i < 16 && page.locator("main button:text-is('Save'):visible").count() == 0; i++) page.waitForTimeout(500);
+        if (page.locator("main button:text-is('Save'):visible").count() == 0) return "No Save button on " + page.url() + ". Visible buttons: " + visibleButtons();
+        page.locator("main button:text-is('Save')").first().click();
+        String last = "";
+        for (int i = 0; i < 20; i++) {
+            page.waitForTimeout(300);
+            String t = ui.popups();
+            if (!t.isBlank()) { last = t; if (t.toLowerCase().matches(".*(success|please|fail|error).*")) return t; }
+        }
+        return last;
+    }
+
+    private void check(String stepName, String desc, String expectedMsg) {
+        String got = save();
+        step(page, stepName, desc, "The screen says \"" + expectedMsg + "\"", got.isEmpty() ? "No message appeared" : "The screen says \"" + got + "\"",
+                got.toLowerCase().contains(expectedMsg.toLowerCase()) ? "PASS" : "FAIL");
+    }
+
+    /** Opens this screen's list from the menu; true when the list is shown. */
+    protected boolean openScreen() {
+        ui.openMenu("OT", route);
+        if (subGroup != null && !page.url().endsWith(route)) {
+            page.locator("nav button").filter(new Locator.FilterOptions().setHasText(subGroup)).first().click();
+            page.waitForTimeout(800);
+            page.locator("a[href='" + route + "']").first().click();
+            page.waitForTimeout(3500);
+        }
+        return page.url().endsWith(route) && page.locator("#otdMrn").count() > 0;
+    }
+
+    /** Searches the list by MRN (default dates) and returns the row of that MRN, or null. */
+    protected Locator findRecord() {
+        page.locator("#otdMrn").fill(MRN);
+        page.locator("main button:text-is('Search')").first().click();
+        page.waitForTimeout(4500);
+        Locator row = page.locator("main [role=row]").filter(new Locator.FilterOptions().setHasText(MRN));
+        return row.count() > 0 ? row.first() : null;
+    }
+
+    // ---- the eight steps of the OT sheet ------------------------------------------------------------------------------------------------------
+
+    private interface Check { String[] run() throws Exception; }
+
+    /** Clicks one list button (Copy, CSV, Excel, PDF) and says what the screen did: a file download, or a message. */
+    private String[] exportClick(String label) {
+        com.microsoft.playwright.Locator b = page.locator("main button:text-is('" + label + "')").first();
+        if (b.count() == 0) return new String[]{label + " button is not on the screen", "FAIL"};
+        if (!b.isEnabled()) return new String[]{"Not exercised: " + label + " is disabled because the list shows no records", "SKIPPED"};
+        if (label.equals("Copy")) {
+            // Copy gives no file and no message: read what the screen puts on the clipboard
+            page.evaluate("() => { window.__copied = null; navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }; }");
+            b.click();
+            page.waitForTimeout(2000);
+            Object got = page.evaluate("() => window.__copied");
+            String c = got == null ? "" : String.valueOf(got);
+            if (c.isBlank()) return new String[]{"Copy was clicked but nothing was put on the clipboard (screen says: " + ui.popups() + ")", "FAIL"};
+            String head = c.split("\\R")[0].replaceAll("\\s+", " ");
+            return new String[]{"Copy put " + c.split("\\R").length + " line(s) on the clipboard, starting \"" + (head.length() > 100 ? head.substring(0, 100) : head) + "\" (the screen shows no confirmation)", "PASS"};
+        }
+        if (label.equals("PDF")) {
+            // PDF opens a print view in a new window: keep the print dialog closed and read that window
+            page.evaluate("() => { window.__pv = null; window.__printed = false; const o = window.__open || (window.__open = window.open.bind(window)); window.open = (...a) => { const w = o(...a); if (w) { window.__pv = w; w.print = () => { window.__printed = true; }; } return w; }; }");
+            b.click();
+            page.waitForTimeout(4000);
+            String r = String.valueOf(page.evaluate("() => { const w = window.__pv; if (!w || w.closed) return ''; const t = w.document.body ? w.document.body.innerText.replace(/\\s+/g, ' ').trim() : ''; const n = w.document.querySelectorAll('tr').length; w.close(); return t ? n + ' table row(s): ' + t.slice(0, 90) : ''; }"));
+            if (r.isBlank()) return new String[]{"PDF was clicked but no print view with content opened (screen says: " + ui.popups() + ")", "FAIL"};
+            return new String[]{"PDF opened the print view with " + r, "PASS"};
+        }
+        try {
+            com.microsoft.playwright.Download d = page.waitForDownload(new com.microsoft.playwright.Page.WaitForDownloadOptions().setTimeout(8000), () -> b.click());
+            return new String[]{label + " downloaded the file " + d.suggestedFilename(), "PASS"};
+        } catch (Exception e) {
+            String msg = "";
+            for (int i = 0; i < 6 && msg.isBlank(); i++) { page.waitForTimeout(400); msg = ui.popups(); }
+            boolean bad = msg.toLowerCase().matches(".*(fail|error|no record|not found).*");
+            if (msg.isBlank()) return new String[]{label + " was clicked but no file and no message appeared", "FAIL"};
+            return new String[]{label + " was clicked; the screen says \"" + (msg.length() > 160 ? msg.substring(0, 160) : msg) + "\"", bad ? "FAIL" : "PASS"};
+        }
+    }
+
+    /** Clicks Patient Search beside the MRN box and checks the Find Patient popup. */
+    private String[] patientSearchClick() {
+        com.microsoft.playwright.Locator b = page.locator("main button:has-text('Patient Search'), main button[title='Patient Search'], main button[aria-label='Patient Search']").first();
+        if (b.count() == 0) return new String[]{"Patient Search button is not on the screen", "FAIL"};
+        b.click();
+        page.waitForTimeout(1500);
+        boolean dlg = page.locator("[role=dialog]:visible").count() > 0;
+        String t = dlg ? page.locator("[role=dialog]:visible").last().innerText().replaceAll("\\s+", " ").trim() : "";
+        page.keyboard().press("Escape");
+        page.waitForTimeout(600);
+        return new String[]{dlg ? "The Find Patient popup opened: " + (t.length() > 120 ? t.substring(0, 120) : t) : "No popup opened", dlg ? "PASS" : "FAIL"};
+    }
+
+    private void scn(String name, String desc, String expected, Check c) {
+        String[] r;
+        try { r = c.run(); }
+        catch (Exception e) {
+            List<String> why = new ArrayList<>();
+            for (String line : String.valueOf(e.getMessage()).split("\\R")) {
+                String t = line.trim();
+                if (t.startsWith("message=") || t.startsWith("- waiting for") || t.contains("intercepts pointer events")) { why.add(t.length() > 160 ? t.substring(0, 160) : t); if (why.size() == 2) break; }
+            }
+            r = new String[]{"Automation error: " + (why.isEmpty() ? String.valueOf(e.getMessage()).split("\\R")[0] : String.join(" | ", why)), "FAIL"};
+            try { ui.press("Close"); } catch (Exception ignore) { }
+        }
+        step(page, name, desc, expected, r[0], r[1]);
+    }
+
+    private Locator stepTab(String title) { return page.locator("main button").filter(new Locator.FilterOptions().setHasText(title)).first(); }
+
+    private boolean onStep(String title, int n) {
+        stepTab(title).click();
+        page.waitForTimeout(1200);
+        return mainText().contains(n + " of 8");
+    }
+
+    /** Opens a "Get ..." popup, searches it, ticks the first row and adds it; returns what happened. */
+    private String addFromPopup(String openBtn) {
+        page.locator("main button:text-is('" + openBtn + "')").first().click();
+        page.waitForTimeout(3000);
+        Locator dlgs = page.locator("[role=dialog]:visible");
+        if (dlgs.count() == 0) return "the popup did not open";
+        Locator d = dlgs.last();
+        Locator firstSel = d.locator("select");
+        if (firstSel.count() > 0) {
+            List<String> opts = new ArrayList<>();
+            for (String o : firstSel.first().locator("option").allInnerTexts()) { String t = o.trim(); if (!t.isEmpty() && !t.startsWith("--")) opts.add(t); }
+            if (!opts.isEmpty()) { firstSel.first().selectOption(new SelectOption().setLabel(opts.get(0))); page.waitForTimeout(800); }
+        }
+        Locator s = d.locator("button:text-is('Search')");
+        if (s.count() > 0) { s.first().click(); page.waitForTimeout(3500); }
+        Locator boxes = d.locator("tbody input[type=checkbox]");
+        if (boxes.count() == 0) { ui.press("Close"); return "the popup lists nothing"; }
+        String what = d.locator("tbody tr").first().innerText().replaceAll("\\s+", " ").trim();
+        boxes.first().click();
+        page.waitForTimeout(500);
+        Locator ok = d.locator("button").filter(new Locator.FilterOptions().setHasText(java.util.regex.Pattern.compile("^\\s*(Add|OK|Select)\\s*$"))).first();
+        ok.click();
+        page.waitForTimeout(2500);
+        return "added \"" + (what.length() > 70 ? what.substring(0, 70) : what) + "\"";
+    }
+
+    /** Walks the 8 steps of the OT sheet and fills what each holds. Skipped on a form that has no steps. */
+    private void walkSteps() {
+        if (page.locator("main button").filter(new Locator.FilterOptions().setHasText("Surgery Details")).count() == 0) return;
+
+        scn("OT sheet step 1 - the other time boxes", "Tick the Current time box of Wheel In, Anesthesia Start, Surgery Start, Wheel Out, Anesthesia End and Surgery End", "Each time is filled", () -> {
+            onStep("OT Sheet Details", 1);
+            List<String> got = new ArrayList<>();
+            boolean all = true;
+            for (String[] t : new String[][]{{"Wheel In Time", "otdewheelintime"}, {"Anesthesia Start Time", "otdeanesthesiastarttime"}, {"Surgery Start Time", "otdesurgerystarttime"},
+                    {"Wheel Out Time", "otdewheelouttime"}, {"Anesthesia End Time", "otdeanesthesiaendtime"}, {"Surgery End Time", "otdesurgeryendtime"}}) {
+                page.locator("input[aria-label='Current time for " + t[0] + "']").click(new Locator.ClickOptions().setForce(true));
+                page.waitForTimeout(400);
+                String v = page.locator("#" + t[1]).inputValue();
+                got.add(t[0] + " " + (v.isBlank() ? "EMPTY" : v));
+                if (v.isBlank()) all = false;
+            }
+            return new String[]{String.join(", ", got), all ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet step 2 - Surgery Details: Get Procedure Details", "Open Surgery Details, click Get Procedure Details, tick a procedure and add it", "The procedure is listed under Surgery Description", () -> {
+            if (!onStep("Surgery Details", 2)) return new String[]{"Step 2 of 8 did not open", "FAIL"};
+            String r = addFromPopup("Get Procedure Details");
+            boolean ok = r.startsWith("added") && !mainText().contains("No procedure added");
+            return new String[]{r + (ok ? "; the table now lists it" : "; the table still says no procedure added"), ok ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet step 3 - Doc/Emp Details: Get Doctors and Get Staff", "Open Doc/Emp Details, add a doctor with Get Doctors and a staff member with Get Staff", "The surgical team lists the doctor and the employee", () -> {
+            if (!onStep("Doc/Emp Details", 3)) return new String[]{"Step 3 of 8 did not open", "FAIL"};
+            String d = addFromPopup("Get Doctors");
+            boolean docOk = d.startsWith("added") && !mainText().contains("No doctor added");
+            String s = addFromPopup("Get Staff");
+            boolean staffOk = s.startsWith("added") && !mainText().contains("No employee added");
+            return new String[]{"Doctor: " + d + (docOk ? " (listed)" : " (not listed)") + " | Staff: " + s + (staffOk ? " (listed)" : " (not listed)"), docOk && staffOk ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet step 4 - OT Notes", "Open OT Notes and read its note boxes", "Surgery, Anesthesia, Perfusionist, Nursing, Pre / Intra / Post Surgery notes are offered", () -> {
+            if (!onStep("OT Notes", 4)) return new String[]{"Step 4 of 8 did not open", "FAIL"};
+            String t = mainText();
+            List<String> missing = new ArrayList<>();
+            for (String n : new String[]{"Surgery Notes", "Anesthesia Notes", "Perfusionist Notes", "Nursing Notes", "Pre Surgery Notes", "Intra Surgery Notes", "Post Surgery Notes"}) if (!t.contains(n)) missing.add(n);
+            return new String[]{missing.isEmpty() ? "All seven note boxes are offered" : "Missing: " + missing, missing.isEmpty() ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet step 5 - Post Operative Instructions", "Choose an instruction and click Add", "The instruction is listed", () -> {
+            if (!onStep("Post Operative Instructions", 5)) return new String[]{"Step 5 of 8 did not open", "FAIL"};
+            Locator addBtn = page.locator("main button:text-is('Add'):visible").first();
+            Locator sel = addBtn.locator("xpath=ancestor::*[.//select][1]").locator("select").first();
+            for (int i = 0; i < 12 && sel.locator("option").count() < 2; i++) page.waitForTimeout(500);
+            List<String> opts = new ArrayList<>();
+            for (String o : sel.locator("option").allInnerTexts()) { String t = o.trim(); if (!t.isEmpty() && !t.startsWith("--")) opts.add(t); }
+            if (opts.isEmpty()) return new String[]{"Not exercised: the Post Operative Instruction list has no entries on this environment (no master data). Visible selects: " + page.locator("main select:visible").evaluateAll("els => els.map(e => (e.id || e.name || '?') + ':' + e.options.length).join(', ')"), "SKIPPED"};
+            sel.selectOption(new SelectOption().setLabel(opts.get(0)));
+            page.waitForTimeout(500);
+            addBtn.click();
+            page.waitForTimeout(1500);
+            boolean ok = !mainText().contains("No instruction added");
+            return new String[]{"Added \"" + opts.get(0) + "\"; " + (ok ? "the table lists it" : "the table still says no instruction added"), ok ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet step 6 - Preoperative Check List", "Open the check list and read its nurses and criteria", "The Admitting Nurse and OT Nurse lists are offered", () -> {
+            if (!onStep("Preoperative Check List", 6)) return new String[]{"Step 6 of 8 did not open", "FAIL"};
+            String t = mainText();
+            boolean ok = t.contains("Admitting Nurse") && t.contains("OT Nurse") && t.contains("CRITERIA");
+            return new String[]{ok ? "Criteria table, Admitting Nurse and OT Nurse are shown" : "The check list is incomplete", ok ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet step 7 - Surgical Safety Checklist", "Open the safety checklist and read it", "Sign In, Time Out and the four signature pads are shown", () -> {
+            if (!onStep("Surgical Safety Checklist", 7)) return new String[]{"Step 7 of 8 did not open", "FAIL"};
+            String t = mainText();
+            boolean ok = t.contains("SIGN IN") && t.contains("TIME OUT") && t.contains("Surgeon's Sign") && t.contains("Anesthetist's Sign") && t.contains("Scrub Nurse's Sign") && t.contains("Circulating Nurse's Sign");
+            return new String[]{ok ? "Sign In, Time Out and the four signature pads are shown" : "The safety checklist is incomplete", ok ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet step 8 - Preoperative Diagnosis", "Open Preoperative Diagnosis and read it", "The ICD Code / Description entry and the diagnosis table are shown", () -> {
+            if (!onStep("Preoperative Diagnosis", 8)) return new String[]{"Step 8 of 8 did not open", "FAIL"};
+            String t = mainText();
+            boolean ok = t.contains("ICD Code") && t.contains("Description") && t.contains("PREOPERATIVE DIAGNOSIS");
+            return new String[]{ok ? "ICD Code, Description, Add and the diagnosis table are shown" : "The diagnosis step is incomplete", ok ? "PASS" : "FAIL"};
+        });
+
+        scn("OT sheet - Previous and Next", "Click Previous, then Next on the last step", "The step number moves back and Next on step 8 does nothing", () -> {
+            Locator prev = page.locator("main button:visible").filter(new Locator.FilterOptions().setHasText(java.util.regex.Pattern.compile("^\\s*Previous\\s*$")));
+            if (prev.count() == 0) prev = page.locator("main button[aria-label*='revious' i]:visible, main button[title*='revious' i]:visible");
+            if (prev.count() == 0) return new String[]{"No Previous button is visible on step 8. Visible buttons: " + visibleButtons(), "FAIL"};
+            prev.first().click();
+            page.waitForTimeout(800);
+            boolean back = mainText().contains("7 of 8");
+            Locator next = page.locator("main button:visible").filter(new Locator.FilterOptions().setHasText(java.util.regex.Pattern.compile("^\\s*Next\\s*$")));
+            if (next.count() == 0) next = page.locator("main button[aria-label*='ext' i]:visible, main button[title*='ext' i]:visible");
+            if (next.count() == 0) return new String[]{"Previous -> step 7 " + back + "; no Next button is visible. Visible buttons: " + visibleButtons(), "FAIL"};
+            next.first().click();
+            page.waitForTimeout(800);
+            boolean fwd = mainText().contains("8 of 8");
+            return new String[]{"Previous -> step 7 " + back + "; Next -> step 8 " + fwd, back && fwd ? "PASS" : "FAIL"};
+        });
+
+        stepTab("OT Sheet Details").click();
+        page.waitForTimeout(800);
+    }
+
+    /** Hook for the screens that have more row actions (OPD Bill adds Bill). The list is shown and a record of the MRN exists. */
+    protected void moreRowActions() {
+        Locator row = findRecord();
+        if (row == null) {
+            step(page, "Click Bill", "Click Bill on the saved record", "The bill screen opens for the patient", "The record is not listed", "FAIL");
+            return;
+        }
+        row.locator("button:text-is('Bill')").first().click();
+        page.waitForTimeout(5000);
+        boolean onBill = page.url().contains("/billing/");
+        String handed = page.locator("#ipdMrn").count() > 0 ? page.locator("#ipdMrn").inputValue() : "";
+        String msg = ui.popups();
+        step(page, "Click Bill", "Click Bill on the saved record", "The IPD Bill screen opens with the patient's MRN " + MRN,
+                onBill ? "Opened " + page.url() + (handed.isEmpty() ? "" : "; MRN box = " + handed) + (msg.isBlank() ? "" : "; the screen says \"" + msg + "\"")
+                       : "The bill screen did not open (" + page.url() + ")",
+                onBill && handed.equals(MRN) ? "PASS" : "FAIL");
+        ui.press("OK");
+        page.waitForTimeout(800);
+    }
 
     @Override
     protected void body() {
-        meta("Operation Theatre - OT Details - Bill", "Operation Theatre > OT Details - Bill",
-                "Full functional test of the list (search, filters, Status, Edit, Bill, Print, Investigation View, File Linking, Back) and the New form "
-                        + "(validations, time entry, Save, Bill on the saved record). Each run saves one OT Details record for MRN " + mrnNew + ".");
-        attachMonitors();
-        login();
-        step("OB-00 Login", "Log in with the configured test account (values not shown)", "Authenticated; application shell loaded", "Logged in to " + BASE, "PASS");
-        ob = new com.kpj.pages.OT_page.OTDetailsBill(page);
-        try {
-            tc("OB-01 Page Loading", this::pageLoading);
-            if (!ob.onList()) { addSummary("Result", "FAILED — OT Details - Bill could not be opened; remaining cases not run"); return; }
-            ob.spyAlerts();
-            tc("OB-02 Default Filters", this::defaults);
-            tc("OB-03 Search by Date Range", this::searchRange);
-            tc("OB-04 Grid Data Completeness", this::gridData);
-            tc("OB-05 MRN Search Button (listed patient)", this::mrnFind);
-            tc("OB-06 MRN Filter on Search", this::mrnFilter);
-            tc("OB-07 OT Theatre / OT Table Filter", this::theatreFilter);
-            tc("OB-08 Status Checkbox", this::statusToggle);
-            tc("OB-09 Edit (listed record)", this::editListed);
-            tc("OB-10 Bill (listed record)", this::billListed);
-            tc("OB-11 Print", this::print);
-            tc("OB-12 Investigation View", this::investigation);
-            tc("OB-13 File Linking", this::fileLinking);
-            tc("OB-15 New - Form Opens", this::newForm);
-            tc("OB-16 New - Empty Save / Empty MRN", this::newEmpty);
-            tc("OB-17 New - Patient Search (IPD)", this::newPatient);
-            tc("OB-18 New - Mandatory Field Messages", this::newMandatory);
-            tc("OB-19 New - Use Current Time", this::useCurrentTime);
-            tc("OB-20 New - Times and Total Minutes", this::times);
-            if (doSave) {
-                tc("OB-21 New - Save", this::save);
-                tc("OB-22 Screen After Save", this::afterSave);
-                tc("OB-23 Bill (record just saved)", this::billSaved);
-            }
-            tc("OB-24 Console / Network Errors", this::consoleCheck);
-            // Back runs last: after a visit to #/NursingEMR, page screenshots time out for the rest of the run.
-            tc("OB-14 Back", this::back);
-        } finally { writeSummary(); }
-    }
+        meta("OT - " + screenName, "OT > " + (subGroup == null ? "" : subGroup + " > ") + screenName,
+                "List filters and Search; New: the Save validation chain, an admitted patient by MRN, From / To time, OT Theatre, OT Result / Status, Procedure Type, Anesthesia Type, Save; "
+                        + "then the record is found in the list, Investigation View, Edit, change the Remarks, Save and Edit again. SAVES and EDITS a real OT Detail.");
 
-    // =================================================================================================================
-    // A. List
-    // =================================================================================================================
+        ui = new NewUi(page);
+        ui.login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-    private R pageLoading() {
-        R r = new R("Open Operation Theatre > OT Details - Bill from the sidebar", "The list opens with the date filters, OT Theatre / OT Table, MRN, Reg. Type, Search, the grid and its buttons");
-        boolean ok = ob.navigateViaMenu();
-        if (!ok) return r.set("Did NOT open — " + ob.navNotes + " (" + page.url() + ")", false);
-        Map<String, String> b = ob.listButtons();
-        List<String> need = List.of("Search", "Investigation View", "Print", "File Linking", "New", "Back"), missing = new ArrayList<>();
-        for (String n : need) if (!b.containsKey(n)) missing.add(n);
-        List<String> h = ob.headers();
-        return r.set("Loaded in " + secs(ob.lastLoadMs) + "; buttons " + b.keySet() + "; columns " + h + (missing.isEmpty() ? "" : "; MISSING " + missing), missing.isEmpty() && h.contains("Bill"));
-    }
+        // 1) open the list
+        boolean list = openScreen();
+        step(page, "Open " + screenName, "Click OT -> " + (subGroup == null ? "" : subGroup + " -> ") + screenName, "The " + screenName + " list is shown",
+                list ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", list ? "PASS" : "FAIL");
+        if (!list) { addSummary("Result", "FAILED - " + screenName + " not reached"); return; }
 
-    private R defaults() {
-        R r = new R("Read the default filters", "From / To Date = today; Reg. Type IPD selected");
-        Map<String, Object> m = ob.listModel();
-        String t = today.format(DMY);
-        boolean ok = t.equals(m.get("from")) && t.equals(m.get("to")) && String.valueOf(m.get("regTypes")).contains("(checked)");
-        return r.set("From " + m.get("from") + ", To " + m.get("to") + ", Reg. Type " + m.get("regTypes"), ok);
-    }
+        List<String> missing = new ArrayList<>();
+        for (String c : new String[]{"#otdMrn", "#otdFrom", "#otdTo", "#otdTheatre", "#otdTable", "button:text-is('Search')", "button:text-is('New')", "button:text-is('Back')", "button:text-is('Excel')", "button:text-is('PDF')",
+                "button:text-is('Investigation View')", "button:text-is('File Linking')"})
+            if (page.locator("main " + c).count() == 0) missing.add(c);
+        step(page, "List filters and buttons", "Check MRN, From / To Date, OT Theatre, OT Table, Search, export buttons, Investigation View, File Linking, New and Back", "All are shown",
+                missing.isEmpty() ? "All shown; dates default to " + page.locator("#otdFrom").inputValue() + " - " + page.locator("#otdTo").inputValue() : "Missing: " + missing,
+                missing.isEmpty() ? "PASS" : "FAIL");
 
-    private R searchRange() {
-        R r = new R("Set From Date = " + from + ", To Date = today, click Search", "OT records of the period are listed, each dated inside the range");
-        ob.typeDate(com.kpj.pages.OT_page.OTDetailsBill.SEL_FROM, from);
-        ob.typeDate(com.kpj.pages.OT_page.OTDetailsBill.SEL_TO, today.format(DMY));
-        long ms = ob.search();
-        listRows = ob.rows();
-        List<Map<String, Object>> d = ob.data("id", "mrno", "patientname", "date", "opd_ipd", "Status", "procedurename");
-        if (listRows <= 0) return r.set("No OT records between " + from + " and today (" + secs(ms) + ")", "MANUAL");
-        firstRow = d.get(0);
-        List<String> outside = new ArrayList<>();
-        for (Map<String, Object> x : d) {
-            LocalDate dt = parse(s(x.get("date")));
-            if (dt == null || dt.isBefore(parse(from)) || dt.isAfter(today)) outside.add(x.get("id") + " " + x.get("date"));
+        for (String lbl : new String[]{"Copy", "CSV", "Excel", "PDF"}) {
+            final String l = lbl;
+            scn("List - " + l + " button", "Click " + l + " on the list", l + " gives the list file or a message", () -> exportClick(l));
         }
-        Set<String> ids = new TreeSet<>(); for (Map<String, Object> x : d) ids.add(s(x.get("id")));
-        Set<String> types = new TreeSet<>(); for (Map<String, Object> x : d) types.add(s(x.get("opd_ipd")).matches("true|1") ? "IPD" : "OPD");
-        if (types.contains("OPD")) observation("OB-03", "The IPD-only screen (Reg. Type IPD) lists OPD records (opd_ipd = 0)");
-        return r.set(listRows + " row(s), " + ids.size() + " OT record(s), types " + types + ", in " + secs(ms) + "; first: MRN " + firstRow.get("mrno") + " " + s(firstRow.get("patientname"))
-                + (outside.isEmpty() ? "" : "; OUTSIDE range: " + head(outside, 5)), outside.isEmpty());
-    }
+        scn("List - Patient Search", "Click Patient Search beside the MRN box", "The Find Patient popup opens", () -> patientSearchClick());
 
-    private R gridData() {
-        R r = new R("Check the grid columns Doctor Name, Ward, Bed Name, Start Time, End Time, OT Room and OT Table", "Each listed record shows these details");
-        if (listRows <= 0) return r.set("No rows (OB-03)", "MANUAL");
-        Map<String, String> cols = new LinkedHashMap<>();
-        cols.put("Doctor Name", "doctorname"); cols.put("Ward", "ward"); cols.put("Bed Name", "bedname"); cols.put("Start Time", "fromtime");
-        cols.put("End Time", "totime"); cols.put("OT Room", "ottheatrename"); cols.put("OT Table", "ottable");
-        List<Map<String, Object>> d = ob.data(cols.values().toArray(new String[0]));
-        List<String> blank = new ArrayList<>();
-        for (Map.Entry<String, String> c : cols.entrySet()) {
-            long empty = d.stream().filter(x -> s(x.get(c.getValue())).isEmpty()).count();
-            if (empty > 0) blank.add(c.getKey() + " blank in " + empty + "/" + d.size());
-        }
-        if (!blank.isEmpty()) defect("OB-04", "High", "Grid columns are empty: " + head(blank, 7));
-        return r.set(blank.isEmpty() ? "All " + cols.size() + " columns filled for " + d.size() + " row(s)" : "Blank: " + blank, blank.isEmpty());
-    }
+        String th = select("otdTheatre", "General OT", 2000);
+        List<String> tables = optionTexts("otdTable");
+        step(page, "OT Theatre filter loads the OT Table list", "Choose the OT Theatre (General OT)", "The OT Table list is filled for that theatre",
+                th.isEmpty() ? "No theatre offered" : "Theatre \"" + th + "\" -> tables " + tables, !th.isEmpty() && !tables.isEmpty() ? "PASS" : "FAIL");
 
-    private R mrnFind() {
-        R r = new R("Type the MRN of the first listed record and click the search button beside MRN", "The patient is found (patient id set, no \"Patient Not Found!\")");
-        if (listRows <= 0) return r.set("No rows (OB-03)", "MANUAL");
-        String mrn = s(firstRow.get("mrno"));
-        int a0 = ob.alerts().size();
-        ob.typeMrn(mrn);
-        ob.clickListMrnSearch();
-        List<String> a = since(a0);
-        Object pid = ob.listModel().get("patientid");
-        boolean ok = pid instanceof Number && ((Number) pid).intValue() > 0;
-        if (!ok) defect("OB-05", "Medium", "The MRN search returns \"Patient Not Found!\" for MRN " + mrn + ", a patient listed on this screen (the search looks for IPD only)");
-        return r.set("MRN " + mrn + ": patient id " + pid + "; alerts " + (a.isEmpty() ? "none" : a), ok);
-    }
-
-    private R mrnFilter() {
-        R r = new R("With the MRN still typed, click Search", "Only that patient's OT records are listed");
-        if (listRows <= 0) return r.set("No rows (OB-03)", "MANUAL");
-        String mrn = s(firstRow.get("mrno"));
-        ob.search();
-        Set<String> mrns = new TreeSet<>(); for (Map<String, Object> x : ob.data("mrno")) mrns.add(s(x.get("mrno")));
-        boolean ok = mrns.equals(Set.of(mrn));
-        if (!ok) defect("OB-06", "Medium", "Search ignores the typed MRN " + mrn + " and lists " + mrns.size() + " patients");
-        ob.typeMrn("");
-        return r.set(ob.rows() + " row(s) for MRN(s) " + head(mrns, 6), ok);
-    }
-
-    private R theatreFilter() {
-        R r = new R("Pick the first OT Theatre, check the OT Table list, click Search", "OT Table lists that theatre's tables; only records of that theatre are listed");
-        List<String> th = ob.options(com.kpj.pages.OT_page.OTDetailsBill.NG_THEATRE);
-        if (th.isEmpty()) return r.set("OT Theatre list is empty", false);
-        String t = th.contains("General OT") ? "General OT" : th.get(0);
-        String p = ob.pick(com.kpj.pages.OT_page.OTDetailsBill.NG_THEATRE, t);
-        if (!p.isEmpty()) return r.set("Could not pick \"" + t + "\": " + p, false);
-        List<String> tables = ob.options(com.kpj.pages.OT_page.OTDetailsBill.NG_TABLE);
-        ob.search();
-        Set<String> rooms = new TreeSet<>(); for (Map<String, Object> x : ob.data("ottheatrename")) rooms.add(s(x.get("ottheatrename")));
-        boolean ok = !tables.isEmpty() && rooms.stream().allMatch(x -> x.equals(t));
-        String res = "Theatre \"" + t + "\": tables " + tables + "; " + ob.rows() + " row(s), OT Room " + rooms;
-        ob.reopen();
-        ob.typeDate(com.kpj.pages.OT_page.OTDetailsBill.SEL_FROM, from);
-        ob.search();
-        ob.spyAlerts();
-        return r.set(res, ok);
-    }
-
-    private R statusToggle() {
-        R r = new R("Untick the Status checkbox of the first record, reopen the list, check the record's Status; put it back",
-                "\"Status updated\" message; the record is saved Inactive; it can be set Active again");
-        if (listRows <= 0) return r.set("No rows (OB-03)", "MANUAL");
-        Object id = firstRow.get("id");
-        int a0 = ob.alerts().size();
-        List<String> errs0 = new ArrayList<>(consoleErrors);
-        if (!ob.clickRow("grid.appScope.changeStatus($event,row)", id)) return r.set("Status checkbox of record " + id + " not clickable", false);
-        page.waitForTimeout(1500);
-        List<String> a = since(a0);
-        List<String> newErr = new ArrayList<>(consoleErrors); newErr.removeAll(errs0);
-        List<Object> shown = ob.statusOf(id);
-        ob.reopen(); ob.spyAlerts();
-        ob.typeDate(com.kpj.pages.OT_page.OTDetailsBill.SEL_FROM, from);
-        ob.search();
-        List<Object> saved = ob.statusOf(id);
-        boolean changed = saved.stream().anyMatch(x -> Boolean.FALSE.equals(x));
-        if (changed) { ob.clickRow("grid.appScope.changeStatus($event,row)", id); page.waitForTimeout(1500); }
-        boolean ok = changed && a.stream().anyMatch(x -> x.toLowerCase().contains("success"));
-        if (!ok) defect("OB-08", "High", "The Status checkbox does not save (record " + id + " still " + saved + " after reopening); "
-                + (newErr.isEmpty() ? "no console error" : "console: " + trim(newErr.get(0), 120)) + "; message: " + (a.isEmpty() ? "none" : a));
-        return r.set("Record " + id + ": grid showed " + shown + " right after the click; alerts " + (a.isEmpty() ? "none" : a) + "; after reopening " + saved
-                + (newErr.isEmpty() ? "" : "; console: " + trim(newErr.get(0), 140)) + (changed ? "; put back to Active" : ""), ok);
-    }
-
-    private R editListed() {
-        R r = new R("Click Edit on the first listed record, then Back", "The OT Details form opens with the patient and the OT sheet; Back returns to the list");
-        if (listRows <= 0) return r.set("No rows (OB-03)", "MANUAL");
-        Object id = firstRow.get("id");
-        int a0 = ob.alerts().size();
-        if (!ob.clickRow("grid.appScope.editOTSchedule(row)", id)) return r.set("Edit of record " + id + " not clickable (disabled?)", false);
-        boolean form = ob.waitForm();
-        Map<String, Object> f = ob.formState();
-        List<String> a = since(a0);
-        step(page, "OB-09a Edit form", "Screenshot of the form opened by Edit", "Patient and OT sheet loaded", "Route " + ob.hash() + "; " + f + "; alerts " + a, form && !s(f.get("name")).isEmpty() ? "PASS" : "FAIL");
-        ob.clickFormBack();
-        boolean back = ob.onList() || ob.waitList();
-        boolean ok = form && !s(f.get("name")).isEmpty() && !s(f.get("theatre")).matches("|-Select-") && back;
-        if (form && s(f.get("name")).isEmpty()) defect("OB-09", "High", "Edit of record " + id + " (MRN " + firstRow.get("mrno") + ") shows \"Patient Not Found!\" — the patient section stays empty");
-        if (!ob.onList()) { ob.reopen(); ob.spyAlerts(); }
-        return r.set("Form " + (form ? "opened" : "did NOT open") + ": patient \"" + f.get("name") + "\", theatre \"" + f.get("theatre") + "\", Save visible " + f.get("saveVisible")
-                + "; alerts " + (a.isEmpty() ? "none" : a) + "; Back → " + (back ? "list" : ob.hash()), ok);
-    }
-
-    private R billListed() {
-        R r = new R("Click Bill on the first listed record", "OPD Bill (OPD record) or IPD Bill (IPD record) opens with the patient loaded");
-        if (listRows <= 0) return r.set("No rows (OB-03)", "MANUAL");
-        ob.typeDate(com.kpj.pages.OT_page.OTDetailsBill.SEL_FROM, from);
-        ob.search();
-        return billFor(r, firstRow.get("id"), s(firstRow.get("mrno")), "OB-10");
-    }
-
-    private R billFor(R r, Object id, String mrn, String tag) {
-        int a0 = ob.alerts().size();
-        if (!ob.clickRow("grid.appScope.GetBill(row)", id)) return r.set("Bill of record " + id + " not clickable", false);
-        page.waitForTimeout(5000);
-        ob.waitForHttpIdle(30000);
-        String route = ob.hash(), billMrn = ob.billScreenMrn();
-        List<String> a = since(a0);
-        boolean ok = route.matches("(?i)#/(OPD|IPD)Bill") && mrn.equals(billMrn);
-        if (!ok) defect(tag, "High", "Bill for record " + id + " (MRN " + mrn + ") opens " + route + " without the patient (MRN box \"" + billMrn + "\"); message: " + (a.isEmpty() ? "none" : a));
-        String res = "Opened " + route + "; MRN box \"" + billMrn + "\"; alerts " + (a.isEmpty() ? "none" : a);
-        step(page, tag + "a Bill screen", "Screenshot of the bill screen", "Patient " + mrn + " loaded", res, ok ? "PASS" : "FAIL");
-        ob.reopen(); ob.spyAlerts();
-        return r.set(res, ok);
-    }
-
-    private R print() {
-        R r = new R("Click Print", "The OT Details report opens in a new tab for the current filters");
-        ob.typeDate(com.kpj.pages.OT_page.OTDetailsBill.SEL_FROM, from);
-        Page rep;
-        try {
-            rep = page.context().waitForPage(new com.microsoft.playwright.BrowserContext.WaitForPageOptions().setTimeout(20000), () -> ob.clickNg("printOtReport()", 10000));
-        } catch (Exception e) { return r.set("No report tab opened: " + String.valueOf(e.getMessage()).split("\\R")[0], false); }
-        String url = rep.url();
-        try { rep.waitForLoadState(com.microsoft.playwright.options.LoadState.LOAD, new Page.WaitForLoadStateOptions().setTimeout(30000)); } catch (Exception ignore) { }
-        boolean ok = url.contains("OtDetailsReport") && url.contains("FromDate=" + from);
-        step(rep, "OB-11a Print report tab", "Screenshot of the report tab", "OT Details report", "URL " + trim(url.replaceAll("^https?://[^/]+", ""), 260), ok ? "PASS" : "FAIL");
-        try { rep.close(); } catch (Exception ignore) { }
-        return r.set("Report " + trim(url.replaceAll("^https?://[^/]+", ""), 260), ok);
-    }
-
-    private R investigation() {
-        R r = new R("Click Investigation View", "The Investigation View popup opens");
-        if (!ob.clickInvestigationView()) return r.set("Button not clickable", false);
-        boolean shown = ob.modalShown("EMRinvestignView");
-        String res = "Popup " + (shown ? "opened" : "NOT opened");
-        step(page, "OB-12a Investigation View popup", "Screenshot of the popup", "Popup with Pathology / Radiology / Cardiology", res, shown ? "PASS" : "FAIL");
-        ob.closeModal("EMRinvestignView");
-        return r.set(res + (shown ? " (no patient is asked for; the lists are empty without one)" : ""), shown);
-    }
-
-    private R fileLinking() {
-        R r = new R("Click File Linking (no patient loaded), then load the first listed patient with the MRN search and click again",
-                "Without a patient: \"Please Select Patient!\"; with one: the File Linking screen opens");
-        int a0 = ob.alerts().size();
-        ob.clickNg("ViewFileLinking()", 10000);
-        List<String> a = since(a0);
-        boolean warned = a.stream().anyMatch(x -> x.toLowerCase().contains("select patient"));
-        String mrn = s(firstRow.get("mrno"));
-        if (!mrn.isEmpty()) { ob.typeMrn(mrn); ob.clickListMrnSearch(); }
-        boolean loaded = ob.listModel().get("patientid") instanceof Number && ((Number) ob.listModel().get("patientid")).intValue() > 0;
-        String route = "";
-        if (loaded) { ob.clickNg("ViewFileLinking()", 20000); page.waitForTimeout(2000); route = ob.hash(); }
-        boolean ok = warned && loaded && route.toLowerCase().contains("filelinking");
-        if (!loaded) defect("OB-13", "Medium", "File Linking cannot be used for the listed patients: it needs a patient, and the MRN search cannot find them (OB-05)");
-        String res = "No patient: alerts " + (a.isEmpty() ? "none" : a) + "; MRN " + mrn + " loaded=" + loaded + (loaded ? "; File Linking → " + route : "");
-        if (!ob.onList()) { ob.reopen(); ob.spyAlerts(); } else ob.typeMrn("");
-        return r.set(res, ok);
-    }
-
-    private R back() {
-        R r = new R("Click Back on the list", "The EMR screen opens");
-        ob.clickNg("BackForm()", 20000);
+        page.locator("main button:text-is('Search')").first().click();
         page.waitForTimeout(3000);
-        String route = ob.hash();
-        boolean emr = Boolean.TRUE.equals(page.evaluate("() => !!document.querySelector(\"select[ng-model='EMRTagID']\") || !document.querySelector(\"button[ng-click='fngetOTScheduleGrid()']\")"));
-        boolean ok = route.contains("NursingEMR") && emr;
-        if (!ok) defect("OB-14", "Medium", "Back changes the address to " + route + " but the screen does not change (the OT list stays)");
-        String res = "Address " + route + "; " + (emr ? "EMR screen shown" : "OT list still shown");
-        step(page, "OB-14a After Back", "Screenshot after Back", "EMR screen", res, ok ? "PASS" : "FAIL");
-        ob.reopen(); ob.spyAlerts();
-        return r.set(res, ok);
-    }
+        String counter = java.util.regex.Pattern.compile("(\\d+) record\\(s\\)").matcher(mainText()).results().map(m -> m.group()).findFirst().orElse("");
+        step(page, "Click Search", "Click Search with the default dates and the chosen theatre", "The list shows the record counter",
+                counter.isEmpty() ? "No record counter shown" : "Counter: " + counter, counter.isEmpty() ? "FAIL" : "PASS");
 
-    // =================================================================================================================
-    // B. New form
-    // =================================================================================================================
+        // 2) New
+        page.locator("main button:text-is('New')").first().click();
+        page.waitForTimeout(3500);
+        boolean form = page.url().contains(newRoute) && page.locator("#otdeMrn").count() > 0;
+        step(page, "Click New", "Click New", "The new OT details form is shown",
+                form ? "Form opened (" + page.url() + ")" : "The form did not open (" + page.url() + ")", form ? "PASS" : "FAIL");
+        if (!form) { addSummary("Result", "FAILED - the form did not open"); return; }
 
-    private R newForm() {
-        R r = new R("Click New", "The OT Details form opens with the Title list filled and Reg. Type IPD selected (the only type on this screen)");
-        int f0 = apiFailures.size();
-        ob.clickNg("OTDetails()", 20000);
-        if (!ob.onForm()) ob.clickNg("OTDetails()", 20000);   // the first click is sometimes swallowed while the list settles
-        boolean form = ob.waitForm();
-        if (!form) return r.set("Form did not open (" + ob.hash() + ")", false);
-        Map<String, Object> f = ob.formState();
-        List<String> failed = new ArrayList<>(apiFailures.subList(f0, apiFailures.size()));
-        int titles = ((Number) f.getOrDefault("titleOptions", -1)).intValue();
-        boolean ok = titles > 1 && Boolean.TRUE.equals(f.get("ipdChecked")) && failed.isEmpty();
-        if (titles <= 1) defect("OB-15", "Medium", "New form: the Title list is empty" + (failed.isEmpty() ? "" : " — " + head(failed, 2)));
-        if (!Boolean.TRUE.equals(f.get("ipdChecked"))) defect("OB-15", "Low", "New form: Reg. Type IPD is not pre-selected, so the MRN search loads nothing until it is ticked");
-        return r.set("Route " + ob.hash() + "; Title options " + titles + "; IPD pre-selected " + f.get("ipdChecked") + "; API failures " + (failed.isEmpty() ? "none" : failed), ok);
-    }
+        check("Save with nothing filled", "Click Save with nothing filled", "Please Select Patient");
 
-    private R newEmpty() {
-        R r = new R("Click Save with nothing filled; click the MRN search with the MRN empty", "\"Please Select Patient!\" and \"Please Enter MRN No!\"");
-        int a0 = ob.alerts().size();
-        ob.clickSave();
-        List<String> a = since(a0);
-        int a1 = ob.alerts().size();
-        ob.clickFormMrnSearch();
-        List<String> b = since(a1);
-        boolean ok = a.stream().anyMatch(x -> x.toLowerCase().contains("select patient")) && b.stream().anyMatch(x -> x.toLowerCase().contains("mrn"));
-        return r.set("Save: " + a + "; MRN search: " + b, ok);
-    }
+        // 3) patient
+        page.locator("input[name=otdeType]").first().click();
+        page.locator("#otdeMrn").fill(MRN);
+        page.locator("button[title='Search by MRN']").click();
+        page.waitForTimeout(5000);
+        String first = page.locator("#otdeFirst").inputValue(), ward = page.locator("#otdeWard").inputValue(), bed = page.locator("#otdeBed").inputValue();
+        String doctor = page.locator("#otdeDoc").inputValue(), adm = page.locator("#otdeAdm").inputValue();
+        boolean loaded = !first.isBlank();
+        step(page, "Enter MRN and click search", "Choose IPD, enter the admitted patient's MRN " + MRN + " and click Search by MRN", "The patient, doctor, ward, bed and admission date are filled",
+                loaded ? "Patient " + first + ", doctor " + doctor + ", ward " + ward + ", bed " + bed + ", admitted " + adm : "The patient did not load (the screen showed: " + ui.popups() + ")",
+                loaded ? "PASS" : "FAIL");
+        if (!loaded) { addSummary("Result", "FAILED - patient " + MRN + " not loaded"); return; }
 
-    private R newPatient() {
-        R r = new R("Type MRN " + mrnNew + " (admitted patient) and search, first as the form opens, then with IPD ticked",
-                "The patient, ward, bed and doctor load");
-        int a0 = ob.alerts().size();
-        ob.formMrn(mrnNew);
-        ob.clickFormMrnSearch();
-        String before = s(ob.formState().get("name"));
-        List<String> a = since(a0);
-        ob.tickIpd();
-        ob.formMrn(mrnNew);
-        ob.clickFormMrnSearch();
-        Map<String, Object> f = ob.formState();
-        boolean ok = !s(f.get("name")).isEmpty();
-        if (before.isEmpty() && ok) observation("OB-17", "With Reg. Type unticked (as the form opens) the MRN search loads nothing and shows no message; it works once IPD is ticked");
-        return r.set("As opened: \"" + before + "\" (alerts " + (a.isEmpty() ? "none" : a) + "); with IPD: " + f.get("name") + " | " + f.get("ward") + " | " + f.get("bed") + " | " + f.get("doctor"), ok);
-    }
+        // 4) the validation chain, then the fields
+        page.locator("input[aria-label='Current time for From Time']").click();
+        page.waitForTimeout(500);
+        String from = page.locator("#otdefromtime").inputValue();
+        step(page, "Tick Current time (From Time)", "Tick the 'Current time' box next to From Time", "From Time is filled with the current time",
+                from.isBlank() ? "From Time stayed empty" : "From Time = " + from, from.isBlank() ? "FAIL" : "PASS");
+        check("Save without To Time", "Click Save with only From Time", "Please Add To Time");
 
-    private R newMandatory() {
-        R r = new R("With only the patient filled click Save; type the times and click Save again", "\"Please Add From Time!\", then \"Please Select OT Theatre!\"");
-        if (s(ob.formState().get("name")).isEmpty()) return r.set("No patient loaded (OB-17)", "MANUAL");
-        int a0 = ob.alerts().size();
-        ob.clickSave();
-        List<String> a = since(a0);
-        ob.typeTime(0, "10:00 AM");
-        ob.typeTime(1, "11:00 AM");
-        int a1 = ob.alerts().size();
-        ob.clickSave();
-        List<String> b = since(a1);
-        boolean ok = a.stream().anyMatch(x -> x.toLowerCase().contains("from time")) && b.stream().anyMatch(x -> x.toLowerCase().contains("theatre"));
-        return r.set("First Save: " + a + "; after the times: " + b, ok);
-    }
+        page.locator("input[aria-label='Current time for To Time']").click();
+        page.waitForTimeout(500);
+        String to = page.locator("#otdetotime").inputValue();
+        step(page, "Tick Current time (To Time)", "Tick the 'Current time' box next to To Time", "To Time is filled with the current time",
+                to.isBlank() ? "To Time stayed empty" : "To Time = " + to + ", Total Minutes = " + page.locator("#otdeTot").inputValue(), to.isBlank() ? "FAIL" : "PASS");
+        check("Save without OT Theatre", "Click Save without an OT Theatre", "Please Select OT Theatre");
 
-    private R useCurrentTime() {
-        R r = new R("Clear the times, tick \"use current time\" beside From Time and To Time", "From Time and To Time are filled with the current time");
-        if (s(ob.formState().get("name")).isEmpty()) return r.set("No patient loaded (OB-17)", "MANUAL");
-        ob.useCurrentTime(0, true);
-        ob.useCurrentTime(1, true);
-        Map<String, Object> f = ob.formState();
-        boolean ok = !s(f.get("fromModel")).isEmpty() && !s(f.get("toModel")).isEmpty();
-        if (!ok) defect("OB-19", "Medium", "Ticking \"use current time\" leaves From / To Time empty (model " + f.get("fromModel") + " / " + f.get("toModel") + ")");
-        ob.useCurrentTime(0, false);
-        ob.useCurrentTime(1, false);
-        return r.set("After ticking: From \"" + f.get("from") + "\" (model " + f.get("fromModel") + "), To \"" + f.get("to") + "\" (model " + f.get("toModel") + ")", ok);
-    }
+        String theatre = select("otdeTh", "General OT", 1000);
+        step(page, "Select OT Theatre", "Select the OT Theatre (General OT)", "The theatre is selected", theatre.isEmpty() ? "No theatre offered" : "Selected \"" + theatre + "\"", theatre.isEmpty() ? "FAIL" : "PASS");
+        check("Save without OT Result", "Click Save without an OT Result", "Please Select OT Result");
 
-    private R times() {
-        R r = new R("Type From Time 10:00 AM and To Time 11:00 AM", "Both times are held and Total Minutes shows 60");
-        if (s(ob.formState().get("name")).isEmpty()) return r.set("No patient loaded (OB-17)", "MANUAL");
-        ob.typeTime(0, "10:00 AM");
-        ob.typeTime(1, "11:00 AM");
-        Map<String, Object> f = ob.formState();
-        boolean held = !s(f.get("fromModel")).isEmpty() && !s(f.get("toModel")).isEmpty();
-        boolean minutes = s(f.get("minutes")).equals("60");
-        if (held && !minutes) defect("OB-20", "Low", "Total Minutes is not calculated from From / To Time (shows \"" + f.get("minutes") + "\")");
-        return r.set("From \"" + f.get("from") + "\", To \"" + f.get("to") + "\", Total Minutes \"" + f.get("minutes") + "\"", held && minutes);
-    }
+        String result = select("otdeRes", "SUCESSFULL", 500);
+        String status = select("otdeSt", "Completed", 500);
+        step(page, "Select OT Result and OT Status", "Select the OT Result and the OT Status", "Both are selected",
+                "OT Result \"" + result + "\", OT Status \"" + status + "\"", !result.isEmpty() && !status.isEmpty() ? "PASS" : "FAIL");
+        check("Save without Procedure Type", "Click Save without a Procedure Type", "Please Select Procedure Type");
 
-    private R save() {
-        R r = new R("Pick OT Theatre General OT, OT Result Successful, OT Status Completed, Procedure Type Minor and the first Anesthesia Type; click Save",
-                "\"OT Detail Saved Successfully.\"");
-        if (s(ob.formState().get("name")).isEmpty()) return r.set("No patient loaded (OB-17)", "MANUAL");
-        if (s(ob.formState().get("fromModel")).isEmpty()) { ob.typeTime(0, "10:00 AM"); ob.typeTime(1, "11:00 AM"); }
-        List<String> bad = new ArrayList<>();
-        String[][] picks = {{"otsheetdetails.ottheatreid", "General OT"}, {"otsheetdetails.otresultid", "Successful"}, {"otsheetdetails.otstatusid", "Completed"},
-                {"otsheetdetails.proceduretypeid", "Minor"}};
-        for (String[] p : picks) { String e = ob.pick(p[0], p[1]); if (!e.isEmpty()) bad.add(p[1] + ": " + e); }
-        List<String> an = ob.options("otsheetdetails.anesthesiatypeid");
-        if (an.isEmpty()) bad.add("Anesthesia Type list empty"); else { String e = ob.pick("otsheetdetails.anesthesiatypeid", an.get(0)); if (!e.isEmpty()) bad.add(an.get(0) + ": " + e); }
-        Map<String, Object> f = ob.formState();
-        step(page, "OB-21a Filled form", "Screenshot before Save", "All mandatory fields filled", f.toString(), bad.isEmpty() ? "PASS" : "FAIL");
-        int a0 = ob.alerts().size();
-        ob.clickSave();
-        page.waitForTimeout(2000);
-        List<String> a = since(a0);
-        boolean ok = a.stream().anyMatch(x -> x.toLowerCase().contains("saved successfully"));
-        return r.set((bad.isEmpty() ? "" : "Pick problems: " + bad + "; ") + "Save → " + (a.isEmpty() ? "no message" : a) + "; now on " + ob.hash(), ok);
-    }
+        String ptype = select("otdePt", "Minor", 500);
+        step(page, "Select Procedure Type", "Select the Procedure Type", "A Procedure Type is selected", ptype.isEmpty() ? "None offered" : "Selected \"" + ptype + "\"", ptype.isEmpty() ? "FAIL" : "PASS");
+        check("Save without Anesthesia Type", "Click Save without an Anesthesia Type", "Please Select Anesthesia Type");
 
-    private R afterSave() {
-        R r = new R("Check the screen shown after Save and find the saved record in OT Details - Bill (today)", "The app returns to OT Details - Bill, which lists the new record");
-        String route = ob.hash();
-        boolean backHere = route.matches("(?i)#/OTDetailsListopdbill");
-        if (!backHere) defect("OB-22", "Medium", "After Save the app opens " + route + " (plain OT Details list) instead of returning to OT Details - Bill");
-        ob.reopen(); ob.spyAlerts();
-        ob.search();
-        List<Map<String, Object>> d = ob.data("id", "mrno", "date", "fromtime", "totime", "ottheatrename", "opd_ipd");
-        Map<String, Object> mine = null;
-        for (Map<String, Object> x : d) if (mrnNew.equals(s(x.get("mrno"))) && (mine == null || ((Number) x.get("id")).intValue() > ((Number) mine.get("id")).intValue())) mine = x;
-        if (mine != null) savedId = mine.get("id");
-        addSummary("Record created", mine == null ? "not found in the list" : "OT Details ID " + savedId + " — MRN " + mrnNew + ", " + mine.get("date") + " " + mine.get("fromtime") + "–" + mine.get("totime") + ", " + mine.get("ottheatrename"));
-        return r.set("After Save: " + route + "; today's list: " + d.size() + " row(s); saved record " + (mine == null ? "NOT found" : mine), backHere && mine != null);
-    }
+        String anaes = select("otdeAt", "Local Anesthesia", 500);
+        step(page, "Select Anesthesia Type", "Select the Anesthesia Type", "An Anesthesia Type is selected", anaes.isEmpty() ? "None offered" : "Selected \"" + anaes + "\"", anaes.isEmpty() ? "FAIL" : "PASS");
+        if (result.isEmpty() || ptype.isEmpty() || anaes.isEmpty()) { addSummary("Result", "FAILED - a selection could not be made"); return; }
 
-    private R billSaved() {
-        R r = new R("Click Bill on the record just saved (IPD)", "IPD Bill opens with the patient loaded");
-        if (savedId == null) return r.set("Saved record not found (OB-22)", "MANUAL");
-        return billFor(r, savedId, mrnNew, "OB-23");
-    }
+        walkSteps();
 
-    // =================================================================================================================
-    // helpers
-    // =================================================================================================================
+        // 5) Save
+        if (!DO_SAVE) {
+            step(page, "Click Save", "Click Save", "The OT detail is saved", "NOT EXERCISED - stopped before Save because -Dod.save=false", "SKIPPED");
+            addSummary("Result", "Stopped before Save (-Dod.save=false)");
+            return;
+        }
+        String toast = save();
+        boolean ok = toast.toLowerCase().contains("saved successfully") && !toast.toLowerCase().contains("please");
+        step(page, "Click Save", "Click Save with every field filled", "The OT detail is saved", toast.isEmpty() ? "No message appeared (" + page.url() + ")" : "The screen answered \"" + toast + "\"", toast.isEmpty() ? "FAIL" : "PASS");
+        step(page, "Verify success toast message", "Read the message shown after Save", "A success message appears",
+                ok ? "PASSES because the message is a success message: \"" + toast + "\"" : (toast.isEmpty() ? "FAILS because no message appeared" : "FAILS because the message is not a success message: \"" + toast + "\""),
+                ok ? "PASS" : "FAIL");
+        addSummary("Patient", MRN + " - " + first + ", " + ward + " / " + bed);
+        addSummary("OT sheet", theatre + ", " + from + " - " + to + ", " + result + " / " + status + ", " + ptype + ", " + anaes);
+        if (!ok) { addSummary("Result", toast.isEmpty() ? "Not confirmed" : toast); return; }
 
-    private R consoleCheck() {
-        R r = new R("Console errors, page errors and failed API calls collected during the run", "None");
-        return r.set("Console: " + (consoleErrors.isEmpty() ? "none" : consoleErrors.size() + " — " + head(consoleErrors, 4))
-                + "; API failures: " + (apiFailures.isEmpty() ? "none" : apiFailures.size() + " — " + head(apiFailures, 4)), consoleErrors.isEmpty() && apiFailures.isEmpty());
-    }
+        // 6) the saved record: find, Investigation View, Edit, change the remarks, Save, Edit again
+        step(page, "Screen after Save", "Read where the app goes after a successful Save", "The app returns to a list", "Now on " + page.url(), page.url().contains("/ot/details") && !page.url().contains("/new") ? "PASS" : "FAIL");
+        boolean again = openScreen();
+        Locator row = again ? findRecord() : null;
+        step(page, "Find the saved record", "Open " + screenName + " and search the MRN " + MRN, "The saved record is listed",
+                row != null ? "Listed: " + row.innerText().replaceAll("\\s+", " ").trim() : "The record was not listed (" + page.url() + ")", row != null ? "PASS" : "FAIL");
+        if (row == null) { addSummary("Result", "Saved, but the record was not found in the list"); return; }
 
-    private void tc(String name, Body b) {
-        System.out.println("[OTDetailsBill] --- " + name + " ---");
-        long t0 = System.currentTimeMillis();
-        R r;
-        try { r = b.run(); }
-        catch (Throwable e) { r = new R("Run " + name, "Case completes").set("ERROR: " + String.valueOf(e.getMessage()).split("\\R")[0], false); }
-        step(page, name, r.desc, r.expected, r.actual + " [execution time " + secs(System.currentTimeMillis() - t0) + "]", r.status);
-    }
+        row.locator("[role=gridcell]").filter(new Locator.FilterOptions().setHasText(MRN)).first().click();
+        page.waitForTimeout(600);
+        page.locator("main button:text-is('Investigation View')").first().click();
+        page.waitForTimeout(3500);
+        String inv = ui.popups();
+        boolean invOk = inv.contains("Investigation View");
+        step(page, "Investigation View", "Select the record and click Investigation View", "The Investigation View popup opens", invOk ? "Popup: " + inv : "No popup (" + inv + ")", invOk ? "PASS" : "FAIL");
+        ui.press("Close");
+        page.waitForTimeout(800);
 
-    private List<String> since(int n0) {
-        List<String> a = ob.alerts();
-        List<String> out = new ArrayList<>();
-        for (int i = Math.min(n0, a.size()); i < a.size(); i++) out.add(a.get(i).replaceFirst("^\\w*:\\s*", ""));
-        return new ArrayList<>(new LinkedHashSet<>(out));
-    }
-
-    private void attachMonitors() {
-        page.onConsoleMessage(m -> { if ("error".equals(m.type())) consoleErrors.add(route() + " " + trim(m.text(), 200)); });
-        page.onPageError(e -> consoleErrors.add(route() + " page error: " + trim(String.valueOf(e), 200)));
-        page.onResponse(resp -> {
-            if (!API.matcher(resp.url()).find()) return;
-            Request q = resp.request();
-            if (resp.status() >= 400) apiFailures.add(route() + " " + q.method() + " " + resp.url().replaceAll("^https?://[^/]+", "").replaceAll("[?#].*$", "") + " → HTTP " + resp.status());
+        scn("Print the selected record", "With the record selected click Print (the one beside Investigation View)", "The OT sheet report opens in another tab", () -> {
+            Locator prints = page.locator("main button:text-is('Print')");
+            Locator p = prints.nth(prints.count() - 1);
+            com.microsoft.playwright.Page rep;
+            try { rep = page.context().waitForPage(new com.microsoft.playwright.BrowserContext.WaitForPageOptions().setTimeout(20000), () -> p.click()); }
+            catch (Exception e) { return new String[]{"No report tab opened: " + String.valueOf(e.getMessage()).split("\\R")[0] + " (screen says: " + ui.popups() + ")", "FAIL"}; }
+            try { rep.waitForLoadState(); } catch (Exception ignore) { }
+            String url = rep.url();
+            rep.close();
+            return new String[]{"A report tab opened (" + (url.length() > 90 ? url.substring(0, 90) : url) + ")", "PASS"};
         });
-    }
 
-    private void defect(String id, String severity, String text) { String d = "[" + severity + "] " + id + " " + text; if (!defects.contains(d)) defects.add(d); }
-    private void observation(String id, String text) { String d = id + " " + text; if (!observations.contains(d)) observations.add(d); }
+        scn("File Linking for the selected record", "Select the record, click File Linking and read the File Linking screen, then click Close", "The File Linking screen opens for the patient with the file grid and the Add File form, and Close returns to the list", () -> {
+            page.locator("main [role=row]").filter(new Locator.FilterOptions().setHasText(MRN)).first().locator("[role=gridcell]").filter(new Locator.FilterOptions().setHasText(MRN)).first().click();
+            page.waitForTimeout(600);
+            page.locator("main button:text-is('File Linking')").first().click();
+            for (int i = 0; i < 15 && !page.url().contains("file-linking"); i++) page.waitForTimeout(400);
+            if (!page.url().contains("file-linking")) return new String[]{"File Linking did not open (" + page.url() + "; screen says: " + ui.popups() + ")", "FAIL"};
+            page.waitForTimeout(2500);
+            String t = mainText();
+            List<String> flMissing = new ArrayList<>();
+            if (!t.contains(MRN)) flMissing.add("patient MRN " + MRN);
+            for (String w : new String[]{"Show Deleted Records", "File Received Date", "File Received Time", "Scan Name", "Browse", "File Name", "File Category", "Confidential", "Locked", "Remarks"}) if (!t.contains(w)) flMissing.add(w);
+            for (String b : new String[]{"Add", "Submit", "Close"}) if (page.locator("main button:text-is('" + b + "')").count() == 0) flMissing.add(b + " button");
+            String shown = (page.url().contains("addedfrom=") ? "opened from " + page.url().replaceAll(".*addedfrom=([^&]*).*", "$1") : "no addedfrom") + "; " + (t.contains("No active records found") ? "no files linked yet" : "files are listed");
+            page.locator("main button:text-is('Close')").first().click();
+            page.waitForTimeout(2500);
+            boolean back = !page.url().contains("file-linking");
+            if (!flMissing.isEmpty()) return new String[]{"File Linking opened but is flMissing: " + flMissing + " (" + shown + ")", "FAIL"};
+            if (!back) return new String[]{"File Linking opened (" + shown + ") but Close did not leave the screen (" + page.url() + ")", "FAIL"};
+            boolean flAgain = openScreen();
+            if (flAgain) findRecord();
+            return new String[]{"File Linking opened for MRN " + MRN + " (" + shown + "), all fields and buttons are shown, and Close returned to " + page.url(), "PASS"};
+        });
 
-    private void writeSummary() {
-        addSummary("Application URL", BASE + "/" + com.kpj.pages.OT_page.OTDetailsBill.ROUTE);
-        addSummary("Run date", today.toString());
-        addSummary("List range", from + " – " + today.format(DMY) + ": " + listRows + " row(s)");
-        addSummary("Patient used for New / Save", mrnNew + (doSave ? "" : " (Save skipped: -Dob.save=false)"));
-        addSummary("Application defects found", defects.isEmpty() ? "None" : String.valueOf(defects.size()));
-        int i = 1;
-        for (String d : defects) addSummary("Defect " + (i++), d);
-        i = 1;
-        for (String o : observations) addSummary("Observation " + (i++), o);
-        addSummary("Console errors", consoleErrors.isEmpty() ? "None" : consoleErrors.size() + " — " + head(consoleErrors, 4));
-        addSummary("API failures", apiFailures.isEmpty() ? "None" : apiFailures.size() + " — " + head(apiFailures, 4));
-    }
+        moreRowActions();
 
-    private String route() {
-        try { String u = page.url(); int i = u.indexOf('#'); return "[" + (i >= 0 ? u.substring(i) : u.replaceAll("^https?://[^/]+", "")) + "]"; } catch (Exception e) { return "[?]"; }
-    }
+        again = page.locator("#otdMrn").count() > 0 || openScreen();
+        row = again ? findRecord() : null;
+        if (row == null) { step(page, "Click Edit", "Click Edit on the record", "The saved record opens", "The record is not listed any more", "FAIL"); addSummary("Result", "Edit not reached"); return; }
+        row.locator("button:text-is('Edit')").first().click();
+        page.waitForTimeout(4500);
+        boolean edit = page.url().contains("/edit/") && page.locator("#otdeRem").count() > 0;
+        String sTheatre = edit ? page.locator("#otdeTh").evaluate("e => e.selectedOptions[0].textContent.trim()").toString() : "";
+        String sResult = edit ? page.locator("#otdeRes").evaluate("e => e.selectedOptions[0].textContent.trim()").toString() : "";
+        boolean same = edit && sTheatre.equals(theatre) && sResult.equals(result) && page.locator("#otdeMrn").inputValue().equals(MRN);
+        step(page, "Click Edit", "Click Edit on the saved record", "The saved values open in the form",
+                edit ? "Opened " + page.url().replaceAll("\\?.*", "") + "; MRN " + page.locator("#otdeMrn").inputValue() + ", theatre " + sTheatre + ", result " + sResult : "The edit form did not open (" + page.url() + ")",
+                same ? "PASS" : "FAIL");
+        if (!edit) { addSummary("Result", "Edit not reached"); return; }
 
-    private static LocalDate parse(String s) { try { return LocalDate.parse(s.trim(), DMY); } catch (Exception e) { return null; } }
-    private static String secs(long ms) { return ms < 0 ? "—" : String.format(Locale.ROOT, "%.1f s", ms / 1000.0); }
-    private static String s(Object o) { return o == null ? "" : String.valueOf(o).trim(); }
-    private static String trim(String s, int n) { s = s == null ? "" : s.replaceAll("\\s+", " "); return s.length() > n ? s.substring(0, n) + "…" : s; }
-    private static String head(Collection<?> l, int n) {
-        List<String> x = new ArrayList<>(); for (Object o : l) x.add(String.valueOf(o));
-        return x.size() <= n ? String.join("; ", x) : String.join("; ", x.subList(0, n)) + "; … (+" + (x.size() - n) + " more)";
+        boolean billMode = page.url().contains("billIssue=1");
+        boolean updOk;
+        if (billMode) {
+            String btns = visibleButtons();
+            boolean hasSave = page.locator("main button:text-is('Save'):visible").count() > 0;
+            if (hasSave) {
+                page.locator("#otdeRem").fill(EDITED_REMARK);
+                String upd = save();
+                updOk = upd.toLowerCase().contains("saved successfully") || upd.toLowerCase().contains("updated successfully");
+                step(page, "Change the Remarks and Save", "Change the Remarks to \"" + EDITED_REMARK + "\" and click Save", "The change is saved", upd.isEmpty() ? "No message appeared" : "The screen answered \"" + upd + "\"", updOk ? "PASS" : "FAIL");
+            } else {
+                updOk = true;
+                step(page, "Change the Remarks and Save", "Change the Remarks and click Save", "The change is saved",
+                        "Not exercised: Edit from the OPD Bill list opens the record in bill-issue mode (billIssue=1) and the form has no Save button (buttons: " + btns + "). Remarks are edited and saved on the Procedure Details screen", "SKIPPED");
+            }
+        } else {
+            page.locator("#otdeRem").fill(EDITED_REMARK);
+            String upd = save();
+            updOk = upd.toLowerCase().contains("saved successfully") || upd.toLowerCase().contains("updated successfully");
+            step(page, "Change the Remarks and Save", "Change the Remarks to \"" + EDITED_REMARK + "\" and click Save", "The change is saved", upd.isEmpty() ? "No message appeared" : "The screen answered \"" + upd + "\"", updOk ? "PASS" : "FAIL");
+        }
+
+        again = openScreen();
+        row = again ? findRecord() : null;
+        String remark = "";
+        if (row != null) {
+            row.locator("button:text-is('Edit')").first().click();
+            page.waitForTimeout(4500);
+            remark = page.locator("#otdeRem").count() > 0 ? page.locator("#otdeRem").inputValue() : "";
+        }
+        step(page, "Edit again - the change is kept", "Open Edit again on the record", "The Remarks show \"" + EDITED_REMARK + "\"",
+                row == null ? "The record was not listed" : "Remarks = \"" + remark + "\"" + (billMode ? " (the OPD Bill screen cannot change them, so only the reopening is checked)" : ""),
+                (billMode ? row != null && page.locator("#otdeRem").count() > 0 : EDITED_REMARK.equals(remark)) ? "PASS" : "FAIL");
+        if (page.locator("main button:text-is('Back')").count() > 0) { page.locator("main button:text-is('Back')").first().click(); page.waitForTimeout(2500); }
+
+        addSummary("Result", ok && updOk && (billMode || EDITED_REMARK.equals(remark)) ? "Saved, found, billed and reopened" : "See the failed step(s)");
     }
 }
