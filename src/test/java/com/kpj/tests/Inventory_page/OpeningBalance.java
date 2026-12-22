@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is also named OpeningBalance — referenced by its fully-qualified name.
 
@@ -58,7 +57,7 @@ public class OpeningBalance extends DevHisBase {
         String itemCode = System.getProperty("itemCode", "");
         String itemName = System.getProperty("itemName", "");
         String barcode = System.getProperty("barcode", "BC" + stamp);
-        String batchCode = System.getProperty("batchCode", "BATCH" + stamp);
+        String batchCode = System.getProperty("batchCode", "BT" + stamp);
         // The row's Expiry Date box (txtExpiryDate, maxlength 5) takes month/year, e.g. 10/28 — a full dd/MM/yyyy is cut to
         // five characters and rejected on blur, which left the box empty and made Save do nothing.
         String expiryDate = System.getProperty("expiryDate",
@@ -68,8 +67,8 @@ public class OpeningBalance extends DevHisBase {
         String packCost = System.getProperty("packCost", "5.00");
         String packMrp = System.getProperty("packMrp", "8.00");
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.OpeningBalance ob =
@@ -209,6 +208,13 @@ public class OpeningBalance extends DevHisBase {
                         + (ob.lastSaveHttp.isEmpty() ? "" : "; the server answered: " + ob.lastSaveHttp));
         step(page, "Click Save & verify success toast", "Click Save; wait for the success toast",
                 "'... saved successfully' toast", actual, success ? "PASS" : "FAIL");
+        // 10) the saved balance is in the list
+        if (success) {
+            boolean listed = ob.findInList(batchCode);
+            step(page, "Find the saved opening balance in the list", "Open Opening Balance List, Search and filter on batch " + batchCode,
+                    "The saved line is listed", listed ? "Batch " + batchCode + " is listed" : "Batch " + batchCode + " is NOT listed", listed ? "PASS" : "FAIL");
+        }
+
 
         addSummary("Item Code / Name", itemCode + " / " + itemName);
         addSummary("Selected item", ob.lastTick);

@@ -71,7 +71,7 @@ public class AmbulanceRequisition extends DevHisBase {
 
         // 2) The requisition form lives behind the list screen's Add button.
         boolean formOpen = req.clickAdd();
-        step(page, "Click Add", "Click Add (AddAmbulanceRequisition) on the list screen",
+        step(page, "Click Add", "Click Add on the list screen",
                 "The Ambulance Requisition form opens",
                 formOpen ? "Requisition form opened (" + page.url() + ")" : "Form did NOT open (" + page.url() + ")",
                 formOpen ? "PASS" : "FAIL");
@@ -93,7 +93,7 @@ public class AmbulanceRequisition extends DevHisBase {
         // tried after it for resilience, then — only if the popup finds nothing at all — fall back to the
         // pinned/default MRN, this screen's own harvested list, and MRNs already confirmed elsewhere.
         // An MRN passed with -Dmrn=... skips the popup: it is entered into the MRN field and looked up with the MRN
-        // search (SearchPatientByMRNo), since the popup would only swap it for an MRN of its own choosing.
+        // search, since the popup would only swap it for an MRN of its own choosing.
         String searchResult = "";
         boolean found = false;
         java.util.List<String> tried = new java.util.ArrayList<>();
@@ -131,7 +131,7 @@ public class AmbulanceRequisition extends DevHisBase {
                 if (found) { mrn = candidate; break; }
             }
         }
-        step(page, "Enter MRN No. & click Search", "Enter MRN " + mrn + " and click Search (SearchPatientByMRNo)",
+        step(page, "Enter MRN No. & click Search", "Enter MRN " + mrn + " and click Search",
                 "The patient is found and Patient Name is filled",
                 found ? "MRN " + mrn + " -> " + searchResult
                       : "No patient found among " + tried.size() + " MRN(s) tried: " + tried + " (" + searchResult + ")",
@@ -149,7 +149,7 @@ public class AmbulanceRequisition extends DevHisBase {
         boolean ok = tl.contains("success") || tl.contains("saved") || tl.contains("added");
         String actual = toast == null || toast.isEmpty() ? "No toast appeared"
                 : (ok ? toast : "Save not confirmed — server returned: \"" + toast + "\"");
-        step(page, "Click Save & success toast", "Click Save (fnIUDAmbulanceRequisition); wait for the success toast",
+        step(page, "Click Save & success toast", "Click Save; wait for the success toast",
                 "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
 
         addSummary("MRN", mrn);

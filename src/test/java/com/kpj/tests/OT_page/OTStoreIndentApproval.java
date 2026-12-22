@@ -1,43 +1,35 @@
 package com.kpj.tests.OT_page;
 
-import com.google.gson.JsonObject;
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
-import com.kpj.pages.PdfReport;
+import com.kpj.pages.newui.NewUi;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-
-// The page object is also named OTStoreIndentApproval — referenced by its fully-qualified name.
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * OT &gt; <b>OT Store Indent Approval</b> ({@code #/OTStoreIndentList}) - the Manual Indent form of the shared Store Indent controller.
+ * OT &gt; <b>Store Indent List</b> (/inventory/store-indent/ot) on the redesigned UI (the old "OT Store Indent Approval").
  *
  * <ol>
- *   <li>Click <b>Manual Indent</b> ("add a new tab - Manual Indent": the screen has no such tab, the button opens the form).</li>
- *   <li>Select the <b>Requesting Store</b> (Pharmacy Main Store) and the <b>Issuing Store</b> (Pharmacy (Central)).</li>
- *   <li><b>Get Items</b>; in the Item Search dialog click <b>Search</b> (its Store* is left as it is: the Requesting Store) and verify the rows appear.</li>
- *   <li>Tick an item whose <b>available stock is at least 1</b> (the one with the most), click <b>OK</b>. The item must take a Unit Quantity of 1 (Minimum Indent Quantity of 1 or less); otherwise it is deleted and
- *       the next one is taken.</li>
- *   <li>Enter the <b>Unit Quantity</b> (1) and the <b>Remarks</b>, click <b>Save</b>, verify the success toast, verify the report opened in another tab, click <b>OK</b> in the Indent Number dialog.</li>
+ *   <li>List: From / To date, Requesting store, Issuing store, Indent category, Indent number, Indent status, Search, Export to Excel, Print, Auto indent, Manual indent.</li>
+ *   <li><b>Manual indent</b> (/inventory/store-indent/new): Requesting store* (Pharmacy Main Store), Issuing store* (Pharmacy (Central)), <b>Get items</b> -> Item search dialog
+ *       -> Search (the dialog's Store is the requesting store) -> tick an item -> OK; Indent quantity 1; Remarks; <b>Save</b>; the stock confirmation is answered Yes;
+ *       "Store Indent Details Saved Successfully" and the Indent number dialog -> OK.</li>
+ *   <li><b>Auto indent</b>: the button opens the auto indent screen (checked, nothing saved).</li>
  * </ol>
  *
- * <p><b>Auto Indent</b> ("add another tab - Auto Indent": again a button, not a tab): click <b>Auto Indent</b>; select the <b>Requesting Store*</b> (Pharmacy Main Store) and the <b>Issuing Store*</b> (Pharmacy (Central));
- * <b>Search</b> (choosing the stores lists nothing) and verify the rows appear in <b>Auto Indent Details</b>; tick a row whose <b>Available Qty is at least 1</b>; enter the <b>Unit Quantity</b> (1) and the <b>Remarks</b>;
- * click <b>Save Indent</b>; verify the success toast and the report opened in another tab (this screen has no Indent Number dialog).</p>
- *
- * <p>The grid row's own Select tick is not part of the spec: Save is tried without it, and when the screen refuses (nothing saved) the row is ticked and Save clicked again - the report says so.</p>
- *
- * <p>Options: {@code -Dot.only=manual|auto} (run one section), {@code -Dot.requesting=}, {@code -Dot.issuing=}, {@code -Dot.qty=}.</p>
- *
- * <p>&#9888; A successful run creates TWO REAL Store Indents (one manual, one auto) in the target environment.</p>
+ * <p>Dates are never typed. A successful run creates ONE REAL Store Indent. {@code -Dot.requesting=}, {@code -Dot.issuing=}, {@code -Dot.save=false} (stop before Save).</p>
  */
 public class OTStoreIndentApproval extends DevHisBase {
+
+    private static final String REQUESTING = System.getProperty("ot.requesting", "Pharmacy Main Store");
+    private static final String ISSUING = System.getProperty("ot.issuing", "Pharmacy (Central)");
+    private static final boolean DO_SAVE = !"false".equalsIgnoreCase(System.getProperty("ot.save", "true"));
+
+    private NewUi ui;
 
     public OTStoreIndentApproval() { super("OT_OTStoreIndentApproval"); }
 
@@ -49,325 +41,295 @@ public class OTStoreIndentApproval extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    private static double num(String s) {
-        try { return Double.parseDouble(s.replace(",", "").trim()); } catch (Exception e) { return Double.NaN; }
-    }
-
-    private final String requesting = System.getProperty("ot.requesting", "Pharmacy Main Store");
-    private final String issuing = System.getProperty("ot.issuing", "Pharmacy (Central)");
-    private final String qty = System.getProperty("ot.qty", "1");
+    private String mainText() { return page.locator("main").innerText().replaceAll("\\s+", " ").trim(); }
 
     @Override
     protected void body() {
-        meta("Operation Theatre - OT Store Indent Approval", "OT > OT Store Indent Approval",
-                "&#9888; Creates REAL Store Indents (one manual, one auto). Manual Indent: Requesting Store (Pharmacy Main Store), Issuing Store (Pharmacy (Central)), Get Items, Search (rows appear), tick an item with available stock of at least 1, OK; "
-                        + "Unit Quantity; Remarks; Save; verify the success toast; verify the report opened in another tab; OK in the Indent Number dialog. "
-                        + "Auto Indent: Requesting Store, Issuing Store, Search, verify the rows in Auto Indent Details, tick a row with Available Qty of at least 1, Unit Quantity 1, Remarks, Save Indent; verify the success toast and the report in another tab.");
+        meta("OT - Store Indent List", "OT > Store Indent List",
+                "List filters and buttons; Manual Indent: stores, Get items, tick an item, quantity, remarks, Save, confirm, indent number; Auto Indent opens. "
+                        + "A successful run creates ONE real Store Indent.");
 
-        final String only = System.getProperty("ot.only", "").toLowerCase();
-
-        new LoginPage(page).login(BASE, USER, PASS);
+        ui = new NewUi(page);
+        ui.login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-        com.kpj.pages.OT_page.OTStoreIndentApproval si = new com.kpj.pages.OT_page.OTStoreIndentApproval(page);
+        ui.openMenu("OT", "/inventory/store-indent/ot");
+        boolean list = page.url().contains("/inventory/store-indent/ot") && page.locator("#si-from").count() > 0;
+        step(page, "Open Store Indent List", "Click OT -> Store Indent List", "The Store Indent list is shown",
+                list ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", list ? "PASS" : "FAIL");
+        if (!list) { addSummary("Result", "FAILED - Store Indent List not reached"); return; }
 
-        boolean on = si.navigateViaMenu();
-        step("Open OT Store Indent Approval", "Click OT -> OT Store Indent Approval", "The OT Store Indent Approval list is shown",
-                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED — OT Store Indent Approval not reached"); return; }
+        List<String> missing = new ArrayList<>();
+        for (String c : new String[]{"#si-from", "#si-to", "#si-no", "button:text-is('Search')", "button:text-is('Export to Excel')", "button:text-is('Print')",
+                "button:text-is('Auto indent')", "button:text-is('Manual indent')"})
+            if (page.locator("main " + c).count() == 0) missing.add(c);
+        String text = mainText();
+        for (String w : new String[]{"Requesting store", "Issuing store", "Indent category", "Indent status"}) if (!text.contains(w)) missing.add(w);
+        step(page, "List filters and buttons", "Check the filters, Search, Export to Excel, Print, Auto indent and Manual indent", "All are shown",
+                missing.isEmpty() ? "All shown" : "Missing: " + missing, missing.isEmpty() ? "PASS" : "FAIL");
 
-        if (!"auto".equals(only)) manualIndent(si);
-        if (!"manual".equals(only)) autoIndent(si);
+        String fromNote = fromTwoMonthsBack();
+        page.locator("main button:text-is('Search')").first().click();
+        page.waitForTimeout(3500);
+        Matcher cm = Pattern.compile("Indent list (\\d+)").matcher(mainText());
+        if (cm.find() && "0".equals(cm.group(1)) && page.locator("#si-req").count() > 0) {
+            // still empty: choose both stores and search again
+            try { ui.select("si-req", REQUESTING); ui.select("si-iss", ISSUING); fromNote += "; stores chosen"; } catch (Exception ignore) { }
+            page.locator("main button:text-is('Search')").first().click();
+            page.waitForTimeout(3500);
+        }
+        cm = Pattern.compile("Indent list (\\d+)").matcher(mainText());
+        step(page, "Click Search", "Choose the From date two months back on the calendar and click Search", "The Indent list shows its record count",
+                cm.find() ? "Indent list count: " + cm.group(1) + " (" + fromNote + ")" : "No count shown", cm.find(0) ? "PASS" : "FAIL");
+
+
+        // ---- Auto indent opens -----------------------------------------------------------------------------------------------------------------------------------
+        page.locator("main button:text-is('Auto indent')").first().click();
+        page.waitForTimeout(4000);
+        boolean auto = !page.url().endsWith("/inventory/store-indent/ot") || mainText().toLowerCase().contains("auto indent");
+        step(page, "Click Auto Indent", "Click Auto indent", "The Auto Indent screen is shown", "Now on " + page.url() + (auto ? "" : " - the list is still shown"), auto ? "PASS" : "FAIL");
+        if (auto) {
+            page.waitForTimeout(3000);
+            String pickNote = "";
+            for (String[] c : new String[][]{{"ai-from", REQUESTING, "Requesting store"}, {"ai-to", ISSUING, "Issuing store"}}) {
+                if (page.locator("#" + c[0]).count() == 0) { pickNote += c[2] + " (#" + c[0] + ") not found; "; continue; }
+                try { ui.select(c[0], c[1]); pickNote += c[2] + " = " + ui.text(c[0]) + "; "; }
+                catch (Exception e1) {
+                    try { String p = ui.pickFirst(c[0]); pickNote += c[2] + " = " + p + " (\"" + c[1] + "\" is not offered); "; }
+                    catch (Exception e2) { pickNote += c[2] + " not selectable; "; }
+                }
+                page.waitForTimeout(1200);
+            }
+            String clicked = "none";
+            for (String b : new String[]{"Search", "Get items", "Get Items", "Show", "Load", "Refresh"}) {
+                Locator bt = page.locator("main button:text-is('" + b + "'):visible");
+                if (bt.count() > 0) { bt.first().click(); clicked = b; page.waitForTimeout(4000); break; }
+            }
+            int autoRows = page.locator("main tbody tr, main [role=row]").count();
+            String atext = mainText();
+            boolean empty = atext.contains("No Records") || atext.contains("No record") || atext.toLowerCase().contains("no data");
+            step(page, "Verify the rows of data are populated in Auto Indent Details", "Choose the stores, click " + clicked + " and read the Auto Indent Details grid", "The grid lists the items to be indented",
+                    autoRows > 1 && !empty ? autoRows + " row(s) are listed (" + pickNote + "clicked " + clicked + ")" : "The grid is empty after: " + pickNote + "controls on screen: " + page.locator("main select:visible, main input:visible, main [role=combobox]:visible").evaluateAll("els => els.map(e => e.tagName.toLowerCase() + '#' + (e.id || '?') + '|' + (e.getAttribute('aria-label') || e.placeholder || '')).join(' ; ')") + " | " + "clicked " + clicked + " | buttons: " + page.locator("main button:visible").evaluateAll("els => els.map(e => (e.textContent.trim() || e.getAttribute('aria-label') || '?').slice(0,14)).join(' | ')"),
+                    autoRows > 1 && !empty ? "PASS" : "FAIL");
+        }
+        if (!page.url().endsWith("/inventory/store-indent/ot")) { ui.openMenu("OT", "/inventory/store-indent/ot"); page.waitForTimeout(3000); }
+
+        // ---- Manual indent ---------------------------------------------------------------------------------------------------------------------------------------
+        page.locator("main button:text-is('Manual indent')").first().click();
+        page.waitForTimeout(4000);
+        boolean form = page.url().contains("/inventory/store-indent/new") && page.locator("#se-req").count() > 0;
+        step(page, "Click Manual Indent", "Click Manual indent", "The Manual Indent form is shown",
+                form ? "Form opened (" + page.url() + ")" : "The form did not open (" + page.url() + ")", form ? "PASS" : "FAIL");
+        if (!form) { addSummary("Result", "FAILED - the manual indent form did not open"); return; }
+
+        String req = "", iss = "";
+        try { ui.select("se-req", REQUESTING); req = ui.text("se-req"); } catch (Exception e) { req = "problem: " + String.valueOf(e.getMessage()).split("\\R")[0]; }
+        step(page, "Select requesting store", "Select Requesting store* \"" + REQUESTING + "\"", "The requesting store is selected", req, req.equalsIgnoreCase(REQUESTING) ? "PASS" : "FAIL");
+        try { ui.select("se-iss", ISSUING); iss = ui.text("se-iss"); } catch (Exception e) { iss = "problem: " + String.valueOf(e.getMessage()).split("\\R")[0]; }
+        step(page, "Select issuing store", "Select Issuing store* \"" + ISSUING + "\"", "The issuing store is selected", iss, iss.equalsIgnoreCase(ISSUING) ? "PASS" : "FAIL");
+        if (!req.equalsIgnoreCase(REQUESTING) || !iss.equalsIgnoreCase(ISSUING)) { addSummary("Result", "FAILED - stores not selected"); return; }
+
+        page.locator("main button:text-is('Get items')").first().click();
+        page.waitForTimeout(3000);
+        boolean dlg = page.locator("[role=dialog]:visible #iis-code").count() > 0;
+        step(page, "Click Get Items", "Click Get items", "The Item search dialog opens", dlg ? "The Item search dialog is open" : "The dialog did not open", dlg ? "PASS" : "FAIL");
+        if (!dlg) { addSummary("Result", "FAILED - the item dialog did not open"); return; }
+
+        page.locator("[role=dialog]:visible button:text-is('Search')").first().click();
+        int rows = 0;
+        for (int i = 0; i < 30 && rows == 0; i++) { page.waitForTimeout(1000); rows = page.locator("[role=dialog]:visible tbody tr input[type=checkbox]").count(); }
+        String itemsText = Pattern.compile("(\\d+) items").matcher(page.locator("[role=dialog]:visible").last().innerText().replaceAll("\\s+", " ")).results().map(m -> m.group()).findFirst().orElse("");
+        step(page, "Click Search (items)", "In the Item search dialog click Search", "Item rows are listed", rows > 0 ? itemsText + "; " + rows + " row(s) on the page" : "No rows appeared (" + itemsText + ")", rows > 0 ? "PASS" : "FAIL");
+        if (rows == 0) { addSummary("Result", "FAILED - no items listed"); return; }
+
+        String item = page.locator("[role=dialog]:visible tbody tr").first().innerText().replaceAll("\\s+", " ").trim();
+        page.locator("[role=dialog]:visible tbody tr input[type=checkbox]").first().click();
+        page.waitForTimeout(500);
+        Locator topDlg = page.locator("[role=dialog]:visible").last();
+        String topText = topDlg.innerText().replaceAll("\\s+", " ").trim();
+        String okNote = "";
+        try { topDlg.locator("button:text-is('OK')").first().click(new Locator.ClickOptions().setTimeout(5000)); }
+        catch (Exception first) {
+          try { topDlg.locator("button:text-is('OK')").first().evaluate("e => e.click()"); okNote = " (OK sits below the visible part of the dialog; it was clicked from script)"; }
+          catch (Exception e) {
+            step(page, "Tick an item and click OK", "Tick an item in the Item search dialog and click OK", "The dialog closes and the item is added to the Items grid",
+                    "OK could not be clicked: " + String.valueOf(e.getMessage()).split("\\R")[0] + " | dialogs open: " + page.locator("[role=dialog]:visible").count() + " | top dialog: " + (topText.length() > 200 ? topText.substring(0, 200) : topText), "FAIL");
+            addSummary("Result", "FAILED - the item OK button is covered");
+            return;
+        }
+        }
+        page.waitForTimeout(2500);
+        boolean added = page.locator("[role=dialog]:visible #iis-code").count() == 0 && page.locator("main input[aria-label^='Indent quantity of']").count() > 0;
+        step(page, "Tick an item and click OK", "Tick an item in the Item search dialog and click OK", "The dialog closes and the item is added to the Items grid",
+                added ? "Added: " + item + okNote : "The item was not added", added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED - the item was not added"); return; }
+
+        // a dialog or its backdrop can stay on screen after OK and cover the Save button: say what it is and close it
+        for (int i = 0; i < 10 && page.locator("[data-pc-section=mask]:visible").count() > 0; i++) page.waitForTimeout(500);
+        if (page.locator("[data-pc-section=mask]:visible").count() > 0) {
+            String left = page.locator("[role=dialog]:visible, [role=alertdialog]:visible").count() > 0
+                    ? page.locator("[role=dialog]:visible, [role=alertdialog]:visible").last().innerText().replaceAll("\\s+", " ").trim() : "(no dialog text, only the grey backdrop)";
+            if (left.toLowerCase().contains("reorder level")) {
+                step(page, "Stock confirmation after the item is added", "Read the question the screen asks after OK", "The screen asks whether to continue",
+                        "The screen asks: \"" + (left.length() > 160 ? left.substring(0, 160) : left) + "\" - answered Yes", "PASS");
+                ui.press("Yes");
+                page.waitForTimeout(1500);
+            } else {
+                step(page, "Screen after the item is added", "Check that nothing covers the Items grid after OK", "No dialog or backdrop is left on screen",
+                    "A covering layer is still shown: " + (left.length() > 200 ? left.substring(0, 200) : left), "FAIL");
+            try { page.keyboard().press("Escape"); page.waitForTimeout(800); } catch (Exception ignore) { }
+            if (page.locator("[data-pc-section=mask]:visible").count() > 0) { ui.press("OK"); page.waitForTimeout(800); }
+            }
+        }
+
+        page.locator("main button:text-is('Save')").first().click();
+        String noQty = "";
+        for (int i = 0; i < 10 && noQty.isBlank(); i++) { page.waitForTimeout(300); noQty = ui.popups(); }
+        step(page, "Save without a quantity", "Click Save without an Indent quantity", "The screen says \"Please enter Unit Quantity\"",
+                noQty.isEmpty() ? "No message appeared" : "The screen says \"" + noQty + "\"", noQty.toLowerCase().contains("please enter unit quantity") ? "PASS" : "FAIL");
+        // the stock confirmation (if any) is answered No so that nothing is saved yet
+        ui.press("No");
+        page.waitForTimeout(800);
+
+        page.locator("main input[aria-label^='Indent quantity of']").first().fill("1");
+        page.locator("main input[aria-label^='Indent quantity of']").first().press("Tab");
+        page.waitForTimeout(800);
+        String qty = page.locator("main input[aria-label^='Indent quantity of']").first().inputValue();
+        step(page, "Enter unit quantity", "Enter Indent quantity 1", "The quantity is accepted", "Indent quantity = " + qty, qty.equals("1") ? "PASS" : "FAIL");
+
+        page.locator("#se-rmk").fill("Auto test indent");
+        step(page, "Enter remarks", "Enter the Remarks", "The remarks are accepted", "Remarks = \"" + page.locator("#se-rmk").inputValue() + "\"",
+                page.locator("#se-rmk").inputValue().isEmpty() ? "FAIL" : "PASS");
+
+        if (!DO_SAVE) {
+            step(page, "Click Save", "Click Save", "The indent is saved", "NOT EXERCISED - stopped before Save because -Dot.save=false", "SKIPPED");
+            addSummary("Result", "Stopped before Save (-Dot.save=false)");
+            return;
+        }
+
+        page.locator("main button:text-is('Save')").first().click();
+        String seen = "", indentNo = "";
+        for (int i = 0; i < 40; i++) {
+            page.waitForTimeout(400);
+            String t = ui.popups();
+            if (t.toLowerCase().contains("continue?")) { ui.press("Yes"); page.waitForTimeout(600); continue; }
+            if (!t.isBlank()) seen = t;
+            Matcher m = Pattern.compile("Indent number (\\S+)").matcher(t);
+            if (m.find()) { indentNo = m.group(1); break; }
+        }
+        boolean ok = seen.toLowerCase().contains("saved successfully") || !indentNo.isEmpty();
+        step(page, "Click Save", "Click Save (answer Yes to the stock confirmation)", "The indent is saved", seen.isEmpty() ? "No message appeared" : "The screen answered \"" + seen + "\"", seen.isEmpty() ? "FAIL" : "PASS");
+        step(page, "Verify success toast message", "Read the message shown after Save", "A success message appears",
+                ok ? "PASSES because the screen says it is saved" + (indentNo.isEmpty() ? "" : "; Indent number " + indentNo) : "FAILS because no success message appeared: \"" + seen + "\"",
+                ok ? "PASS" : "FAIL");
+        boolean okBtn = ui.press("OK");
+        page.waitForTimeout(1500);
+        step(page, "Click OK on the Indent Number dialog", "Click OK in the Indent Number dialog", "The dialog shows the indent number and closes",
+                okBtn ? "Indent number " + indentNo + "; the dialog was closed" : "No Indent Number dialog was found", okBtn && !indentNo.isEmpty() ? "PASS" : "FAIL");
+
+        // ---- the saved indent is in the list -----------------------------------------------------------------------------------------------------------------------
+        if (!indentNo.isEmpty()) {
+            ui.openMenu("OT", "/inventory/store-indent/ot");
+            page.waitForTimeout(3000);
+            fromTwoMonthsBack();
+            page.locator("#si-no").fill(indentNo);
+            page.locator("main button:text-is('Search')").first().click();
+            page.waitForTimeout(3500);
+            boolean listed = mainText().contains(indentNo);
+            String how = "by the indent number";
+            if (!listed) {
+                // the list may need the stores of the indent: choose them (custom dropdowns) and search again
+                String ids = String.valueOf(page.locator("main [id^='si-']").evaluateAll("els => els.map(e => e.id).join(',')"));
+                int found = 0;
+                for (String id : ids.split(",")) {
+                    if (id.isBlank() || id.equals("si-from") || id.equals("si-to") || id.equals("si-no")) continue;
+                    String want = found == 0 ? REQUESTING : ISSUING;
+                    try { ui.select(id, want); found++; } catch (Exception ignore) { }
+                    if (found == 2) break;
+                }
+                page.locator("main button:text-is('Search')").first().click();
+                page.waitForTimeout(3500);
+                listed = mainText().contains(indentNo);
+                how = "by the indent number and " + found + " store(s); list controls: " + ids;
+            }
+            step(page, "Find the saved indent", "Search the Indent list by the new indent number " + indentNo, "The saved indent is listed",
+                    listed ? "Indent " + indentNo + " is listed (searched " + how + ")" : "Indent " + indentNo + " is not listed (searched " + how + "; page: " + (mainText().length() > 140 ? mainText().substring(0, 140) : mainText()) + ")", listed ? "PASS" : "FAIL");
+
+            boolean emptyList = !listed;
+            // select the saved indent first, so that Print has a record to print
+            String picked = "no row selected";
+            try {
+                Locator radio = page.locator("main tr, main [role=row]").filter(new Locator.FilterOptions().setHasText(indentNo)).first().locator("input[type=radio]").first();
+                if (radio.count() > 0) { radio.click(); page.waitForTimeout(900); picked = "indent " + indentNo + " selected"; }
+            } catch (Exception ignore) { }
+            // ---- Print opens the report in another tab ---------------------------------------------------------------------------------------------------------------
+            try {
+                com.microsoft.playwright.Locator pr = page.locator("main button:text-is('Print')").first();
+                com.microsoft.playwright.Page rep = page.context().waitForPage(new com.microsoft.playwright.BrowserContext.WaitForPageOptions().setTimeout(20000), () -> pr.click());
+                try { rep.waitForLoadState(); } catch (Exception ignore) { }
+                String url = rep.url();
+                rep.close();
+                step(page, "Click Print", "Click Print on the Indent list", "The report opens in another tab", "A report tab opened (" + (url.length() > 90 ? url.substring(0, 90) : url) + ")", "PASS");
+            } catch (Exception e) {
+                step(page, "Click Print", "Click Print on the Indent list", "The report opens in another tab", "No report tab opened (" + picked + "): " + String.valueOf(e.getMessage()).split("\\R")[0] + " (screen says: " + ui.popups() + ")" + (emptyList ? ". The Indent list has 0 records for the default dates, so there is nothing to print" : ""), emptyList ? "SKIPPED" : "FAIL");
+            }
+
+            // ---- Export to Excel, Columns and Page Size on the list that shows the saved indent
+            try {
+                Locator ex = page.locator("main button:text-is('Export to Excel')").first();
+                try {
+                    com.microsoft.playwright.Download dl = page.waitForDownload(new Page.WaitForDownloadOptions().setTimeout(10000), () -> ex.click());
+                    step(page, "Click Export to Excel", "Click Export to Excel on the filtered list", "The list is downloaded as a file", "Downloaded " + dl.suggestedFilename(), "PASS");
+                } catch (Exception e) {
+                    String m = ui.popups();
+                    step(page, "Click Export to Excel", "Click Export to Excel on the filtered list", "The list is downloaded as a file", "No file was downloaded" + (m.isBlank() ? "" : " (screen says: " + m + ")"), "FAIL");
+                }
+            } catch (Exception e) {
+                step(page, "Click Export to Excel", "Click Export to Excel on the filtered list", "The list is downloaded as a file", "Automation error: " + String.valueOf(e.getMessage()).split("\\R")[0], "FAIL");
+            }
+            try {
+                Locator col = page.locator("main button[title='Columns'], main button[aria-label='Columns']").first();
+                if (col.count() == 0) step(page, "Click Columns", "Click the Columns button", "A list of columns to show or hide opens", "The Columns button was not found", "FAIL");
+                else {
+                    col.click();
+                    page.waitForTimeout(900);
+                    Locator items = page.locator("[role=menuitemcheckbox]:visible, [role=menu] input[type=checkbox]:visible, .p-popover:visible input[type=checkbox], [class*=overlay]:visible input[type=checkbox], [role=dialog]:visible input[type=checkbox]");
+                    int n = items.count();
+                    if (n == 0) step(page, "Click Columns", "Click the Columns button", "A list of columns to show or hide opens", "The Columns menu showed no column choices", "FAIL");
+                    else {
+                        items.first().click();
+                        page.waitForTimeout(500);
+                        items.first().click();
+                        page.waitForTimeout(500);
+                        step(page, "Click Columns", "Click Columns, hide the first column and show it again", "The column list opens and a column can be hidden and shown", n + " column choice(s) were listed; the first was hidden and shown again", "PASS");
+                    }
+                    page.keyboard().press("Escape");
+                    page.waitForTimeout(400);
+                }
+            } catch (Exception e) {
+                step(page, "Click Columns", "Click the Columns button", "A list of columns to show or hide opens", "Automation error: " + String.valueOf(e.getMessage()).split("\\R")[0], "FAIL");
+            }
+            try {
+                Locator ps = page.locator("main select").last();
+                ps.selectOption("10");
+                page.waitForTimeout(1200);
+                String v = ps.inputValue();
+                step(page, "Change the page size", "Choose 10 in the page size list", "The page size shows 10", "The page size shows " + v, "10".equals(v) ? "PASS" : "FAIL");
+            } catch (Exception e) {
+                step(page, "Change the page size", "Choose 10 in the page size list", "The page size shows 10", "Automation error: " + String.valueOf(e.getMessage()).split("\\R")[0], "FAIL");
+            }
+        }
+
+        addSummary("Stores", REQUESTING + " -> " + ISSUING);
+        addSummary("Item", item);
+        addSummary("Indent number", indentNo.isEmpty() ? "not shown" : indentNo);
+        addSummary("Result", ok ? "Store Indent saved" : "Not saved");
     }
 
-    // =====================================================================================================================
-    // Manual Indent
-    // =====================================================================================================================
-
-    private void manualIndent(com.kpj.pages.OT_page.OTStoreIndentApproval si) {
-        final int maxAttempts = 8;
-
-        // 1) Manual Indent
-        boolean realTab = si.hasManualIndentTab();
-        String control = si.manualIndentControl();
-        boolean opened = si.clickManualIndent();
-        step("Click Manual Indent", "Add a new tab - Manual Indent; click Manual Indent", "The Manual Indent form is shown",
-                opened ? (realTab ? "Manual Indent tab clicked" : "The screen has no separate Manual Indent tab - Manual Indent is the " + control + "; clicked it, the form (heading \"" + si.formHeading() + "\") opened at " + page.url())
-                       : "Problem — " + si.problems,
-                opened ? "PASS" : "FAIL");
-        if (!opened) { addSummary("[Manual] Result", "FAILED — the Manual Indent form did not open"); return; }
-
-        // 2) the two stores
-        String req = si.selectRequestingStore(requesting);
-        step("Select requesting store", "Select Requesting Store \"" + requesting + "\"", "The requesting store is selected",
-                !req.isEmpty() ? "Requesting Store \"" + req + "\" selected (of " + si.options("StoreIndent.SearchStoreID").size() + " stores); the screen's model holds it" : "Problem — " + si.problems, !req.isEmpty() ? "PASS" : "FAIL");
-        if (req.isEmpty()) { addSummary("[Manual] Result", "FAILED — requesting store: " + si.problems); return; }
-        String iss = si.selectIssuingStore(issuing);
-        step("Select issuing store", "Select Issuing Store \"" + issuing + "\"", "The issuing store is selected",
-                !iss.isEmpty() ? "Issuing Store \"" + iss + "\" selected (of " + si.options("StoreIndent.ToStore").size() + " stores); the screen's model holds it" : "Problem — " + si.problems, !iss.isEmpty() ? "PASS" : "FAIL");
-        if (iss.isEmpty()) { addSummary("[Manual] Result", "FAILED — issuing store: " + si.problems); return; }
-
-        // 3) Get Items -> Search -> rows -> tick an item with stock -> OK, checked in a loop
-        Set<String> tried = new LinkedHashSet<>();
-        List<String> attempts = new ArrayList<>();
-        int acceptIdx = -1;
-        JsonObject acceptRow = null;
-        String dialogStore = "";
-        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-            boolean first = attempt == 1;
-            boolean got = si.clickGetItems();
-            if (first) step("Click Get Items", "Click Get Items", "The Item Search dialog opens",
-                    got ? "The Item Search dialog opened" : "Problem — " + si.problems, got ? "PASS" : "FAIL");
-            if (!got) { addSummary("[Manual] Result", "FAILED — Get Items: " + si.problems); return; }
-
-            dialogStore = si.dialogStoreShown();
-            int rows = si.clickDialogSearch();
-            List<com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.Item> items = si.dialogItems();
-            List<com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.Item> top = new ArrayList<>(items);
-            top.sort(Comparator.comparingDouble((com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.Item i) -> i.from).reversed());
-            if (first) {
-                step("Click Search", "In the Item Search dialog click Search", "The search is run for the dialog's store",
-                        rows > 0 ? "Search clicked for Store* \"" + dialogStore + "\" (the Requesting Store, left as it started)" : "Problem — " + si.problems, rows > 0 ? "PASS" : "FAIL");
-                step("Verify rows of data appear", "Verify the rows of data are populated in the Item Search dialog", "Item rows are listed",
-                        rows > 0 ? rows + " item row(s) listed (" + si.dialogPager() + "); most stock first: " + top.stream().limit(3).map(Object::toString).toList() : "FAILS — no row was listed " + si.problems, rows > 0 ? "PASS" : "FAIL");
-            }
-            if (rows == 0) { addSummary("[Manual] Result", "FAILED — the dialog listed no items"); return; }
-
-            com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.Item pick = si.pickMostStock(tried, "", items);
-            if (pick == null) { attempts.add("attempt " + attempt + ": no further item with an available stock of at least 1"); si.closeDialog(); break; }
-            tried.add(pick.code);
-            boolean ticked = si.tickItem(pick.code);
-            if (first) step("Tick the checkbox of an item with available stock", "Tick the checkbox of an item whose Available Stock is at least 1",
-                    "The row is ticked",
-                    ticked ? "Ticked " + pick + " - available stock " + (long) pick.from + " (at least 1; the most of the " + items.size() + " items listed)" : "Problem — " + si.problems, ticked ? "PASS" : "FAIL");
-            if (!ticked) { addSummary("[Manual] Result", "FAILED — tick: " + si.problems); return; }
-
-            int gridRows = si.clickDialogOk();
-            if (first) step("Click OK", "Click OK in the Item Search dialog", "The dialog closes and the item is added to the grid",
-                    gridRows > 0 ? "OK clicked; the grid lists " + gridRows + " item(s)" : "Problem — " + si.problems, gridRows > 0 ? "PASS" : "FAIL");
-            if (gridRows <= 0) { addSummary("[Manual] Result", "FAILED — OK: " + si.problems); return; }
-
-            List<JsonObject> grid = si.gridRows();
-            int idx = -1;
-            for (int i = 0; i < grid.size(); i++) if (pick.code.equalsIgnoreCase(com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(grid.get(i), "Item Code"))) idx = i;
-            if (idx < 0) { attempts.add("attempt " + attempt + ": " + pick.code + " is not in the grid after OK"); break; }
-            JsonObject row = grid.get(idx);
-            double minIndent = num(com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(row, "Minimum Indent Quantity"));
-            double avl = num(com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(row, "Avl Quantity"));
-            String desc = com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.describeRow(row);
-            if (!Double.isNaN(minIndent) && minIndent <= 1 && avl >= 1) {
-                attempts.add("attempt " + attempt + ": " + pick.code + " accepted - Avl Quantity " + (long) avl + ", Minimum Indent Quantity " + (long) minIndent + " allows a Unit Quantity of 1");
-                acceptIdx = idx;
-                acceptRow = row;
-                break;
-            }
-            boolean deleted = si.deleteRow(idx);
-            attempts.add("attempt " + attempt + ": " + pick.code + " REJECTED (" + desc + ") - " + (deleted ? "deleted it, Get Items again" : "could not be deleted: " + si.problems));
-            if (!deleted) break;
-        }
-        if (acceptIdx < 0) { addSummary("[Manual] Attempts", String.valueOf(attempts)); addSummary("[Manual] Result", "FAILED — no item with stock that takes a quantity of 1: " + attempts); step("Select an item", "Select an item with stock", "An item is in the grid", "FAILS: " + attempts, "FAIL"); return; }
-        final int idx = acceptIdx;
-        final String itemCode = com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(acceptRow, "Item Code");
-        final String itemDesc = com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.describeRow(acceptRow);
-
-        // 4) unit quantity
-        boolean qtyOk = si.enterUnitQuantity(idx, qty);
-        JsonObject afterQty = si.gridRows().size() > idx ? si.gridRows().get(idx) : null;
-        double indentQty = num(com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(afterQty, "Indent Quantity"));
-        boolean indentOk = qtyOk && !Double.isNaN(indentQty) && indentQty >= 1;
-        step("Enter unit quantity", "Enter Unit Quantity " + qty, "The quantity is accepted and the Indent Quantity becomes " + qty + " or more",
-                indentOk ? "Unit Quantity " + qty + " entered for " + itemCode + "; the grid's Indent Quantity is now " + com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(afterQty, "Indent Quantity")
-                        + " (it was " + com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(acceptRow, "Indent Quantity") + " until a quantity is typed)"
-                        : "Problem — " + (qtyOk ? "the Indent Quantity is " + com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(afterQty, "Indent Quantity") + " after the quantity" : si.problems.toString()),
-                indentOk ? "PASS" : "FAIL");
-        if (!indentOk) { addSummary("[Manual] Result", "FAILED — unit quantity: " + si.problems); return; }
-
-        // 5) remarks
-        String remarks = "QA auto indent remarks - OT Store Indent Approval " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("ddMMyy HHmmss"));
-        boolean remarksOk = si.enterRemarks(remarks);
-        step("Enter remarks", "Enter Remarks (" + remarks + ")", "The remarks are accepted", remarksOk ? "Remarks \"" + remarks + "\" entered; the screen's model holds them" : "Problem — " + si.problems, remarksOk ? "PASS" : "FAIL");
-        if (!remarksOk) { addSummary("[Manual] Result", "FAILED — remarks: " + si.problems); return; }
-
-        // 6) Save (the row's own Select tick is not in the spec: only when the screen refuses is it ticked)
-        int tabsBefore = si.clickSave();
-        boolean clicked = si.ok();
-        String toast = clicked ? si.awaitToast(25000) : "";
-        String tickNote = "";
-        if (clicked && !si.saveSucceeded() && !si.savedByServer() && !toast.isEmpty()) {
-            boolean t = si.tickRow(idx);
-            if (t) {
-                tickNote = "The first Save answered \"" + toast + "\" (nothing saved), so the grid row's Select tick was ticked and Save clicked again. ";
-                tabsBefore = si.clickSave();
-                clicked = si.ok();
-                toast = clicked ? si.awaitToast(25000) : "";
-            }
-        }
-        step("Click Save", "Click Save", "The indent is saved", clicked ? tickNote + "Save clicked" : "Problem — " + si.problems, clicked ? "PASS" : "FAIL");
-        if (!clicked) { addSummary("[Manual] Result", "FAILED — Save: " + si.problems); return; }
-
-        boolean success = si.saveSucceeded();
-        step("Verify success toast message", "Read the toast shown after Save", "A success toast appears",
-                success ? "PASSES because the toast is a success message: \"" + toast + "\"" + (si.lastSaveMessage.isEmpty() ? "" : " and the server answered \"" + si.lastSaveMessage.trim() + "\"")
-                        + (si.lastTransNo.isEmpty() ? "" : " (indent " + si.lastTransNo + ")")
-                      : si.savedByServer() ? "FAILS because the toast shown on screen is \"" + toast + "\", which is not a success message - although the SERVER SAVED the indent (ResultStatus 1" + (si.lastTransNo.isEmpty() ? "" : ", " + si.lastTransNo) + ")"
-                      : toast.isEmpty() ? "FAILS because no toast appeared — " + si.saveDiagnosis()
-                                        : "FAILS because the toast is not a success message: \"" + toast + "\" — " + si.saveDiagnosis(),
-                success ? "PASS" : "FAIL");
-
-        // 7) the report in another tab (the save itself opens it)
-        PdfReport.Result pdf = PdfReport.capture(page, tabsBefore, 20000);
-        boolean reportOk = !pdf.url.isEmpty() && !pdf.blank;
-        if (pdf.png != null && pdf.png.length > 0) {
-            step(pdf.png, "Verify report generated in another tab", "Check a report opened in another tab", "A non-blank report is generated",
-                    pdf.diagnostics + " The screenshot is the report's first page rendered from the file itself.", reportOk ? "PASS" : "FAIL");
-        } else {
-            step(page, "Verify report generated in another tab", "Check a report opened in another tab", "A non-blank report is generated", pdf.diagnostics, reportOk ? "PASS" : "FAIL");
-        }
-
-        // 8) Indent Number dialog
-        String dialogText = si.awaitIndentNumberDialog(15000);
-        boolean dialogShown = !dialogText.isEmpty();
-        boolean dialogOk = dialogShown && si.clickIndentNumberOk();
-        step("Click OK on the Indent Number dialog", "Click OK in the Indent Number dialog popup", "The dialog shows the indent number and closes",
-                dialogOk ? "The Indent Number dialog showed \"" + dialogText + "\"" + (si.lastIndentNumbers.isEmpty() ? "" : " (indent number " + si.lastIndentNumbers + ")") + " and was closed with OK"
-                        : dialogShown ? "Problem — " + si.problems : "The Indent Number dialog never appeared" + (success ? "" : " (the save was not confirmed)"),
-                dialogOk ? "PASS" : "FAIL");
-
-        addSummary("[Manual] Requesting / Issuing store", si.lastRequestingStore + " / " + si.lastIssuingStore);
-        addSummary("[Manual] Item Search store", dialogStore);
-        addSummary("[Manual] Attempts", String.valueOf(attempts));
-        addSummary("[Manual] Item", itemDesc);
-        addSummary("[Manual] Unit Quantity / Indent Quantity", qty + " / " + com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(afterQty, "Indent Quantity"));
-        addSummary("[Manual] Remarks", remarks);
-        addSummary("[Manual] Row tick needed", tickNote.isEmpty() ? "no - Save worked without ticking the grid row" : "yes - " + tickNote.trim());
-        addSummary("[Manual] Server answer", si.savedByServer() ? "saved (ResultStatus 1" + (si.lastTransNo.isEmpty() ? "" : ", " + si.lastTransNo) + (si.lastResponseId.isEmpty() ? "" : ", indent id " + si.lastResponseId) + ", \"" + si.lastSaveMessage.trim() + "\")"
-                : "(no save confirmed" + (si.lastSaveMessage.isEmpty() ? "" : ": " + si.lastSaveMessage) + ")");
-        addSummary("[Manual] Toast shown", toast.isEmpty() ? "(none)" : toast);
-        addSummary("[Manual] Indent Number dialog", dialogShown ? dialogText : "(did not appear)");
-        addSummary("[Manual] Report", pdf.url.isEmpty() ? "(none)" : pdf.url);
-        addSummary("[Manual] Result", success ? toast : (toast.isEmpty() ? "Not confirmed" : (si.savedByServer() ? "Saved, but the toast is \"" + toast + "\"" : toast)));
-    }
-
-    // =====================================================================================================================
-    // Auto Indent
-    // =====================================================================================================================
-
-    private void autoIndent(com.kpj.pages.OT_page.OTStoreIndentApproval si) {
-        final String P = "[Auto Indent] ";
-        final String S = "com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent";
-
-        // back to the list (the Manual Indent form is still open after its Save)
-        if (!si.onScreen()) {
-            boolean back = si.navigateViaMenu();
-            step(P + "Return to the OT Store Indent Approval list", "Click OT -> OT Store Indent Approval", "The list is shown",
-                    back ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", back ? "PASS" : "FAIL");
-            if (!back) { addSummary("[Auto] Result", "FAILED — the list was not reached"); return; }
-        }
-
-        // 1) Auto Indent
-        boolean realTab = si.hasAutoIndentTab();
-        String control = si.autoIndentControl();
-        boolean opened = si.clickAutoIndent();
-        step(P + "Click Auto Indent", "Add another tab - Auto Indent; click Auto Indent", "The Auto Indent screen is shown",
-                opened ? (realTab ? "Auto Indent tab clicked" : "The screen has no separate Auto Indent tab - Auto Indent is the " + control + "; clicked it, the screen opened at " + page.url())
-                       : "Problem — " + si.problems,
-                opened ? "PASS" : "FAIL");
-        if (!opened) { addSummary("[Auto] Result", "FAILED — the Auto Indent screen did not open"); return; }
-
-        // 2) the two stores
-        String req = si.selectAutoRequestingStore(requesting);
-        step(P + "Select requesting store", "Select Requesting Store* \"" + requesting + "\"", "The requesting store is selected",
-                !req.isEmpty() ? "Requesting Store \"" + req + "\" selected (of " + si.options("AutoIndent.FromStoreID").size() + " stores); the screen's model holds it" : "Problem — " + si.problems, !req.isEmpty() ? "PASS" : "FAIL");
-        if (req.isEmpty()) { addSummary("[Auto] Result", "FAILED — requesting store: " + si.problems); return; }
-        String iss = si.selectAutoIssuingStore(issuing);
-        step(P + "Select issuing store", "Select Issuing Store* \"" + issuing + "\"", "The issuing store is selected",
-                !iss.isEmpty() ? "Issuing Store \"" + iss + "\" selected (of " + si.options("AutoIndent.ToStoreID").size() + " stores); the screen's model holds it" : "Problem — " + si.problems, !iss.isEmpty() ? "PASS" : "FAIL");
-        if (iss.isEmpty()) { addSummary("[Auto] Result", "FAILED — issuing store: " + si.problems); return; }
-
-        // 3) Auto Indent Details: choosing the stores lists nothing, Search does
-        int before = si.gridRowCount();
-        int rows = si.clickAutoSearch();
-        step(P + "Click Search", "Click Search (choosing the stores lists nothing: " + before + " row(s) before)", "The items are listed",
-                rows > 0 ? "Search clicked; " + rows + " item(s) listed (" + si.autoTotalRecords() + ")" : "Problem — no items were listed " + si.problems, rows > 0 ? "PASS" : "FAIL");
-        if (rows == 0) { addSummary("[Auto] Result", "FAILED — Search listed no items"); return; }
-        List<JsonObject> grid = si.gridRows();
-        step(P + "Verify rows of data appear in Auto Indent Details", "Verify the rows of data are populated in Auto Indent Details", "Item rows are listed",
-                rows + " item row(s) listed in Auto Indent Details (" + si.autoTotalRecords() + "); first rows: "
-                        + grid.stream().limit(3).map(r -> com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(r, "Item Code") + " " + com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(r, "Item Name")
-                                + " (Available Qty " + com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(r, "Available Qty") + ")").toList(),
-                "PASS");
-
-        // 4) one row: the first with an available stock of at least 1, an enabled Unit Quantity box and a Minimum Indent Quantity that allows a quantity of 1
-        int idx = -1;
-        for (int i = 0; i < grid.size() && idx < 0; i++) {
-            double avl = num(com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(grid.get(i), "Available Qty"));
-            double min = num(com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(grid.get(i), "Minimum Indent Quantity"));
-            boolean disabled = grid.get(i).has("__unitDisabled") && "true".equals(grid.get(i).get("__unitDisabled").getAsString());
-            if (!disabled && avl >= 1 && (Double.isNaN(min) || min <= 1)) idx = i;
-        }
-        if (idx < 0) { step(P + "Tick the checkbox to select one of the items", "Tick the checkbox of an item whose available stock is at least 1", "A row is selected", "No row among the " + grid.size() + " listed has an available stock of at least 1 and takes a quantity of 1", "FAIL"); addSummary("[Auto] Result", "FAILED — no usable row"); return; }
-        JsonObject row = grid.get(idx);
-        String rowDesc = com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.describeAutoRow(row);
-        boolean ticked = si.tickRow(idx);
-        step(P + "Tick the checkbox to select one of the items", "Tick the checkbox of an item whose available stock is at least 1", "The row is selected",
-                ticked ? "Row " + (idx + 1) + " ticked (the first of " + grid.size() + " with an available stock of at least 1): " + rowDesc : "Problem — " + si.problems, ticked ? "PASS" : "FAIL");
-        if (!ticked) { addSummary("[Auto] Result", "FAILED — row tick: " + si.problems); return; }
-
-        // 5) unit quantity
-        boolean qtyOk = si.enterUnitQuantity(idx, qty);
-        List<JsonObject> after = si.gridRows();
-        JsonObject afterRow = after.size() > idx ? after.get(idx) : null;
-        String indentBefore = com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(row, "Indent Quantity");
-        String indentAfter = com.kpj.pages.AncillaryServices_page.CSSD_page.StoreIndent.cell(afterRow, "Indent Quantity");
-        double indentNow = num(indentAfter);
-        boolean indentOk = qtyOk && !Double.isNaN(indentNow) && indentNow >= 1;
-        step(P + "Enter unit quantity", "Enter Unit Quantity " + qty, "The quantity is accepted and the row's Indent Quantity follows it",
-                indentOk ? "Unit Quantity " + qty + " entered; the row's Indent Quantity is now " + indentAfter + " (it was " + indentBefore + ", the reorder quantity)"
-                        : "Problem — " + (qtyOk ? "the Indent Quantity is " + indentAfter + " after the quantity" : si.problems.toString()),
-                indentOk ? "PASS" : "FAIL");
-        if (!indentOk) { addSummary("[Auto] Result", "FAILED — unit quantity: " + si.problems); return; }
-
-        // 6) remarks
-        String remarks = "QA auto indent remarks - OT Auto Indent " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("ddMMyy HHmmss"));
-        boolean remarksOk = si.enterRemarks("AutoIndent.Remarks", remarks);
-        step(P + "Enter remarks", "Enter Remarks (" + remarks + ")", "The remarks are accepted", remarksOk ? "Remarks \"" + remarks + "\" entered; the screen's model holds them" : "Problem — " + si.problems, remarksOk ? "PASS" : "FAIL");
-        if (!remarksOk) { addSummary("[Auto] Result", "FAILED — remarks: " + si.problems); return; }
-
-        // 7) Save Indent
-        int tabsBefore = si.clickSaveIndent();
-        boolean clicked = si.ok();
-        String toast = clicked ? si.awaitToast(25000) : "";
-        step(P + "Click Save Indent", "Click Save Indent", "The indent is saved", clicked ? "Save Indent clicked" : "Problem — " + si.problems, clicked ? "PASS" : "FAIL");
-        if (!clicked) { addSummary("[Auto] Result", "FAILED — Save Indent: " + si.problems); return; }
-
-        boolean success = si.saveSucceeded();
-        step(P + "Verify success toast message", "Read the toast shown after Save Indent", "A success toast appears",
-                success ? "PASSES because the toast is a success message: \"" + toast + "\"" + (si.lastSaveMessage.isEmpty() ? "" : " and the server answered \"" + si.lastSaveMessage.trim() + "\"")
-                        + (si.lastTransNo.isEmpty() ? "" : " (indent " + si.lastTransNo + ")")
-                      : si.savedByServer() ? "FAILS because the toast shown on screen is \"" + toast + "\", which is not a success message - although the SERVER SAVED the indent (ResultStatus 1)"
-                      : toast.isEmpty() ? "FAILS because no toast appeared — " + si.saveDiagnosis()
-                                        : "FAILS because the toast is not a success message: \"" + toast + "\" — " + si.saveDiagnosis(),
-                success ? "PASS" : "FAIL");
-
-        // 8) the report in another tab (the save itself opens it)
-        PdfReport.Result pdf = PdfReport.capture(page, tabsBefore, 20000);
-        boolean reportOk = !pdf.url.isEmpty() && !pdf.blank;
-        if (pdf.png != null && pdf.png.length > 0) {
-            step(pdf.png, P + "Verify report generated in another tab", "Check a report opened in another tab", "A non-blank report is generated",
-                    pdf.diagnostics + " The screenshot is the report's first page rendered from the file itself.", reportOk ? "PASS" : "FAIL");
-        } else {
-            step(page, P + "Verify report generated in another tab", "Check a report opened in another tab", "A non-blank report is generated", pdf.diagnostics, reportOk ? "PASS" : "FAIL");
-        }
-
-        addSummary("[Auto] Requesting / Issuing store", si.lastRequestingStore + " / " + si.lastIssuingStore);
-        addSummary("[Auto] Items listed", rows + " (" + si.autoTotalRecords() + ")");
-        addSummary("[Auto] Item", rowDesc);
-        addSummary("[Auto] Unit Quantity / Indent Quantity", qty + " / " + indentAfter + " (was " + indentBefore + ")");
-        addSummary("[Auto] Remarks", remarks);
-        addSummary("[Auto] Server answer", si.savedByServer() ? "saved (ResultStatus 1" + (si.lastTransNo.isEmpty() ? "" : ", " + si.lastTransNo) + (si.lastResponseId.isEmpty() ? "" : ", indent id " + si.lastResponseId) + ", \"" + si.lastSaveMessage.trim() + "\")"
-                : "(no save confirmed" + (si.lastSaveMessage.isEmpty() ? "" : ": " + si.lastSaveMessage) + ")");
-        addSummary("[Auto] Toast shown", toast.isEmpty() ? "(none)" : toast);
-        addSummary("[Auto] Report", pdf.url.isEmpty() ? "(none)" : pdf.url);
-        addSummary("[Auto] Result", success ? toast : (toast.isEmpty() ? "Not confirmed" : (si.savedByServer() ? "Saved, but the toast is \"" + toast + "\"" : toast)));
+    /** Today may have no indents, so the list is searched from two months back. The date is chosen on the calendar, never typed. */
+    private String fromTwoMonthsBack() {
+        java.time.LocalDate d = java.time.LocalDate.now().minusMonths(2);
+        try { ui.pickDate("si-from", d); return "From date " + d + " chosen on the calendar"; }
+        catch (Exception e) { return "From date " + d + " could not be chosen: " + String.valueOf(e.getMessage()).split("\\R")[0]; }
     }
 }

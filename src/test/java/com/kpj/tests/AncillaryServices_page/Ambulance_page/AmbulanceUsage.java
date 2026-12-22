@@ -87,7 +87,7 @@ public class AmbulanceUsage extends DevHisBase {
         // 4) MRN + Search
         String searchResult = usage.searchByMrn(mrn);
         boolean found = usage.patientLoaded();
-        step(page, "Enter MRN No. & click Search", "Enter MRN " + mrn + " and click Search (SearchPatientByMRNo)",
+        step(page, "Enter MRN No. & click Search", "Enter MRN " + mrn + " and click Search",
                 "The patient is found and Patient Name is filled",
                 found ? "MRN " + mrn + " -> " + searchResult : "No patient for MRN " + mrn + " (" + searchResult + ")",
                 found ? "PASS" : "FAIL");
@@ -109,7 +109,7 @@ public class AmbulanceUsage extends DevHisBase {
         boolean ok = tl.contains("success") || tl.contains("saved") || tl.contains("added");
         String actual = toast == null || toast.isEmpty() ? "No toast appeared"
                 : (ok ? toast : "Save not confirmed — server returned: \"" + toast + "\"");
-        step(page, "Click Save & success toast", "Click Save (fnIUDAmbulanceUsage); wait for the success toast",
+        step(page, "Click Save & success toast", "Click Save; wait for the success toast",
                 "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
 
         addSummary("MRN", mrn);
