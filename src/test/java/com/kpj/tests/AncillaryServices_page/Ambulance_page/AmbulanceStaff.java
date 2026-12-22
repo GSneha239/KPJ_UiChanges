@@ -54,7 +54,7 @@ public class AmbulanceStaff extends DevHisBase {
         // 1) Navigate
         boolean onScreen = staff.navigateViaMenu();
         step(page, "Open AmbulanceStaff screen",
-                "Click Ancillary Services -> Ambulance -> AmbulanceStaff",
+                "Click Ancillary Services -> Ambulance -> Ambulance Staff Roster",
                 "The AmbulanceStaff roster screen is shown",
                 onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
                 onScreen ? "PASS" : "FAIL");
@@ -73,7 +73,7 @@ public class AmbulanceStaff extends DevHisBase {
         String addToast = staff.clickAddAndGetToast();
         String at = addToast == null ? "" : addToast.toLowerCase();
         boolean addOk = at.contains("success") || at.contains("added") || at.contains("saved");
-        step(page, "Click Add & success toast", "Click Add (addStaffRoster); wait for the success toast",
+        step(page, "Click Add & success toast", "Click Add; wait for the success toast",
                 "'... added successfully' toast",
                 addToast == null || addToast.isEmpty() ? "No toast appeared"
                         : (addOk ? addToast : "Add not confirmed — server returned: \"" + addToast + "\""),
@@ -82,7 +82,7 @@ public class AmbulanceStaff extends DevHisBase {
         // 4) Tick the row's select box — must be the row we just added, not merely any row
         String ticked = staff.tickSelectCheckbox();
         boolean tickOk = ticked != null && !ticked.startsWith("(") && !ticked.startsWith("WARNING");
-        step(page, "Click select tick box", "Tick the roster row's select checkbox (staff.selected)",
+        step(page, "Click select tick box", "Tick the roster row's select checkbox",
                 "The row just added is selected", ticked, tickOk ? "PASS" : "FAIL");
 
         // 5) Edit — report the element actually clicked so a wrong match cannot pass silently
@@ -106,7 +106,7 @@ public class AmbulanceStaff extends DevHisBase {
         String saveToast = staff.clickSaveAndGetToast();
         String st = saveToast == null ? "" : saveToast.toLowerCase();
         boolean saveOk = st.contains("success") || st.contains("saved") || st.contains("updated");
-        step(page, "Click Save & success toast", "Click Save (saveStaffRoster); wait for the success toast",
+        step(page, "Click Save & success toast", "Click Save; wait for the success toast",
                 "'... saved successfully' toast",
                 saveToast == null || saveToast.isEmpty() ? "No toast appeared"
                         : (saveOk ? saveToast : "Save not confirmed — server returned: \"" + saveToast + "\""),

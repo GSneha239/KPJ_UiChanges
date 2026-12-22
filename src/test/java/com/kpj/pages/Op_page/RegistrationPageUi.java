@@ -94,7 +94,7 @@ public class RegistrationPageUi {
         f.press("Tab");
     }
 
-    /** Selects the option with this exact (trimmed) text; IP Admission lists countries as "Malaysia (MYS)", so a trailing "(code)" is ignored as a second try. */
+    /** Selects the option with this exact (trimmed) text. */
     private void select(String id, String label) {
         if (!enabledSoon(id)) { System.out.println("RegistrationPageUi: #" + id + " is locked - left as it is"); return; }
         waitOptions(id);

@@ -46,7 +46,7 @@ public class AmbulanceBooking extends DevHisBase {
     protected void body() {
         meta("Ancillary Services - Ambulance - Ambulance Booking", "Ancillary Services > Ambulance > Ambulance Booking",
                 "&#9888; Creates a REAL ambulance booking: select Vehicle Type, search the patient by MRN, "
-                        + "select Vehicle + Driver1 + Doctor in Booking Details, Save.");
+                        + "select Vehicle + Driver1 in Booking Details (the new form has no Doctor field), Save.");
 
         String mrn = System.getProperty("mrn", DEFAULT_MRN);
         String counter = System.getProperty("counter", COUNTER_FOR_MENU);
@@ -91,7 +91,7 @@ public class AmbulanceBooking extends DevHisBase {
 
         // 2) The booking form lives behind the list screen's Add button.
         boolean formOpen = booking.clickAdd();
-        step(page, "Click Add", "Click Add (AddAmbulanceRequisition) on the list screen",
+        step(page, "Click Add", "Click Add on the list screen",
                 "The Ambulance Booking form opens",
                 formOpen ? "Booking form opened (" + page.url() + ")" : "Booking form did NOT open (" + page.url() + ")",
                 formOpen ? "PASS" : "FAIL");
@@ -148,12 +148,12 @@ public class AmbulanceBooking extends DevHisBase {
             return;
         }
 
-        // 4) Booking Details — Vehicle, Driver1, Doctor
+        // 4) Booking Details — Vehicle, Driver1 (no Doctor field in the redesigned form)
         String details = booking.fillBookingDetails();
         boolean detailsOk = booking.bookingDetailsComplete();
-        step(page, "Select Vehicle, Driver1 and Doctor",
-                "In Booking Details select Vehicle, Driver1 and Doctor",
-                "Vehicle, Driver1 and Doctor are all selected", details,
+        step(page, "Select Vehicle and Driver1",
+                "In Booking Details select Vehicle and Driver1",
+                "Vehicle and Driver1 are both selected", details,
                 detailsOk ? "PASS" : "FAIL");
 
         // 5) Save -> success toast
@@ -171,7 +171,6 @@ public class AmbulanceBooking extends DevHisBase {
         addSummary("Vehicle Type", vehicleType);
         addSummary("Vehicle", booking.lastVehicle);
         addSummary("Driver1", booking.lastDriver1);
-        addSummary("Doctor", booking.lastDoctor);
         addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }
