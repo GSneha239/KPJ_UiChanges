@@ -3,25 +3,36 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named Template — referenced by its fully-qualified name.
 
 /**
  * Application Configuration &gt; Admission &gt; <b>Template</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Template</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b> + <b>Remark</b>.</li>
- *   <li>Select a <b>Template</b>.</li>
- *   <li>Enter <b>text</b>.</li>
- *   <li>Click <b>Submit</b>; wait for the success toast. If the toast says the code/remark already exists,
- *       change the details and Submit again.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Click <b>Add</b>; enter a new, unique <b>Code</b> + <b>Description</b>; tick one <b>Template
+ *       Type</b> checkbox; click <b>Submit</b>.</li>
+ *   <li>Verify the success toast, and that the new template now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server rejects the pair as a duplicate, the next unused description is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL TEMPLATE into the master on every run; it stays (it can only be made inactive,
+ * which this test does not do).</p>
+ *
+ * <p><b>Confirmed genuine server defect:</b> POST /api/ipd/masters/discharge-template/save returns a success
+ * response ({@code resultStatus: 1}, a valid new {@code responseId}) and the UI shows a "Template saved
+ * successfully" toast, but the record is never actually persisted — the very next list fetch
+ * (GET .../discharge-template?pageIndex=0&amp;pageSize=100) still reports the same {@code totalrecords} as
+ * before the save, and the new Code/Description never appears in the table. Confirmed twice: once via this
+ * automated run, then reproduced manually in the browser with a second, completely different Code/Description
+ * pair, inspecting the raw network response directly — ruling out a display/pagination issue. Steps 1-8
+ * (through the success toast) are expected to PASS; the final "Verify entered data is stored" step is expected
+ * to FAIL until the backend actually persists the record.</p>
  */
 public class Template extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public Template() { super("ApplicationConfig_Admission_Template"); }
 
@@ -36,72 +47,89 @@ public class Template extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Template", "Application Configuration > Admission > Template",
-                "Add a Template: Add, enter Code + Remark, select a Template, enter text, Submit.");
+                "Read the existing templates; enter a new, unique Code + Description; tick a Template Type; Submit; verify the success toast. SAVES A REAL TEMPLATE.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.Template tpl =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.Template(page);
 
-        // 1) Navigate
-        tpl.navigateViaMenu();
-        boolean onScreen = tpl.onScreen();
-        step(page, "Open Template screen", "Click Application Configuration -> Template",
-                "The Template screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = tpl.navigateViaMenu();
+        step(page, "Open Template screen", "Click Application Configuration -> Admission -> Template", "The Template screen is shown",
+                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Template not reached"); return; }
 
-        // 2) Add
-        boolean added = tpl.clickAdd();
-        step(page, "Click Add", "Click Add", "The Template add form opens",
-                added ? "Add clicked" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+        List<String[]> rows = tpl.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the templates already in the table", "Read the Template table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " template(s) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing templates could not be read"); return; }
 
-        // 3)-6) Enter Code + Remark, select a template, enter text, Submit — retry with different details on
-        // "already exists".
-        String fill = "", tsel = "", textWhere = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = tpl.fillCodeAndRemark(attempt);
-            used++;
-            tsel = tpl.selectTemplate();
-            textWhere = tpl.enterText();
+        boolean opened = tpl.clickAdd();
+        step(page, "Click Add", "Click Add", "The Template form opens",
+                opened ? "Form opened (" + page.url() + ")" : "Problem — " + tpl.problems, opened ? "PASS" : "FAIL");
+        if (!opened) { addSummary("Result", "FAILED — Add: " + tpl.problems); return; }
+
+        String toast = "";
+        boolean ok = false;
+        String code = "", desc = "", templateType = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            String[] pick = tpl.pickNew(rows, attempt);
+            code = pick[0];
+            desc = pick[1];
+            boolean codeOk = tpl.enterCode(code);
+            boolean descOk = codeOk && tpl.enterDescription(desc);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    descOk ? "Code \"" + code + "\" / Description \"" + desc + "\" entered" : "Problem — " + tpl.problems, descOk ? "PASS" : "FAIL");
+            if (!descOk) { addSummary("Result", "FAILED — " + tpl.problems); return; }
+
+            if (attempt == 0) {
+                templateType = tpl.selectTemplateType();
+                step(page, "Select a Template Type", "Tick one Template Type checkbox", "A Template Type is selected",
+                        templateType.isEmpty() ? "Problem — " + tpl.problems : "Selected: " + templateType, templateType.isEmpty() ? "FAIL" : "PASS");
+                if (templateType.isEmpty()) { addSummary("Result", "FAILED — " + tpl.problems); return; }
+            }
+
             toast = tpl.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("Template: attempt " + used + " (" + fill + ") already exists — changing the details");
+            ok = tpl.ok() && tpl.saveSucceeded();
+            if (!ok && tpl.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + code + " / " + desc + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
+        }
+        step(page, "Click Submit", "Click Submit", "The template is submitted",
+                tpl.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + tpl.problems,
+                tpl.problems.isEmpty() ? "PASS" : "FAIL");
+
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : tpl.searchByCode(code)) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(desc)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
 
-        boolean fillOk = fill != null && fill.contains("Code=TP") && !fill.contains("Remark=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code + Remark", "Enter the Code and Remark", "Code and Remark are entered",
-                fillActual, fillOk ? "PASS" : "FAIL");
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed
+                        : "The new row was NOT found in the table after the success toast (known app defect: POST /api/ipd/masters/discharge-template/save "
+                                + "returns a success response with a valid responseId, but the record is never actually persisted — confirmed live, "
+                                + "reproduced with a second, different Code/Description pair)")
+                        : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        // 4) Select a template
-        boolean tselOk = tsel != null && !tsel.startsWith("(");
-        step(page, "Select a template", "Select a Template from the dropdown", "A template is selected",
-                tsel, tselOk ? "PASS" : "FAIL");
-
-        // 5) Enter text
-        boolean textOk = textWhere != null && !textWhere.startsWith("(");
-        step(page, "Enter text", "Enter text into the template body", "Text entered",
-                "Text entered into: " + textWhere, textOk ? "PASS" : "FAIL");
-
-        // 6) Submit -> success toast. A non-success toast (e.g. a server "Error!") FAILs the test.
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save failed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit; on 'already exists' change the details and Submit again",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        addSummary("Template Code", tpl.lastCode);
-        addSummary("Remark", tpl.lastRemark);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        addSummary("Existing templates before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", code + " / " + desc);
+        addSummary("Template Type ticked", templateType);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

@@ -77,10 +77,17 @@ public class DischargeCheckList extends BasePage {
                 && page.locator("#adm-code").count() > 0;
     }
 
-    private void setRowsPerPageMax() {
+    public void setRowsPerPageMax() {
         try {
             Locator sel = page.locator("select").filter(new Locator.FilterOptions().setHas(page.locator("option:text-is('100')")));
-            if (sel.count() > 0) { sel.first().selectOption("100"); page.waitForTimeout(800); }
+            if (sel.count() == 0) return;
+            int before = page.locator("table.tbl tbody tr").count();
+            sel.first().selectOption("100");
+            for (int i = 0; i < 20; i++) {
+                page.waitForTimeout(300);
+                int now = page.locator("table.tbl tbody tr").count();
+                if (now != before || now >= 26) break;
+            }
         } catch (Exception ignore) { }
     }
 
@@ -92,6 +99,19 @@ public class DischargeCheckList extends BasePage {
         List<String[]> out = new ArrayList<>();
         if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1)), String.valueOf(c.get(2))}); }
         return out;
+    }
+
+    /** Types {@code code} into the list's own "Filter Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Filter Code']}) and returns the matching rows — more reliable than scanning
+     *  every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1000);
+        return existing();
     }
 
     public List<String[]> awaitExisting() {

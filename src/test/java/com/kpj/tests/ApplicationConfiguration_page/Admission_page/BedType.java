@@ -3,22 +3,25 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named BedType — referenced by its fully-qualified name.
 
 /**
  * Application Configuration &gt; Admission &gt; <b>Bed Type</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Bed Type</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b> + <b>Bed Type</b>.</li>
- *   <li>Click <b>Submit</b> → success toast.</li>
+ *   <li>Open the screen; read the existing Code/Name rows.</li>
+ *   <li>Click <b>Add</b>; enter a new, unique <b>Code</b> + <b>Name</b>; click <b>Submit</b>.</li>
+ *   <li>Verify the success toast, and that the new bed type now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server rejects the pair as a duplicate, the next unused name is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL BED TYPE into the master on every run; it stays (it can only be made inactive,
+ * which this test does not do).</p>
  */
 public class BedType extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the Code / Bed Type already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public BedType() { super("ApplicationConfig_Admission_BedType"); }
 
@@ -33,60 +36,76 @@ public class BedType extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Bed Type", "Application Configuration > Admission > Bed Type",
-                "Add a Bed Type: Add, enter Code + Bed Type, Submit.");
+                "Read the existing bed types; enter a new, unique Code + Name; Submit; verify the success toast. SAVES A REAL BED TYPE.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.BedType bt =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.BedType(page);
 
-        // 1) Navigate
-        boolean onScreen = bt.navigateViaMenu();
-        if (!onScreen) addSummary("Menu offered", bt.lastMenu);
-        step(page, "Open Bed Type screen", "Click Application Configuration -> Admission -> Bed Type",
-                "The Bed Type screen is shown",
-                onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ") — see the menu dump",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = bt.navigateViaMenu();
+        step(page, "Open Bed Type screen", "Click Application Configuration -> Admission -> Bed Type", "The Bed Type screen is shown",
+                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Bed Type not reached"); return; }
 
-        // 2) Add
-        boolean added = bt.clickAdd();
-        step(page, "Click Add", "Click Add", "The Bed Type add form opens",
-                added ? "Add clicked" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+        List<String[]> rows = bt.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the bed types already in the table", "Read the Bed Type table", "The existing codes and names are known",
+                haveList ? rows.size() + " bed type(s) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing bed types could not be read"); return; }
 
-        // 3) Enter Code + Bed Type, then Submit — retry with fresh details on "already exists" (Code and/or Bed
-        // Type can collide with existing records).
-        String fill = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = bt.fillCodeAndBedType(attempt);
-            used++;
+        boolean opened = bt.clickAdd();
+        step(page, "Click Add", "Click Add", "The Bed Type form opens",
+                opened ? "Form opened (" + page.url() + ")" : "Problem — " + bt.problems, opened ? "PASS" : "FAIL");
+        if (!opened) { addSummary("Result", "FAILED — Add: " + bt.problems); return; }
+
+        String toast = "";
+        boolean ok = false;
+        String code = "", name = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            String[] pick = bt.pickNew(rows, attempt);
+            code = pick[0];
+            name = pick[1];
+            boolean codeOk = bt.enterCode(code);
+            boolean nameOk = codeOk && bt.enterName(name);
+            if (attempt == 0) step(page, "Enter Code + Name", "Enter a unique Code and Name", "Both fields are accepted",
+                    nameOk ? "Code \"" + code + "\" / Name \"" + name + "\" entered" : "Problem — " + bt.problems, nameOk ? "PASS" : "FAIL");
+            if (!nameOk) { addSummary("Result", "FAILED — " + bt.problems); return; }
+
             toast = bt.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("BedType: attempt " + used + " (" + fill + ") already exists — changing the details");
+            ok = bt.ok() && bt.saveSucceeded();
+            if (!ok && bt.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + code + " / " + name + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
         }
+        step(page, "Click Submit", "Click Submit", "The bed type is submitted",
+                bt.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + bt.problems,
+                bt.problems.isEmpty() ? "PASS" : "FAIL");
 
-        boolean fillOk = fill != null && fill.contains("Code=BT") && !fill.contains("BedType=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code + Bed Type", "Enter the Code and Bed Type", "Code and Bed Type are entered",
-                fillActual, fillOk ? "PASS" : "FAIL");
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
 
-        // 4) Submit -> success toast. A non-success toast (e.g. a server "Error!") FAILs the test.
-        String actual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "")
-                + (toast == null || toast.isEmpty() ? "No toast appeared" : (ok ? toast : "Save failed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : bt.searchByCode(code)) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(name)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Name appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        addSummary("Bed Type Code", bt.lastCode);
-        addSummary("Bed Type", bt.lastBedType);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        addSummary("Existing bed types before", String.valueOf(rows.size()));
+        addSummary("Code / Name added", code + " / " + name);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

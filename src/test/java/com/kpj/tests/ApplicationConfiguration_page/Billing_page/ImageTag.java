@@ -8,20 +8,18 @@ import java.util.List;
 // The page object is also named ImageTag — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>ImageTag</b> (the generic common-master screen, {@code #/ImageTag}).
+ * Application Configuration &gt; Billing &gt; <b>Image Tag</b>.
  *
  * <ol>
- *   <li>Select the <b>Form Name</b> (default "Image Category"; pin another with {@code -Dimagetag.form=<regex>}); read what the server holds for it.</li>
- *   <li>Enter a <b>Code</b> and a <b>Description</b> the chosen master does not hold (a real image tag such as "Surgical Site Photo").</li>
- *   <li>Click <b>Submit</b> and verify the success toast.</li>
- *   <li>Verify that the record just added is populated in the <b>table</b>.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Select Form Name = "Image Tag"; enter a new, unique <b>Code</b> + <b>Description</b> directly on
+ *       the list page (there is no separate Add form on this redesigned screen).</li>
+ *   <li>Click <b>Submit</b>; verify the success toast and that the row now appears in the list.</li>
  * </ol>
  *
- * <p>If the server still rejects the pair as a duplicate, the next unused one is tried, up to three times.</p>
+ * <p>If the server rejects the pair as a duplicate, the next unused description is tried, up to three times.</p>
  *
- * <p>KNOWN APP DEFECT (see the page object): this screen's table never fills (its rights lookup is never given the form's id), so the last step FAILS while the record is on the server.</p>
- *
- * <p>This test SAVES A REAL RECORD into the chosen master on every run; it stays (it can only be made inactive, which this test does not do).</p>
+ * <p>This test SAVES A REAL IMAGE TAG into the master on every run.</p>
  */
 public class ImageTag extends DevHisBase {
 
@@ -37,87 +35,80 @@ public class ImageTag extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - ImageTag", "Application Configuration > Billing > ImageTag",
-                "Select a form name; enter a code and a unique description; Submit; verify the success toast; verify the new record is populated in the table. SAVES A REAL RECORD.");
+        meta("Application Configuration - Billing - Image Tag", "Application Configuration > Billing > Image Tag",
+                "Read the existing image tags; select Form Name, enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL IMAGE TAG.");
 
         new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-        com.kpj.pages.ApplicationConfiguration_page.Billing_page.ImageTag it = new com.kpj.pages.ApplicationConfiguration_page.Billing_page.ImageTag(page);
+        com.kpj.pages.ApplicationConfiguration_page.Billing_page.ImageTag it =
+                new com.kpj.pages.ApplicationConfiguration_page.Billing_page.ImageTag(page);
 
         boolean on = it.navigateViaMenu();
-        step("Open ImageTag", "Click Application Configuration -> Billing -> ImageTag", "The ImageTag screen is shown",
-                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED — ImageTag not reached"); return; }
+        step(page, "Open Image Tag screen", "Click Application Configuration -> Billing -> Image Tag", "The Image Tag screen is shown",
+                on ? "Opened " + it.currentScreen() : "Did NOT reach the screen (" + it.currentScreen() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Image Tag not reached"); return; }
 
-        String wanted = System.getProperty("imagetag.form", "^Image Category$");
-        String form = it.selectFormName(wanted);
-        List<String[]> rows = form.isEmpty() ? null : it.serverRows();
-        List<String> shown = form.isEmpty() ? List.of() : it.tableRows();
-        step("Select form name", "Select the Form Name (" + wanted + ")", "A form name is selected",
-                !form.isEmpty() ? "Form Name \"" + form + "\" selected (" + it.lastFormValue + "; the list offers " + it.formCount() + " forms); the server holds " + (rows == null ? "(unreadable)" : String.valueOf(rows.size())) + " record(s) for it"
-                        + " while the screen's table shows " + shown.size() + " row(s)"
-                        : "Problem — " + it.problems, !form.isEmpty() ? "PASS" : "FAIL");
-        if (form.isEmpty()) { addSummary("Result", "FAILED — form name: " + it.problems); return; }
-        if (rows == null) rows = List.of();
+        List<String[]> rows = it.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        boolean masterUnregistered = !haveList && it.hasUnregisteredMasterError();
+        step(page, "Read the image tags already in the table", "Read the Image Tag table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " image tag(s) exist"
+                        : (masterUnregistered ? "App defect: the screen's own banner reads \"This master (ImageTag) is not registered in the Common Master list, so the screen cannot load.\" — confirmed server-side config gap, not a script issue"
+                                              : "The table listed no rows"),
+                haveList ? "PASS" : (masterUnregistered ? "FAIL" : "FAIL"));
+        if (masterUnregistered) {
+            addSummary("Result", "GENUINE APP DEFECT — Image Tag is not registered in the Common Master list on this environment; the screen cannot load its list and Submit produces no toast at all. Not script-fixable; needs the dev/config team.");
+            return;
+        }
+        if (!haveList) { addSummary("Result", "FAILED — the existing image tags could not be read"); return; }
+
+        boolean formOk = it.selectFormName();
+        step(page, "Select Form Name", "Open the Form Name dropdown and pick \"Image Tag\"", "\"Image Tag\" is selected",
+                formOk ? "Form Name set to Image Tag" : "Problem — " + it.problems, formOk ? "PASS" : "FAIL");
+        if (!formOk) { addSummary("Result", "FAILED — " + it.problems); return; }
 
         String toast = "";
         boolean ok = false;
-        String code = "", description = "", tried = "";
+        String fill = "", tried = "";
         for (int attempt = 0; attempt < 3 && !ok; attempt++) {
-            if (attempt > 0 && !it.formNameSelected()) it.selectFormName(wanted);            // a refused save may clear the form
-            String[] pick = it.pickNew(rows, attempt);
-            code = pick[0];
-            description = pick[1];
-            boolean codeOk = it.enterCode(code);
-            if (attempt == 0) step("Enter code", "Enter a Code the master does not hold (" + code + ")", "The code is accepted",
-                    codeOk ? "Code \"" + code + "\" entered (none of the server's " + rows.size() + " " + form + " records has it)" : "Problem — " + it.problems, codeOk ? "PASS" : "FAIL");
-            if (!codeOk) { addSummary("Result", "FAILED — code: " + it.problems); return; }
-
-            boolean descOk = it.enterDescription(description);
-            if (attempt == 0) step("Enter description", "Enter a suitable, unique Description (" + description + ")", "The description is accepted",
-                    descOk ? "Description \"" + description + "\" entered (different from every one of the server's " + rows.size() + " " + form + " descriptions)" : "Problem — " + it.problems, descOk ? "PASS" : "FAIL");
-            if (!descOk) { addSummary("Result", "FAILED — description: " + it.problems); return; }
+            fill = it.fillCodeAndDescription(rows, attempt);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    it.ok() ? fill : "Problem — " + it.problems, it.ok() ? "PASS" : "FAIL");
+            if (!it.ok()) { if (attempt != 0) step(page, "Enter Code + Description (retry)", "Enter the Code + Description", "Both fields are accepted", "Problem — " + it.problems, "FAIL"); addSummary("Result", "FAILED — " + it.problems); return; }
 
             toast = it.submitAndGetToast();
             ok = it.ok() && it.saveSucceeded();
             if (!ok && it.rejectedAsDuplicate() && attempt < 2) {
-                tried += (tried.isEmpty() ? "" : "; ") + code + " / " + description + " was rejected (\"" + toast + "\")";
-                rows = it.serverRows() == null ? rows : it.serverRows();
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
                 continue;
             }
             if (!ok) break;
         }
-        step("Click Submit", "Click Submit", "The record is saved",
-                it.problems.isEmpty() ? "Submit clicked" + (it.lastDialog.isEmpty() ? " (no confirmation was asked)" : "; confirmation answered with \"" + it.lastDialog + "\"") + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried)
-                        : "Problem — " + it.problems, it.problems.isEmpty() ? "PASS" : "FAIL");
+        step(page, "Click Submit", "Click Submit", "The image tag is submitted", it.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + it.problems,
+                it.problems.isEmpty() ? "PASS" : "FAIL");
 
-        boolean savedByServer = it.savedByServer();
-        step("Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
-                ok ? "PASSES because the toast is a success message: \"" + toast + "\"" + (it.lastSaveMessage.isEmpty() ? "" : " and the server answered \"" + it.lastSaveMessage.trim() + "\"")
-                   : savedByServer ? "FAILS because the toast shown on screen is \"" + toast + "\", which is not a success message - although the SERVER SAVED the record (ResultStatus 1, \"" + it.lastSaveMessage.trim() + "\")"
-                   : toast.isEmpty() ? "FAILS because no toast appeared — " + it.saveDiagnosis()
-                                     : "FAILS because the toast is not a success message: \"" + toast + "\" — " + it.saveDiagnosis(),
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
                 ok ? "PASS" : "FAIL");
 
-        // RULE (the user's, for tables): if the data added is not populated in the table, or the table is blank, this step - and so the test - is a FAIL.
-        boolean onServer = (ok || savedByServer) && it.serverHolds(code, description);
-        boolean inTable = (ok || savedByServer) && it.awaitInTable(code, description, 12000);
-        List<String> tableNow = it.tableRows();
-        step("Verify the data added is populated in the table", "Look for the new code and description in the table", "The new record is listed in the table",
-                inTable ? "PASSES because the table shows \"" + code + " | " + description + "\""
-                        : "FAILS because the table " + (tableNow.isEmpty() ? "is BLANK" : "does not show the new record (it shows " + tableNow.size() + " row(s): " + tableNow.subList(0, Math.min(3, tableNow.size())) + ")")
-                          + ": \"" + code + " | " + description + "\" is not populated in it; " + it.explainEmptyGrid() + "; "
-                          + (onServer ? "the SERVER DOES hold the record (read with the call the grid would make) - app defect: the screen never fetches the rows" : "the server does not hold it either"),
-                inTable ? "PASS" : "FAIL");
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : it.existing()) if (r[0].equalsIgnoreCase(it.lastCode) && r[1].equalsIgnoreCase(it.lastDescription)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Read the table again after Submit", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        addSummary("Form Name", form + " (" + it.lastFormValue + ")");
-        addSummary("Code / Description added", code + " / " + description);
-        addSummary("Server answer", savedByServer ? "saved (ResultStatus 1, \"" + it.lastSaveMessage.trim() + "\")" : "(no save confirmed)");
-        addSummary("On the server afterwards", onServer ? "yes - the record is held" : "(not found)");
-        addSummary("Table", inTable ? "shows the new record" : (tableNow.isEmpty() ? "BLANK - the new data is not populated" : "does not show the new record"));
-        addSummary("Toast shown", toast.isEmpty() ? "(none)" : toast);
-        addSummary("Result", ok && inTable ? toast : (!inTable ? "FAIL - the data is not populated in the table" + (tableNow.isEmpty() ? " (the table is blank)" : "") + (ok ? "; the save itself worked (\"" + toast + "\")" : "")
-                : (toast.isEmpty() ? "Not confirmed" : (savedByServer ? "Saved, but the toast is \"" + toast + "\"" : toast))));
+        addSummary("Existing image tags before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", it.lastCode + " / " + it.lastDescription);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

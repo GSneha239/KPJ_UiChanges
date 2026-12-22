@@ -1,258 +1,207 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Billing &gt; <b>Cancellation Reason</b> — configuration screen Page Object.
+ * Application Configuration &gt; Billing &gt; <b>Cancellation Reason</b> — Page Object, rewritten against
+ * the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Billing</b> → <b>Cancellation Reason</b> → (Add, if the
- * screen has one) → enter <b>Code*</b> + <b>Remark*</b> → <b>Submit</b> → success toast.</p>
- *
- * <p>The Code / Remark fields are DISCOVERED at runtime rather than hard-coded — same reusable shape as
- * {@code Investigation_page.Agency} / {@code Billing_page.BillStatus} (this screen's exact ng-model names
- * were not yet confirmed live). Grid filter boxes ({@code colFilter.term}) and the textAngular artefact are
- * excluded.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box for "Cancellation Reason"
+ * ({@code /billing/masters/cancellation-reason} — NOT to be confused with the sibling
+ * "Appointment Cancellation Reason" at {@code /masters/common/appointment-cancellation-reason}). This
+ * screen is the shared "Billing Common Master" component — the same one behind Bill Status and Code Type —
+ * with a mandatory <b>Form Name</b> PrimeNG {@code p-select} that must be set to <b>Cancellation Reason</b>,
+ * plus <b>Code</b> ({@code #bcm-code}) and <b>Description</b> ({@code #bcm-desc}) on the list page itself —
+ * there is no separate Add form. The list renders as an <b>ag-Grid</b> (not {@code table.tbl}), columns
+ * Action, Code, Description, Status. Submit shows the toast "Master Saved Successfully" (confirmed with a
+ * real save on the sibling Bill Status screen).</p>
  */
 public class CancellationReason extends BasePage {
 
     public CancellationReason(Page page) { super(page); }
 
-    public static final String ROUTE = "#/CANCELLATION";
-    public String lastCode = "", lastRemark = "", lastCodeModel = "", lastRemarkModel = "", lastFormName = "";
-    private String menuHref = "";
-    public byte[] toastPng;
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    /** Remarks that read like genuine configuration rather than machine noise. */
-    private static final String[] REMARKS = {
-            "Patient Request", "Duplicate Bill", "Wrong Charges", "Billing Error", "Insurance Rejection"
+    public String lastCode = "", lastDescription = "", lastToast = "";
+
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    private static final String[] DESCRIPTIONS = {
+            "Duplicate Billing Entry", "Patient Requested Refund", "Incorrect Service Charged",
+            "Insurance Rejected Claim", "Wrong Patient Selected", "Administrative Correction"
     };
 
-    private static final int TOAST_SHOT_WAIT_MS = 5000;
+    // ---- navigation ------------------------------------------------------------------------------------------
 
-    /** JS helper: the visible Code / Remark inputs, whatever they are called on this screen. */
-    private static final String FIND_FIELDS =
-            " const skip=m=>!m || /colFilter|paginationCurrentPage|textAngular|^q$|txtUserName|txtOldPassword|txtNewPassword|txtConfNewPassword/i.test(m);"
-            + " const boxes=[...document.querySelectorAll('input,textarea')].filter(e=>e.offsetParent!==null && !skip(e.getAttribute('ng-model')));"
-            + " const byModel=re=>boxes.find(e=>re.test(e.getAttribute('ng-model')||''));"
-            + " const byPh=re=>boxes.find(e=>re.test(e.placeholder||''));"
-            + " const codeEl = byModel(/\\.code(id)?$/i) || byModel(/code/i) || byPh(/^\\s*code\\s*$/i);"
-            + " const remEl  = byModel(/\\.(description|remark)$/i) || byModel(/description|remark/i) || byPh(/^\\s*(remark|description)\\s*$/i);";
-
-    private void captureToastShot() {
-        waitForAngular(TOAST_SHOT_WAIT_MS);
-        try { toastPng = page.screenshot(new Page.ScreenshotOptions().setTimeout(6000)); }
-        catch (Exception e) { System.out.println("captureToastShot: " + e.getMessage()); }
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/masters/cancellation-reason']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
     }
 
-    // ---- navigation ------------------------------------------------------
-
     public boolean navigateViaMenu() {
-        for (int attempt = 0; attempt < 3 && !onScreen(); attempt++) {
-            try {
-                page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                        null, new Page.WaitForFunctionOptions().setTimeout(15000));
-            } catch (Exception ignore) { }
-            // Expand each level only if it is not already open: a click on an open entry CLOSES it, and this loop used to re-click
-            // Application Configuration on every attempt. "Billing" is also a top-level module in the sidebar, listed before
-            // Application Configuration, so it is looked up INSIDE the Application Configuration entry only.
-            expandMenuEntry(null, "^\\s*application\\s*config(uration)?\\s*$");
-            expandMenuEntry("^\\s*application\\s*config(uration)?\\s*$", "^\\s*billing\\s*$");
-            // EXACT text match FIRST (a bare href-contains fallback picked "Receipt Cancellation" instead of
-            // "Cancellation Reason" when both are on the Billing submenu — never combine the two in one find()).
-            Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const links=[...document.querySelectorAll('a[href]')].filter(x=>x.offsetParent!==null);"
-                    + " const a = links.find(x=>/^\\s*cancellation\\s*reason\\s*$/i.test(norm(x.textContent)))"
-                    + "   || links.find(x=>/^\\s*cancellation\\s*$/i.test(norm(x.textContent)));"
-                    + " if(!a) return ''; a.id='__crMenu'; return a.getAttribute('href')||'link'; }");
-            if (href == null || href.toString().isEmpty()) { System.out.println("CancellationReason.nav: menu link not found (attempt " + (attempt + 1) + ")"); continue; }
-            if (href.toString().startsWith("#")) menuHref = href.toString();
-            try { page.locator("#__crMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(6000)); }
-            catch (Exception e) { System.out.println("CancellationReason.nav: click failed - " + e.getMessage()); }
-            page.evaluate("() => { const e=document.getElementById('__crMenu'); if(e) e.removeAttribute('id'); }");
-            waitForAngular(2500);
-        }
-        if (!onScreen()) {
-            String route = menuHref.isEmpty() ? ROUTE : menuHref;
-            System.out.println("CancellationReason.nav: direct route " + route);
-            try { page.evaluate("(h) => { window.location.hash = h.replace(/^#/,''); }", route); } catch (Exception ignore) { }
-            waitForAngular(2500);
-        }
+        String href = searchMenuFor("Cancellation Reason");
+        if (href.isEmpty()) { problems.add("menu search for \"Cancellation Reason\" found no link"); return onScreen(); }
+        try {
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Cancellation Reason menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
         return onScreen();
     }
 
-    /** On the Cancellation Reason screen — URL plus something real on the page (a Code/Remark box or an Add button). */
-    public boolean onScreen() {
-        // Confirmed live: the app's own route is #/CANCELLATION (no "Reason" in the URL) — it's the shared
-        // CommonMaster screen (Form Name* + Code* + Remark*) also used by ~177 other masters, selected via
-        // "Form Name" rather than having its own dedicated route.
-        if (!page.url().toLowerCase().contains("cancellation")) return false;
-        return Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();" + FIND_FIELDS
-                + " if(codeEl && remEl) return true;"
-                + " return [...document.querySelectorAll('button,a,input[type=button]')].some(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); }"));
+    public boolean onScreen() { return page.url().toLowerCase().contains("/billing/masters/cancellation-reason") && page.locator("#bcm-code").count() > 0; }
+
+    public String currentScreen() { return page.url(); }
+
+    /** No rows-per-page control was found on this ag-Grid list; kept as a no-op for parity with other screens. */
+    public void setRowsPerPageMax() { }
+
+    // ---- the list (ag-Grid) --------------------------------------------------------------------------------
+
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('.ag-row')];"
+                + " return rows.map(row => { const tds=[...row.querySelectorAll('.ag-cell')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
     }
 
-    /** What the app actually rendered — header + URL, for reporting a wrong page. */
-    public String currentScreen() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const hdr=norm((document.querySelector('.content-header,.main-header,h1,section.content-header')||{}).textContent||'');"
-                + " return (hdr||'(no header)').slice(0,40); }");
-        return (r == null ? "(unknown)" : r.toString()) + " @ " + page.url();
-    }
-
-    /**
-     * Click <b>Add</b> if this screen has one; a no-op on inline-add screens where the form is already there.
-     * Returns what happened, for the report.
-     */
-    public String clickAddIfPresent() {
-        // Already showing both boxes -> inline-add, nothing to click.
-        if (Boolean.TRUE.equals(page.evaluate("() => {" + FIND_FIELDS + " return !!(codeEl && remEl); }"))) {
-            return "inline-add (form already on screen)";
-        }
-        boolean tagged = Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__crAdd'; return true; }"));
-        if (!tagged) return "no Add button and no inline form";
-        try { page.locator("#__crAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(6000)); }
-        catch (Exception e) { System.out.println("CancellationReason.clickAddIfPresent: click failed - " + e.getMessage()); }
-        page.evaluate("() => { const e=document.getElementById('__crAdd'); if(e) e.removeAttribute('id'); }");
-        waitForAngular(2000);
-        return "Add clicked (" + page.url() + ")";
-    }
-
-    // ---- form ------------------------------------------------------------
-
-    /**
-     * Enter <b>Code*</b> and <b>Remark*</b>. {@code attempt} shifts BOTH values so a retry after an
-     * "already exists" toast submits genuinely different details.
-     */
-    public String fillDetails(int attempt) {
-        String code = "CR" + String.format("%05d", Math.abs((System.nanoTime() + attempt * 7919L) % 100000));
-        lastCode = code;
-        // The Description (Remark) must be UNIQUE: the shared QA environment keeps every saved Cancellation Reason and answers
-        // "already exists" for a repeated one, so a bare pool name collides once the pool is used up. A realistic name + the run
-        // time (+ the retry number) never repeats.
-        String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyMMddHHmmss"));
-        lastRemark = REMARKS[(int) (Math.abs(System.nanoTime() / 1000 + attempt) % REMARKS.length)] + " " + stamp + (attempt > 0 ? "-" + attempt : "");
-        // Form Name is a mandatory (*) dropdown on this form; left at "--Select--" Submit saves nothing and shows no toast.
-        lastFormName = selectByLabel("form\\s*name");
-        Object r = page.evaluate("(a) => { const A=window.angular;" + FIND_FIELDS
-                + " const set=(e,v)=>{ if(!e) return '(no field)'; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return v; };"
-                + " const cd=set(codeEl, a.code); const rm=set(remEl, a.remark);"
-                + " return 'Code='+cd+' | Remark='+rm"
-                + "   +' | [models: '+(codeEl?(codeEl.getAttribute('ng-model')||'?'):'none')+' / '+(remEl?(remEl.getAttribute('ng-model')||'?'):'none')+']'; }",
-                java.util.Map.of("code", code, "remark", lastRemark));
-        waitForAngular(500);
-        String res = r == null ? "" : r.toString();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\[models: ([^/]+) / ([^\\]]+)\\]").matcher(res);
-        if (m.find()) { lastCodeModel = m.group(1).trim(); lastRemarkModel = m.group(2).trim(); }
-        return res + " | FormName=" + lastFormName;
-    }
-
-    /**
-     * Choose a real option in the select that belongs to the label matching {@code labelRegex}. The select is found through its
-     * label rather than a guessed ng-model, and set in the page with change events fired through Angular and jQuery. The list can
-     * load a moment after the form opens, so it is polled.
-     *
-     * @return the chosen text plus its ng-model, or {@code (no-label)} / {@code (no-select)} / {@code (no-option)}
-     */
-    private String selectByLabel(String labelRegex) {
-        String r = "(no-option)";
-        for (int i = 0; i < 12 && r.startsWith("(no-option)"); i++) {
-            if (i > 0) waitForAngular(500);
-            Object o = page.evaluate("(rx) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const lab=[...document.querySelectorAll('label')].find(l=>new RegExp(rx,'i').test(norm(l.textContent)) && l.offsetParent!==null);"
-                    + " if(!lab) return '(no-label)';"
-                    + " let sel=null; const f=lab.getAttribute('for'); if(f) sel=document.getElementById(f);"
-                    + " for(let c=lab.parentElement, n=0; !sel && c && n<4; c=c.parentElement, n++) sel=c.querySelector('select');"
-                    + " if(!sel) return '(no-select)';"
-                    + " const real=x=>x.value && norm(x.textContent) && !/^-*\\s*select/i.test(norm(x.textContent));"
-                    + " const k=[...sel.options].findIndex(real); if(k<0) return '(no-option)';"
-                    + " sel.selectedIndex=k; sel.dispatchEvent(new Event('change',{bubbles:true}));"
-                    + " try{ window.angular.element(sel).triggerHandler('change'); }catch(e){}"
-                    + " if(window.jQuery){ try{ window.jQuery(sel).trigger('change'); }catch(e){} }"
-                    + " return norm(sel.options[k].textContent)+' ['+(sel.getAttribute('ng-model')||'?')+']'; }", labelRegex);
-            r = o == null ? "(no-option)" : o.toString();
-        }
-        waitForAngular(300);
-        return r;
-    }
-
-    /**
-     * Click <b>Submit</b> (accepts "Save" too) and return the toast. Re-asserts Code/Remark first — these forms
-     * re-render and can blank a field between fill and click. Falls back to invoking the form's ng-submit handler
-     * from the scope when there is no clickable button.
-     */
-    public String submitAndGetToast() {
-        page.evaluate("() => { window.__crToasts=[]; if(window.__crObs) window.__crObs.disconnect();"
-                // Stop toastr auto-dismissing so the message is still opaque when we screenshot it.
-                + " try{ if(window.toastr && toastr.options){ toastr.options.timeOut=0; toastr.options.extendedTimeOut=0; toastr.options.fadeOut=0; toastr.options.hideDuration=0; } }catch(e){}"
-                + " try{ if(window.toastr) toastr.clear(); }catch(e){} document.querySelectorAll('#toast-container .toast, .toast-message').forEach(t=>t.remove());"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__crToasts.includes(t)) window.__crToasts.push(t); }); };"
-                + " window.__crObs=new MutationObserver(grab); window.__crObs.observe(document.body,{childList:true,subtree:true}); grab(); }");
-
-        // Capture what the save call actually returns — a bare "Error!" hides whether it 500'd server-side.
-        final java.util.List<String> http = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
-        java.util.function.Consumer<com.microsoft.playwright.Response> onResp = resp -> {
-            try {
-                if (!(resp.url().toLowerCase().contains("cancellation") || resp.status() >= 400)) return;
-                String body = "";
-                try { body = resp.text(); } catch (Exception ignore) { body = "(body unavailable)"; }
-                if (body.length() > 300) body = body.substring(0, 300) + "…";
-                http.add(resp.status() + " " + resp.url() + " => " + body.replaceAll("\\s+", " ").trim());
-            } catch (Exception ignore) { }
-        };
-        page.onResponse(onResp);
-
-        Object how = page.evaluate("(a) => { const A=window.angular; const norm=s=>(s||'').replace(/\\s+/g,' ').trim();" + FIND_FIELDS
-                + " const set=(e,v)=>{ if(!e) return; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); };"
-                + " set(codeEl, a.code); set(remEl, a.remark);"
-                + " const b=[...document.querySelectorAll('button,a.btn,input[type=submit],input[type=button]')].find(x=>/^\\s*(submit|save)\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null);"
-                + " if(b){ b.id='__crSubmit'; return 'click'; }"
-                // No button — invoke the form's ng-submit handler from whichever scope owns it.
-                + " const f=[...document.querySelectorAll('form')].find(x=>x.getAttribute('ng-submit'));"
-                + " const m=f?((f.getAttribute('ng-submit')||'').match(/([A-Za-z_$][\\w$]*)\\s*\\(/)):null; const hn=m?m[1]:null;"
-                + " if(hn){ const seen=new Set(); let hs=null; document.querySelectorAll('*').forEach(el=>{ try{ const s=A.element(el).scope(); if(!s||seen.has(s.$id)) return; seen.add(s.$id); if(typeof s[hn]==='function' && !hs) hs=s; }catch(e){} });"
-                + "   if(hs){ try{ hs.$apply(function(){ hs[hn](); }); }catch(e){ try{ hs[hn](); }catch(e2){} } return 'invoked:'+hn; } }"
-                + " return 'none'; }",
-                java.util.Map.of("code", lastCode, "remark", lastRemark));
-        System.out.println("CancellationReason submit => " + how);
-        if ("click".equals(String.valueOf(how))) {
-            try { page.locator("#__crSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(6000)); }
-            catch (Exception e) { System.out.println("CancellationReason submit: click failed - " + e.getMessage()); }
-            page.evaluate("() => { const e=document.getElementById('__crSubmit'); if(e) e.removeAttribute('id'); }");
-        }
+    /** Types {@code code} into the list's own "Filter Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Filter Code']}) and returns the matching rows — more reliable than scanning
+     *  every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('.toast-message,.toast,[id^=toast]')].some(el=>el.offsetParent!==null && /saved|success|added|updated|please|enter|select|required|exist|already|error/i.test(el.textContent||''))"
-                    + " || (window.__crToasts||[]).some(a=>/reason|master|saved|success|added|updated|please|enter|select|required|exist|already|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { page.waitForTimeout(2000); }
-        captureToastShot();
-        try { page.offResponse(onResp); } catch (Exception ignore) { }
-        lastSaveHttp = http.isEmpty() ? "(no matching / failing HTTP call seen)" : String.join(" ;; ", http);
-        System.out.println("CancellationReason save HTTP => " + lastSaveHttp);
-        Object t = page.evaluate("() => { const a=window.__crToasts||[]; return a.find(x=>/saved|added|success/i.test(x)) || a.find(x=>/exist|already/i.test(x)) || a.find(x=>x) || ''; }");
-        return t == null ? "" : t.toString().trim();
+            Locator filter = page.locator("input[aria-label='Filter Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1200);
+        return existing();
     }
 
-    /** What the save call actually returned over HTTP (status + URL + body) — for diagnosing a bare "Error!". */
-    public String lastSaveHttp = "";
+    public List<String[]> awaitExisting() {
+        List<String[]> rows = new ArrayList<>();
+        for (int i = 0; i < 80 && rows.isEmpty(); i++) { rows = existing(); if (rows.isEmpty()) page.waitForTimeout(250); }
+        return rows;
+    }
 
-    /**
-     * PROBE — the visible field ng-models (tag, type, placeholder, nearby label) plus the visible button labels.
-     * Included in the FAIL text so a miss is diagnosable without another run.
-     */
-    public String describeForm() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const lbl=e=>{ let t='';"
-                + "   if(e.id){ const l=document.querySelector('label[for=\"'+e.id+'\"]'); if(l) t=norm(l.textContent); }"
-                + "   if(!t){ let p=e.parentElement, hop=0; while(p && hop++<3 && !t){ const l=p.querySelector('label'); if(l) t=norm(l.textContent); p=p.parentElement; } }"
-                + "   return t.slice(0,40); };"
-                + " const fields=[...document.querySelectorAll('input,select,textarea')].filter(e=>e.offsetParent!==null).slice(0,40).map(e=>"
-                + "   e.tagName.toLowerCase()+'['+(e.getAttribute('ng-model')||e.getAttribute('id')||e.name||'?')+']'"
-                + "   +(e.placeholder?' ph=\"'+e.placeholder+'\"':'')+(lbl(e)?' lbl=\"'+lbl(e)+'\"':''));"
-                + " const btns=[...document.querySelectorAll('button,a.btn,input[type=button],input[type=submit]')].filter(e=>e.offsetParent!==null)"
-                + "   .map(e=>norm(e.textContent||e.value)).filter(t=>t).slice(0,20);"
-                + " return 'FIELDS: '+fields.join(' ; ')+'  ||  BUTTONS: '+btns.join(' , '); }");
+    private static boolean taken(List<String[]> rows, String code, String desc) {
+        for (String[] r : rows) {
+            if (!code.isEmpty() && r[0].trim().equalsIgnoreCase(code.trim())) return true;
+            if (!desc.isEmpty() && r[1].trim().equalsIgnoreCase(desc.trim())) return true;
+        }
+        return false;
+    }
+
+    // ---- fill + submit -----------------------------------------------------------------------------------------
+
+    /** Open the Form Name dropdown and pick "Cancellation Reason". Must be done before Code/Description are typed. */
+    public boolean selectFormName() {
+        try {
+            Locator trigger = page.locator("main .p-select-dropdown").first();
+            trigger.click(new Locator.ClickOptions().setTimeout(6000));
+            Locator options = page.locator("li[role=option]");
+            int count = 0;
+            for (int i = 0; i < 20 && count == 0; i++) { count = options.count(); if (count == 0) page.waitForTimeout(300); }
+            if (count == 0) { problems.add("the Form Name dropdown opened with no options"); return false; }
+            Locator chosen = null;
+            for (int i = 0; i < count; i++) {
+                String t = options.nth(i).textContent();
+                if (t != null && t.trim().equalsIgnoreCase("Cancellation Reason")) { chosen = options.nth(i); break; }
+            }
+            if (chosen == null) { problems.add("the Form Name dropdown has no \"Cancellation Reason\" option"); return false; }
+            chosen.click(new Locator.ClickOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the Form Name dropdown could not be used"); return false; }
+        page.waitForTimeout(400);
+        return true;
+    }
+
+    private boolean type(String id, String value, String what) {
+        Locator in = page.locator("#" + id);
+        try {
+            in.scrollIntoViewIfNeeded();
+            in.click(new Locator.ClickOptions().setTimeout(5000));
+            in.fill("", new Locator.FillOptions().setTimeout(5000));
+            in.pressSequentially(value, new Locator.PressSequentiallyOptions().setDelay(30));
+        } catch (Exception e) { problems.add("the " + what + " could not be typed"); return false; }
+        page.waitForTimeout(300);
+        return ok();
+    }
+
+    /** Fill a unique Code + Description, retrying against {@code attempt} so a retry after "already exists" differs. */
+    public String fillCodeAndDescription(List<String[]> rows, int attempt) {
+        problems.clear();
+        String desc = "";
+        int seen = 0;
+        for (int round = 0; round < 50 && desc.isEmpty(); round++) {
+            for (String base : DESCRIPTIONS) {
+                String cand = round == 0 ? base : base + " (" + (round + 1) + ")";
+                if (taken(rows, "", cand)) continue;
+                if (seen++ < attempt) continue;
+                desc = cand;
+                break;
+            }
+        }
+        String code = "";
+        long ts = System.currentTimeMillis() % 100000000L;
+        for (int n = 0; n < 50 && code.isEmpty(); n++) {
+            String cand = "CR" + String.format("%08d", (ts + n) % 100000000L);
+            if (!taken(rows, cand, "")) code = cand;
+        }
+        lastCode = code;
+        lastDescription = desc;
+        boolean okCode = type("bcm-code", code, "Code");
+        boolean okDesc = type("bcm-desc", desc, "Description");
+        return "Code=" + (okCode ? code : "(failed)") + " | Description=" + (okDesc ? desc : "(failed)");
+    }
+
+    public String submitAndGetToast() {
+        problems.clear();
+        lastToast = "";
+        try {
+            page.locator("button[type=submit]:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && lastToast.isEmpty(); i++) {
+            lastToast = readToast();
+            if (lastToast.isEmpty()) page.waitForTimeout(250);
+        }
+        return lastToast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
         return r == null ? "" : r.toString();
+    }
+
+    public boolean rejectedAsDuplicate() {
+        String t = lastToast.toLowerCase();
+        return t.contains("already") || t.contains("exist") || t.contains("duplicate");
+    }
+
+    public boolean saveSucceeded() {
+        String t = lastToast.toLowerCase();
+        return (t.contains("success") || t.contains("saved")) && !rejectedAsDuplicate();
     }
 }

@@ -1,197 +1,198 @@
 package com.kpj.pages.ApplicationConfiguration_page.Ambulance_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Ambulance &gt; <b>Vehicle Type</b> — configuration screen Page Object.
+ * Application Configuration &gt; Ambulance &gt; <b>Vehicle Type</b> — Page Object, rewritten against the
+ * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Ambulance</b> (submenu) → <b>Vehicle Type</b> (route
- * {@code #/Vehicletype}) → enter <b>Code</b> and <b>Remark</b> → <b>Submit</b> → toast.</p>
- *
- * <p><b>INLINE-ADD screen</b> — the fields live on the list page and there is no Add button, so the sibling
- * {@link Vehicle} screen's Add step does not apply here.</p>
- *
- * <p>What the screen actually offers, as probed (2026-08-18):</p>
- * <ul>
- *   <li><b>devhis</b> — {@code commonmaster.Code} (Code*) and a {@code StoreId} (Store*) select that has NO real
- *       options. No Remark control of any kind is rendered, and the Submit button carries no {@code ng-click}.</li>
- *   <li><b>KS and DSH</b> — the route renders NOTHING at all: no fields, no buttons, no grid.</li>
- * </ul>
- *
- * <p>So the Remark is looked up defensively across the ng-models this family uses
- * ({@code commonmaster.Description} / {@code .Remark} / {@code .remark}) and its absence is REPORTED rather than
- * silently skipped — a screen that cannot take the value the flow asks for should fail loudly, not pass quietly.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box searching for "Vehicle Type"
+ * ({@code /masters/common/vehicle-type}). This is the shared, generic "common master" component (the same
+ * {@code #cm-code}/{@code #cm-desc} ids used by Floor/Discharge Destination/Discharge Type): the Code+Description
+ * form is shown directly on the list page — there is no separate Add form and no record to tick first;
+ * filling the two fields and clicking Submit is the whole flow.</p>
  */
 public class VehicleType extends BasePage {
 
     public VehicleType(Page page) { super(page); }
 
-    public static String LIST_ROUTE = "#/Vehicletype";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    public String lastCode = "";
-    public String lastRemark = "";
-    /** Which Remark ng-model was found (or "" when the screen renders none). */
-    public String remarkModel = "";
+    public String lastCode = "", lastDescription = "", lastToast = "";
 
-    /** Realistic vehicle-type names — a Remark reads as data a person would type, not "Auto <thing> <CODE>". */
-    private static final String[] REMARKS = {
-            "Emergency Ambulance", "Patient Transport Van", "Mobile Intensive Care Unit",
-            "Neonatal Transport Ambulance", "Rapid Response Car", "Bariatric Ambulance",
-            "Air Ambulance Transfer", "Non-Emergency Transfer Van"
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    private static final String[] DESCRIPTIONS = {
+            "Mobile Intensive Care Unit", "Neonatal Transport Ambulance", "Rapid Response Car",
+            "Bariatric Ambulance", "Air Ambulance Transfer", "Non-Emergency Transfer Van"
     };
 
-    // ---- navigation ------------------------------------------------------
+    // ---- navigation ------------------------------------------------------------------------------------------
 
-    /** Application Configuration → Ambulance → Vehicle Type, falling back to the direct route. */
-    public boolean navigateViaMenu() {
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/^\\s*ambulance\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        // The child link's text is "Vehicle Type" — anchored so it cannot match the sibling "Vehicle".
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a[href]')].find(x=>/^\\s*vehicle\\s*type\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null);"
-                + " if(!a) return ''; a.id='__vtMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__vtMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("VehicleType.nav: click failed - " + e.getMessage()); }
-            page.evaluate("() => { const e=document.getElementById('__vtMenu'); if(e) e.removeAttribute('id'); }");
-            waitForAngular(2500);
-        } else {
-            System.out.println("VehicleType.nav: no 'Vehicle Type' menu link found");
-        }
-        if (!onScreen()) {
-            System.out.println("VehicleType.nav: direct route " + LIST_ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-            waitForAngular(3000);
-        }
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href*='/masters/common/vehicle-type']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
+
+    public boolean navigateViaMenu() {
+        String href = searchMenuFor("Vehicle Type");
+        if (href.isEmpty()) { problems.add("menu search for \"Vehicle Type\" found no link"); return onScreen(); }
+        try {
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Vehicle Type menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        if (onScreen()) setRowsPerPageMax();
         return onScreen();
     }
 
-    /**
-     * On the screen means the FORM is really there — judged by its own Code field, not by the URL.
-     * The hash reads {@code #/Vehicletype} on KS and DSH while the page renders nothing at all, so a URL check
-     * would report success on a blank screen.
-     */
-    public boolean onScreen() {
-        for (int i = 0; i < 12; i++) {
-            boolean ready = Boolean.TRUE.equals(page.evaluate("() => [...document.querySelectorAll('input')]"
-                    + ".some(e=>e.offsetParent!==null && (e.getAttribute('ng-model')||'')==='commonmaster.Code')"));
-            if (ready) return true;
-            page.waitForTimeout(500);
+    public boolean onScreen() { return page.url().toLowerCase().contains("/masters/common/vehicle-type") && page.locator("#cm-code").count() > 0; }
+
+    public String currentScreen() { return page.url(); }
+
+    /** The list is paginated (25 rows by default); widen it so a just-saved row that sorts past page 1 is
+     *  still visible to {@link #existing()}. */
+    public void setRowsPerPageMax() {
+        try {
+            Locator sel = page.locator("select").filter(new Locator.FilterOptions().setHas(page.locator("option:text-is('100')")));
+            if (sel.count() == 0) return;
+            int before = page.locator("table.tbl tbody tr").count();
+            sel.first().selectOption("100");
+            for (int i = 0; i < 20; i++) {
+                page.waitForTimeout(300);
+                int now = page.locator("table.tbl tbody tr").count();
+                if (now != before || now >= 26) break;
+            }
+        } catch (Exception ignore) { }
+    }
+
+    // ---- the list -----------------------------------------------------------------------------------------------
+
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('table.tbl tbody tr')];"
+                + " return rows.map(tr => { const tds=[...tr.querySelectorAll('td')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
+    }
+
+    /** Types {@code code} into the list's own "Filter Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Filter Code']}) and returns the matching rows — more reliable than scanning
+     *  every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1200);
+        return existing();
+    }
+
+    public List<String[]> awaitExisting() {
+        List<String[]> rows = new ArrayList<>();
+        for (int i = 0; i < 80 && rows.isEmpty(); i++) { rows = existing(); if (rows.isEmpty()) page.waitForTimeout(250); }
+        return rows;
+    }
+
+    private static boolean taken(List<String[]> rows, String code, String desc) {
+        for (String[] r : rows) {
+            if (!code.isEmpty() && r[0].trim().equalsIgnoreCase(code.trim())) return true;
+            if (!desc.isEmpty() && r[1].trim().equalsIgnoreCase(desc.trim())) return true;
         }
         return false;
     }
 
-    /** Does the screen render a Remark control at all, under any of the ng-models this family uses? */
-    public boolean hasRemarkField() {
-        return Boolean.TRUE.equals(page.evaluate("() => { const vis=e=>e && e.offsetParent!==null;"
-                + " const ngs=['commonmaster.Description','commonmaster.Remark','commonmaster.remark','commonmaster.description'];"
-                + " if(ngs.some(ng=>[...document.querySelectorAll(\"[ng-model='\"+ng+\"']\")].some(vis))) return true;"
-                // Last resort: a visible text box whose own label says Remark / Description.
-                + " const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " return [...document.querySelectorAll('input,textarea')].filter(vis).some(e=>{"
-                + "   let n=e.parentElement; for(let i=0;i<5&&n;i++){ const l=n.querySelector('label');"
-                + "     if(l) return /remark|description/i.test(norm(l.textContent)); n=n.parentElement; } return false; }); }"));
+    // ---- fill + submit -----------------------------------------------------------------------------------------
+
+    private boolean type(String id, String value, String what) {
+        Locator in = page.locator("#" + id);
+        try {
+            in.scrollIntoViewIfNeeded();
+            in.click(new Locator.ClickOptions().setTimeout(5000));
+            in.fill("", new Locator.FillOptions().setTimeout(5000));
+            in.pressSequentially(value, new Locator.PressSequentiallyOptions().setDelay(30));
+        } catch (Exception e) { problems.add("the " + what + " could not be typed"); return false; }
+        page.waitForTimeout(300);
+        String box = String.valueOf(page.evaluate("(i) => { const e=document.getElementById(i); return e? e.value : ''; }", id)).trim();
+        if (!value.equals(box)) problems.add("the " + what + " box shows \"" + box + "\" instead of \"" + value + "\"");
+        return ok();
     }
 
-    /** What the route rendered, for a step that has to explain an empty screen. */
-    public String describeScreen() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const f=[...document.querySelectorAll('input,select,textarea')].filter(e=>e.offsetParent!==null)"
-                + "   .map(e=>(e.getAttribute('ng-model')||e.id||e.tagName));"
-                + " const b=[...document.querySelectorAll('button,input[type=submit]')].filter(e=>e.offsetParent!==null)"
-                + "   .map(e=>norm(e.textContent||e.value)).filter(t=>t);"
-                + " return 'url=' + location.hash + ' | fields=[' + f.join(', ') + '] | buttons=[' + b.join(', ') + ']'; }");
+    /** Fill a unique Code + Description, retrying against {@code attempt} so a retry after "already exists" differs. */
+    public String fillCodeAndDescription(List<String[]> rows, int attempt) {
+        problems.clear();
+        String desc = "";
+        int seen = 0;
+        for (int round = 0; round < 50 && desc.isEmpty(); round++) {
+            for (String base : DESCRIPTIONS) {
+                String cand = round == 0 ? base : base + " (" + (round + 1) + ")";
+                if (taken(rows, "", cand)) continue;
+                if (seen++ < attempt) continue;
+                desc = cand;
+                break;
+            }
+        }
+        String code = "";
+        long ts = System.currentTimeMillis() % 100000;
+        for (int n = 0; n < 50 && code.isEmpty(); n++) {
+            String cand = "VT" + String.format("%06d", (ts + n) % 1000000);
+            if (!taken(rows, cand, "")) code = cand;
+        }
+        lastCode = code;
+        lastDescription = desc;
+        boolean okCode = type("cm-code", code, "Code");
+        boolean okDesc = type("cm-desc", desc, "Description");
+        return "Code=" + (okCode ? code : "(failed)") + " | Description=" + (okDesc ? desc : "(failed)");
+    }
+
+    public String submitAndGetToast() {
+        problems.clear();
+        lastToast = "";
+        try {
+            page.locator("button[type=submit]:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && lastToast.isEmpty(); i++) {
+            lastToast = readToast();
+            if (lastToast.isEmpty()) page.waitForTimeout(250);
+        }
+        return lastToast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
         return r == null ? "" : r.toString();
     }
 
-    // ---- actions ---------------------------------------------------------
-
-    /**
-     * Enter <b>Code</b> (unique) and <b>Remark</b>, plus the mandatory <b>Store</b> when it offers a value.
-     * {@code attempt} shifts BOTH values so a retry after an "already exists" toast submits genuinely different
-     * details.
-     *
-     * @return what was entered, naming anything the screen does not provide
-     */
-    public String fillDetails(int attempt) {
-        String code = "VT" + String.format("%06d", Math.abs((System.nanoTime() + attempt * 7919L) % 1000000));
-        lastCode = code;
-        // Unique per run (a fixed pool is exhausted for good on the shared QA env), kept within 30 characters.
-        String suffix = " " + code.substring(2);
-        String base = REMARKS[attempt % REMARKS.length];
-        String remark = (base.length() + suffix.length() > 30 ? base.substring(0, 30 - suffix.length()).trim() : base) + suffix;
-        lastRemark = remark;
-        Object r = page.evaluate("(a) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const A=window.angular; const $=window.jQuery;"
-                + " const vis=e=>e && e.offsetParent!==null;"
-                + " const byNg=ng=>[...document.querySelectorAll(\"[ng-model='\"+ng+\"']\")].find(vis);"
-                + " const setInp=(e,v)=>{ if(!e) return false; const c=A.element(e).controller('ngModel'); e.value=v;"
-                + "   if(c){ c.$setViewValue(v); if(c.$commitViewValue) c.$commitViewValue(); c.$render(); }"
-                + "   e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));"
-                + "   e.dispatchEvent(new Event('blur',{bubbles:true})); return true; };"
-                + " const codeEl=byNg('commonmaster.Code');"
-                + " const codeOk=setInp(codeEl, a.code);"
-                // The Remark's ng-model varies across this family — take whichever one the screen renders.
-                + " const remarkNgs=['commonmaster.Description','commonmaster.Remark','commonmaster.remark','commonmaster.description'];"
-                + " let remarkNg='', remarkOk=false;"
-                + " for(const ng of remarkNgs){ const e=byNg(ng); if(e){ remarkNg=ng; remarkOk=setInp(e, a.remark); break; } }"
-                // Store is starred on this screen; only selectable when its list actually has an option.
-                + " let store='(no Store field)';"
-                + " const st=byNg('StoreId');"
-                + " if(st){ const i=[...st.options].findIndex(o=>o.value && !/^-*\\s*select/i.test(norm(o.textContent)));"
-                + "   if(i<0){ store='(Store list is EMPTY - ' + st.options.length + ' option(s))'; }"
-                + "   else { st.selectedIndex=i; st.dispatchEvent(new Event('change',{bubbles:true}));"
-                + "     try{A.element(st).triggerHandler('change');}catch(x){} if($){try{$(st).trigger('change');}catch(x){}}"
-                + "     store=norm(st.options[i].textContent); } }"
-                + " return JSON.stringify({codeOk:codeOk, remarkOk:remarkOk, remarkNg:remarkNg, store:store}); }",
-                java.util.Map.of("code", code, "remark", remark));
-        waitForAngular(500);
-        String s = String.valueOf(r);
-        remarkModel = s.contains("\"remarkNg\":\"") ? s.split("\"remarkNg\":\"")[1].split("\"")[0] : "";
-        boolean codeOk = s.contains("\"codeOk\":true");
-        boolean remarkOk = s.contains("\"remarkOk\":true");
-        String store = s.contains("\"store\":\"") ? s.split("\"store\":\"")[1].split("\"")[0] : "";
-        return "Code=" + (codeOk ? code : "(NOT set — no Code field)")
-                + " | Remark=" + (remarkOk ? remark + " [" + remarkModel + "]" : "(NOT set — the screen renders NO Remark field)")
-                + " | Store=" + store;
+    public boolean rejectedAsDuplicate() {
+        String t = lastToast.toLowerCase();
+        return t.contains("already") || t.contains("exist") || t.contains("duplicate");
     }
 
-    /** Click <b>Submit</b> and return whatever message the screen raised ("" when it stayed silent). */
-    public String submitAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__vtToasts=[]; if(window.__vtObs) window.__vtObs.disconnect();"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{"
-                + "   const t=(el.textContent||'').replace(/\\s+/g,' ').trim();"
-                + "   if(t && !window.__vtToasts.includes(t)) window.__vtToasts.push(t); }); };"
-                + " window.__vtObs=new MutationObserver(grab); window.__vtObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=submit]')]"
-                + "   .find(x=>x.offsetParent!==null && /^\\s*submit\\s*$/i.test(norm(x.textContent||x.value)));"
-                + " if(!b) return false; b.id='__vtSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("VehicleType.submit: Submit button not found"); return ""; }
-        // REAL click — these ng-click handlers do not fire reliably from a synthetic one.
-        try { page.locator("#__vtSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("VehicleType.submit: click failed - " + e.getMessage()); }
-        page.evaluate("() => { const e=document.getElementById('__vtSubmit'); if(e) e.removeAttribute('id'); }");
-        try {
-            page.waitForFunction("() => (window.__vtToasts||[]).some(a=>/saved|success|added|updated|please|fill|enter|required|exist|error|not found/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{"
-                    + " const t=(el.textContent||'').replace(/\\s+/g,' ').trim();"
-                    + " if(t && !(window.__vtToasts=window.__vtToasts||[]).includes(t)) window.__vtToasts.push(t); }); }");
-        }
-        Object r = page.evaluate("() => { const a=window.__vtToasts||[];"
-                + " return a.find(x=>/saved successfully|added successfully|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+    public boolean saveSucceeded() {
+        String t = lastToast.toLowerCase();
+        return (t.contains("success") || t.contains("added")) && !rejectedAsDuplicate();
     }
 }

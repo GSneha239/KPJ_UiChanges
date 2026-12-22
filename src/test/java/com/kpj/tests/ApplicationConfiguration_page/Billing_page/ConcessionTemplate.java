@@ -9,18 +9,17 @@ import com.kpj.pages.LoginPage;
  * Application Configuration &gt; Billing &gt; <b>Concession Template</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Concession Template</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b>, <b>Remark</b>, <b>Group</b>, <b>Percentage</b>.</li>
- *   <li>Click <b>Add</b> (add the detail line), then <b>Save</b>; wait for the success toast. If the toast says
- *       the code/remark already exists, change the details and Save again.</li>
- *   <li>Check the list table for the added row.</li>
+ *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Concession Template</b>; click <b>Add</b>.</li>
+ *   <li>Enter Code + Description; pick a Group, enter a Percentage, click the form's own <b>Add</b> to
+ *       append the group/percentage row.</li>
+ *   <li>Click <b>Save</b>; verify the success toast, then verify the new row is stored in the list.</li>
  * </ol>
+ *
+ * <p>This test SAVES A REAL CONCESSION TEMPLATE on every run.</p>
  */
 public class ConcessionTemplate extends DevHisBase {
 
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
+    private static final int MAX_ATTEMPTS = 20;
 
     public ConcessionTemplate() { super("ApplicationConfig_Billing_ConcessionTemplate"); }
 
@@ -35,84 +34,66 @@ public class ConcessionTemplate extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Billing - Concession Template", "Application Configuration > Billing > Concession Template",
-                "Add a Concession Template: Add, enter Code + Remark + Group + Percentage, Add the detail line, Save, then check the table.");
+                "Add a Concession Template: Add, fill Code/Description, pick a Group + Percentage, add the row, Save. SAVES A REAL CONCESSION TEMPLATE.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Billing_page.ConcessionTemplate ct =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.ConcessionTemplate(page);
 
-        // 1) Navigate
-        ct.navigateViaMenu();
-        boolean onScreen = ct.onScreen();
+        boolean onScreen = ct.navigateViaMenu();
         step(page, "Open Concession Template screen", "Click Application Configuration -> Billing -> Concession Template",
-                "The Concession Template screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
+                "The Concession Template screen is shown", onScreen ? "Opened " + ct.currentScreen() : "Did NOT reach the screen (" + ct.currentScreen() + ")",
                 onScreen ? "PASS" : "FAIL");
         if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
-        // 2) Add
         boolean added = ct.clickAdd();
         step(page, "Click Add", "Click Add", "The Concession Template add form opens",
-                added ? "Add clicked (" + page.url() + ")" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+                added ? "Add form opened (" + ct.currentScreen() + ")" : "Problem — " + ct.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + ct.problems); return; }
 
-        // 3) + 4) Enter fields, add the detail line, Save — retry with different details on "already exists".
-        String fill = "", lineToast = "", toast = "";
-        byte[] filledPng = null;   // the form with Code, Remark, Group and Percentage filled, shot before the detail line is added / saved (afterwards the screen has moved on)
-        boolean ok = false, exists = false;
+        String toast = "";
+        boolean ok = false;
+        String fill = "", tried = "";
         int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS && !ok; attempt++) {
             fill = ct.fillDetails(attempt);
             used++;
-            try { filledPng = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(8000)); }
-            catch (Exception e) { System.out.println("ConcessionTemplate: could not shoot the filled form - " + String.valueOf(e.getMessage()).split("\n")[0]); }
-            lineToast = ct.addDetailLine();
-            toast = ct.saveAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("ConcessionTemplate: attempt " + used + " (" + fill + ") already exists — changing the details");
+            boolean fillOk = ct.ok() && !fill.contains("(failed)");
+            if (attempt == 0) step(page, "Fill the details and add the group row", "Enter Code, Description, pick a Group, enter Percentage, click Add",
+                    "All fields are filled and the group row is added", fillOk ? fill : "Problem — " + ct.problems, fillOk ? "PASS" : "FAIL");
+            if (!fillOk) { if (attempt != 0) continue; addSummary("Result", "FAILED — " + ct.problems); return; }
+
+            toast = ct.submitAndGetToast();
+            ok = ct.ok() && ct.saveSucceeded();
+            if (!ok && ct.rejectedAsDuplicate() && attempt < MAX_ATTEMPTS - 1) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
         }
 
-        boolean fillOk = fill != null && fill.contains("Code=CT") && !fill.contains("Group=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        if (filledPng != null && filledPng.length > 0)
-            step(filledPng, "Enter Code, Remark, Group, Percentage", "Enter Code, Remark, Group, Percentage", "All fields are entered", fillActual, fillOk ? "PASS" : "FAIL");
-        else
-            step(page, "Enter Code, Remark, Group, Percentage", "Enter Code, Remark, Group, Percentage", "All fields are entered", fillActual, fillOk ? "PASS" : "FAIL");
+        step(page, "Verify success toast message", "Click Save; wait for the success toast", "'Concession Template Saved Successfully' toast",
+                toast.isEmpty() ? "No toast appeared" : (ok ? toast + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Not saved — server returned: \"" + toast + "\""),
+                ok ? "PASS" : "FAIL");
 
-        // 4a) Click Add (add the detail line)
-        boolean lineOk = lineToast != null && (lineToast.toLowerCase().contains("added")
-                || lineToast.toLowerCase().contains("detail row") || lineToast.toLowerCase().contains("success"));
-        step(page, "Click Add (add the detail line)", "Click Add (AddConcessionDetails) to add the Group + Percentage line",
-                "The detail line is added to the template grid",
-                lineToast == null || lineToast.isEmpty() ? "No confirmation after Add" : lineToast, lineOk ? "PASS" : "FAIL");
-
-        // 4b) Click Save -> success toast
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save not confirmed — server returned: \"" + toast + "\""));
-        step(page, "Click Save & success toast", "Click Save (fnIUDConcessiontemplate); on 'already exists' change the details and Save again",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        // 5) Check the table
+        String listed = "";
         if (ok) {
-            String row = ct.findAddedInList();
-            boolean found = row != null && !row.isEmpty();
-            step(page, "Check the list table for the added row",
-                    "Open the Concession Template list; find the row just added (by Code)",
-                    "The newly added Concession Template row is shown in the table",
-                    found ? "Found in table: " + row : "Saved (toast confirmed) but the new row was not located — Code=" + ct.lastCode,
-                    found ? "PASS" : "FAIL");
-            addSummary("Added row", found ? row : "Not located in table");
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : ct.searchByCode(ct.lastCode)) if (r[0].equalsIgnoreCase(ct.lastCode) && r[1].equalsIgnoreCase(ct.lastDescription)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        addSummary("Concession Code", ct.lastCode);
-        addSummary("Remark", ct.lastRemark);
+        addSummary("Code / Description", ct.lastCode + " / " + ct.lastDescription);
         addSummary("Attempts", String.valueOf(used));
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
         addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }

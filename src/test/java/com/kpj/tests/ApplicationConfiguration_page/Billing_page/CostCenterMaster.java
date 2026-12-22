@@ -3,22 +3,19 @@ package com.kpj.tests.ApplicationConfiguration_page.Billing_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named CostCenterMaster — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>Cost Centre</b>.
+ * Application Configuration &gt; Billing &gt; <b>Cost Centre</b> (list header "Cost Center List").
  *
- * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Cost Centre</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Select <b>Location</b>; enter <b>Cost Centre Code</b>, <b>Cost Centre Name</b>, <b>Profit Centre</b>.</li>
- *   <li>Click <b>Submit</b> → success toast.</li>
- * </ol>
+ * <p>Read-only by design: the Add form itself states "Cost Centre Master is maintained at the SDM site;
+ * hospitals cannot add or edit it." and its fields are disabled. This test confirms that notice and the
+ * disabled state, then verifies the list's own Filter is functional — there is nothing a hospital-side user
+ * can save here.</p>
  */
 public class CostCenterMaster extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / name already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public CostCenterMaster() { super("ApplicationConfig_Billing_CostCenterMaster"); }
 
@@ -33,68 +30,46 @@ public class CostCenterMaster extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Billing - Cost Centre", "Application Configuration > Billing > Cost Centre",
-                "Add a Cost Centre: Add, select Location, enter Cost Centre Code + Cost Centre Name + Profit Centre, Submit.");
+                "Confirm the Cost Centre master is read-only (maintained at the SDM site) and the list's own filter works.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Billing_page.CostCenterMaster cc =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.CostCenterMaster(page);
 
-        // 1) Navigate
-        cc.navigateViaMenu();
-        boolean onScreen = cc.onScreen();
-        step(page, "Open Cost Centre screen", "Click Application Configuration -> Billing -> Cost Centre",
-                "The Cost Centre screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
+        boolean onScreen = cc.navigateViaMenu();
+        step(page, "Open Cost Centre screen", "Click Application Configuration -> Billing -> Cost Centre", "The Cost Center List screen is shown",
+                onScreen ? "Opened " + cc.currentScreen() : "Did NOT reach the screen (" + cc.currentScreen() + ")", onScreen ? "PASS" : "FAIL");
         if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
-        // 2) Add
+        List<String> all = cc.existing();
+        boolean haveList = !all.isEmpty();
+        step(page, "Read the cost centres already in the table", "Read the Cost Centre table", "Existing cost centres are listed",
+                haveList ? all.size() + " cost centre(s) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+
         boolean added = cc.clickAdd();
-        step(page, "Click Add", "Click Add", "The Cost Centre add form opens",
-                added ? "Add clicked (" + page.url() + ")" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+        step(page, "Click Add", "Click Add", "The Add Cost Centre form opens",
+                added ? "Add form opened (" + cc.currentScreen() + ")" : "Problem — " + cc.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + cc.problems); return; }
 
-        // 3) + 4) Enter fields, Submit — retry with different details on "already exists".
-        String fill = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        byte[] filledShot = null;   // the form with the fields filled in, taken BEFORE Submit
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = cc.fillDetails(attempt);
-            filledShot = snap();
-            used++;
-            toast = cc.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("CostCenterMaster: attempt " + used + " (" + fill + ") already exists — changing the details");
-        }
+        boolean notice = cc.readOnlyNoticeShown();
+        boolean disabled = cc.fieldsAreDisabled();
+        boolean confirmedReadOnly = notice && disabled;
+        step(page, "Confirm the Cost Centre master is read-only", "Check for the on-screen notice and the disabled Code/Name/Profit Centre fields",
+                "The notice \"Cost Centre Master is maintained at the SDM site; hospitals cannot add or edit it.\" is shown and the fields are disabled",
+                confirmedReadOnly ? "Confirmed: notice shown and all three fields are disabled (by design, not a defect)"
+                        : "Notice shown=" + notice + ", fields disabled=" + disabled + " — expected both true",
+                confirmedReadOnly ? "PASS" : "FAIL");
 
-        boolean fillOk = fill != null && fill.contains("CostCentreCode=CC") && !fill.contains("Location=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        // The screenshot shows the form as filled in (taken before Submit), not the page after the save.
-        step(filledShot, "Enter Location, Cost Centre Code, Name, Profit Centre",
-                "Select Location; enter Cost Centre Code, Cost Centre Name, Profit Centre",
-                "All fields are entered", fillActual, fillOk ? "PASS" : "FAIL");
+        cc.navigateViaMenu();
+        List<String> filtered = cc.searchByCode("1000");
+        boolean filterOk = !filtered.isEmpty() && filtered.size() <= all.size();
+        step(page, "Verify the list's own filter works", "Type \"1000\" into the list's own Filter cost centres box", "Only matching rows remain",
+                filterOk ? filtered.size() + " row(s) matched (down from " + all.size() + ")" : "The filter did not behave as expected",
+                filterOk ? "PASS" : "FAIL");
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save not confirmed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit (fnIUDCostCenterMaster); wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        addSummary("Cost Centre Code", cc.lastCode);
-        addSummary("Cost Centre Name", cc.lastName);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
-    }
-
-    /** Screenshot of the page as it stands now. Never fails the test - returns null if the capture does not work. */
-    private byte[] snap() {
-        try { return page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(10000)); }
-        catch (Exception e) { System.out.println("CostCenterMaster: screenshot failed - " + e.getMessage()); return null; }
+        addSummary("Total cost centres", String.valueOf(all.size()));
+        addSummary("Result", confirmedReadOnly ? "Confirmed intentional read-only screen (SDM-site-maintained master)" : "Read-only behavior not confirmed as expected");
     }
 }

@@ -109,9 +109,23 @@ public class BedClass extends DevHisBase {
         step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
                 "'Bed Class saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
 
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : bc.searchByCode(bc.lastCode)) if (r[0].equalsIgnoreCase(bc.lastCode) && r[1].equalsIgnoreCase(bc.lastRoomType)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Bed Class Code + Room Type appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
+
         addSummary("Bed Class Code", bc.lastCode);
         addSummary("Room Type", bc.lastRoomType);
         addSummary("Attempts", String.valueOf(used));
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
         addSummary("Result", ok ? toast : "FAILED — save rejected (\"" + toast + "\")");
     }
 }

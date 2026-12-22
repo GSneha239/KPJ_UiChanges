@@ -67,6 +67,7 @@ public class BedClass extends BasePage {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Bed Class menu link could not be clicked"); }
         for (int i = 0; i < 60 && !onBedClassScreen(); i++) page.waitForTimeout(250);
+        if (onBedClassScreen()) setRowsPerPageMax();
         return onBedClassScreen();
     }
 
@@ -78,6 +79,45 @@ public class BedClass extends BasePage {
 
     public String dumpScreen() { return "url=" + page.url(); }
     public String dumpAddForm() { return "url=" + page.url(); }
+
+    /** The list is paginated (25 rows by default); widen it so a just-saved row that sorts past page 1 is
+     *  still visible to {@link #existing()}. */
+    public void setRowsPerPageMax() {
+        try {
+            Locator sel = page.locator("select").filter(new Locator.FilterOptions().setHas(page.locator("option:text-is('100')")));
+            if (sel.count() == 0) return;
+            int before = page.locator("table.tbl tbody tr").count();
+            sel.first().selectOption("100");
+            for (int i = 0; i < 20; i++) {
+                page.waitForTimeout(300);
+                int now = page.locator("table.tbl tbody tr").count();
+                if (now != before || now >= 26) break;
+            }
+        } catch (Exception ignore) { }
+    }
+
+    /** Every bed class as {code, roomType}; the list's columns are action, Code, Room Type, Status. */
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('table.tbl tbody tr')];"
+                + " return rows.map(tr => { const tds=[...tr.querySelectorAll('td')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
+    }
+
+    /** Types {@code code} into the list's own "Filter Bed Class Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Filter Bed Class Code']} — this screen labels it with the full column name,
+     *  not the generic "Filter Code" used by the other Admission-module screens) and returns the matching
+     *  rows — more reliable than scanning every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter Bed Class Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1000);
+        return existing();
+    }
 
     // ---- Add ---------------------------------------------------------------------------------------------
 

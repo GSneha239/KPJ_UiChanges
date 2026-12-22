@@ -3,23 +3,35 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named InfectionTypeMaster — referenced by its fully-qualified name.
 
 /**
  * Application Configuration &gt; Admission &gt; <b>Infection Type Master</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Infection Type Master</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b>, <b>Remark</b>, <b>Field name</b>, <b>Control Binding</b>.</li>
- *   <li>Click <b>Add</b> (append the field row).</li>
- *   <li>Click <b>Submit</b> → success toast.</li>
+ *   <li>Open the screen; read the existing Code/Name rows.</li>
+ *   <li>Click <b>Add</b>; enter a new, unique <b>Code</b> + <b>Name</b>.</li>
+ *   <li>Fill one Template Details row (Field Name + Control Binding) and click its own <b>Add</b>.</li>
+ *   <li>Click <b>Submit</b>; verify the success toast, and that the new row now appears in the list (searched
+ *       via the list's own Code filter).</li>
  * </ol>
+ *
+ * <p>If the server rejects the pair as a duplicate, the next unused name is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL INFECTION TYPE into the master on every run; it stays (it can only be made
+ * inactive, which this test does not do).</p>
+ *
+ * <p><b>Not a server defect — a required field the form marks optional.</b> Despite "Template Details"
+ * appearing optional on the form, Submit with ONLY Code + Name returns a success toast
+ * ("Infection saved succesfully") but the record is never actually persisted (confirmed live, reproduced
+ * twice with different Code/Name pairs, re-confirmed via a direct Code-filter search). Adding at least one
+ * Field Name + Control Binding row via the section's own "Add" button BEFORE clicking the main Submit is what
+ * makes the save genuinely stick (confirmed live immediately after this fix). The earlier javadoc here
+ * wrongly called this a "genuine server defect" — it is a script gap, now fixed.</p>
  */
 public class InfectionTypeMaster extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the Code / Remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public InfectionTypeMaster() { super("ApplicationConfig_Admission_InfectionTypeMaster"); }
 
@@ -34,65 +46,83 @@ public class InfectionTypeMaster extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Infection Type Master", "Application Configuration > Admission > Infection Type Master",
-                "Add an Infection Type: Add, enter Code + Remark + Field name + Control Binding, Add the field row, Submit.");
+                "Read the existing infection types; enter a new, unique Code + Name; Submit; verify the success toast. SAVES A REAL INFECTION TYPE.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-        com.kpj.pages.ApplicationConfiguration_page.Admission_page.InfectionTypeMaster itm =
+        com.kpj.pages.ApplicationConfiguration_page.Admission_page.InfectionTypeMaster it =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.InfectionTypeMaster(page);
 
-        // 1) Navigate
-        itm.navigateViaMenu();
-        boolean onScreen = itm.onScreen();
-        step(page, "Open Infection Type Master screen", "Click Application Configuration -> Infection Type Master",
-                "The Infection Type Master screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = it.navigateViaMenu();
+        step(page, "Open Infection Type Master screen", "Click Application Configuration -> Admission -> Infection Type Master", "The Infection Type Master screen is shown",
+                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Infection Type Master not reached"); return; }
 
-        // 2) Add
-        boolean added = itm.clickAdd();
-        step(page, "Click Add", "Click Add", "The add form opens",
-                added ? "Add clicked" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+        List<String[]> rows = it.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the infection types already in the table", "Read the Infection Type Master table", "The existing codes and names are known",
+                haveList ? rows.size() + " infection type(s) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing infection types could not be read"); return; }
 
-        // 3) + 4) Enter Code + Remark + Field name + Control Binding, add the field row, Submit — retry with fresh
-        // details on "already exists" (Code and/or Remark can collide with existing records).
-        String fill = "", addDetail = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = itm.fillDetails(attempt);
-            used++;
-            addDetail = itm.clickAddDetail();
-            toast = itm.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("InfectionTypeMaster: attempt " + used + " (" + fill + ") already exists — changing the details");
+        boolean opened = it.clickAdd();
+        step(page, "Click Add", "Click Add", "The Infection Type Master form opens",
+                opened ? "Form opened (" + page.url() + ")" : "Problem — " + it.problems, opened ? "PASS" : "FAIL");
+        if (!opened) { addSummary("Result", "FAILED — Add: " + it.problems); return; }
+
+        String toast = "";
+        boolean ok = false;
+        String code = "", name = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            String[] pick = it.pickNew(rows, attempt);
+            code = pick[0];
+            name = pick[1];
+            boolean codeOk = it.enterCode(code);
+            boolean nameOk = codeOk && it.enterName(name);
+            if (attempt == 0) step(page, "Enter Code + Name", "Enter a unique Code and Name", "Both fields are accepted",
+                    nameOk ? "Code \"" + code + "\" / Name \"" + name + "\" entered" : "Problem — " + it.problems, nameOk ? "PASS" : "FAIL");
+            if (!nameOk) { addSummary("Result", "FAILED — " + it.problems); return; }
+
+            boolean templateOk = it.addTemplateDetailRow("Fever", "Text");
+            if (attempt == 0) step(page, "Add a Template Details row", "Enter a Field Name, pick a Control Binding, click Add", "The row is added to the Template Details table",
+                    templateOk ? "Field Name \"Fever\" / Control Binding \"Text\" added" : "Problem — " + it.problems, templateOk ? "PASS" : "FAIL");
+            if (!templateOk) { addSummary("Result", "FAILED — " + it.problems); return; }
+
+            toast = it.submitAndGetToast();
+            ok = it.ok() && it.saveSucceeded();
+            if (!ok && it.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + code + " / " + name + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
         }
+        step(page, "Click Submit", "Click Submit", "The infection type is submitted",
+                it.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + it.problems,
+                it.problems.isEmpty() ? "PASS" : "FAIL");
 
-        boolean fillOk = fill != null && fill.contains("Code=IT") && !fill.contains("Field=(no") && !fill.contains("Binding=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code, Remark, Field name, Control Binding", "Enter the Code, Remark, Field name and Control Binding",
-                "All fields are entered", fillActual, fillOk ? "PASS" : "FAIL");
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
 
-        boolean addDetailOk = addDetail != null && !addDetail.isEmpty();
-        step(page, "Click Add (append field row)", "Click Add to append the Field name/Control Binding row to the list",
-                "The field row is added", addDetailOk ? "Add clicked (" + addDetail + ")" : "Detail Add not found",
-                addDetailOk ? "PASS" : "FAIL");
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : it.searchByCode(code)) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(name)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Name appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed
+                        : "The new row was NOT found when searching for Code \"" + code + "\" in the table's own Code filter after the success toast")
+                        : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        // 5) Submit -> success toast. A non-success toast (e.g. a server "Error!") FAILs the test.
-        String actual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "")
-                + (toast == null || toast.isEmpty() ? "No toast appeared" : (ok ? toast : "Save failed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        addSummary("Infection Type Code", itm.lastCode);
-        addSummary("Remark", itm.lastRemark);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        addSummary("Existing infection types before", String.valueOf(rows.size()));
+        addSummary("Code / Name added", code + " / " + name);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

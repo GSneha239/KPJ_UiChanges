@@ -1,141 +1,213 @@
 package com.kpj.pages.ApplicationConfiguration_page.Admission_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Admission &gt; <b>Room Amenities</b> — configuration screen Page Object.
+ * Application Configuration &gt; Admission &gt; <b>Room Amenities</b> — Page Object, rewritten against the
+ * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → (Admission) → <b>Room Amenities</b> → enter <b>Code</b> +
- * <b>Remark</b> → <b>Submit</b> → toast.</p>
- *
- * <p>New screen — route, field ng-models and the Submit handler are discovered at runtime and then wired.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box searching for "Room Amenities"
+ * ({@code /masters/common/room-amenities}). This is the shared, generic "common master" component (the
+ * same {@code #cm-code}/{@code #cm-desc} ids used by Floor/MLC Check List): the Code+Description form is
+ * shown directly on the list page — there is no separate Add/"new" route to navigate to and no record to
+ * tick first; filling the two fields and clicking Submit is the whole flow. The existing rows use an
+ * {@code RA} + 5-digit code (RA00001, RA00002, ...) with real amenity names/descriptions.</p>
  */
 public class RoomAmenities extends BasePage {
 
     public RoomAmenities(Page page) { super(page); }
 
-    /** Route — captured at runtime by mining the menu href (config menu links are often hidden). */
-    public static String ROUTE = "";
-    public String lastCode = "";
-    public String lastRemark = "";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    /** Realistic room-amenity names — a Remark reads as data a person would type, not "Auto <thing> <CODE>". */
-    private static final String[] REMARKS = {
+    public String lastCode = "", lastDescription = "", lastToast = "";
+
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    private static final String[] DESCRIPTIONS = {
             "Air Conditioning", "Television", "Mini Refrigerator", "Private Bathroom", "Sofa Bed",
             "Wardrobe", "Reading Lamp", "Telephone Line", "Wi-Fi Access", "Electric Kettle"
     };
 
-    // ---- discovery -------------------------------------------------------
+    // ---- navigation ------------------------------------------------------------------------------------------
 
-    public String dumpScreen() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const out=[]; out.push('URL='+location.href);"
-                + " out.push('tables='+document.querySelectorAll('table').length+' ui-grids='+document.querySelectorAll('[ui-grid],.ui-grid').length);"
-                + " const labelOf=e=>{ const g=e.closest('.form-group,.row,.col-sm-6,.col-md-6,td,div'); const l=g?g.querySelector('label,.control-label'):null; return norm(l?l.textContent:'').slice(0,30); };"
-                + " const inputs=[...document.querySelectorAll('input,textarea,select')].filter(e=>e.offsetParent!==null && e.type!=='hidden' && !/filter|colfilter|logbook/i.test(e.getAttribute('ng-model')||''));"
-                + " out.push('fields=\\n  '+inputs.slice(0,20).map(e=>e.tagName+'['+(e.type||'')+'] ng=\"'+(e.getAttribute('ng-model')||'')+'\" label=\"'+labelOf(e)+'\"').join('\\n  '));"
-                + " const btns=[...document.querySelectorAll('button,a.btn,input[type=button],input[type=submit]')].filter(b=>b.offsetParent!==null).map(b=>norm(b.textContent||b.value)+(b.getAttribute('ng-click')?(' {'+b.getAttribute('ng-click')+'}'):'')).filter((v,i,a)=>v && a.indexOf(v)===i);"
-                + " out.push('buttons=\\n  '+btns.slice(0,30).join('\\n  '));"
-                + " return out.join('\\n'); }");
-        return r == null ? "" : r.toString();
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href*='/masters/common/room-amenities']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
     }
-
-    // ---- navigation ------------------------------------------------------
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Room Amenities");
+        if (href.isEmpty()) { problems.add("menu search for \"Room Amenities\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Room Amenities menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        if (onScreen()) setRowsPerPageMax();
+        return onScreen();
+    }
+
+    public boolean onScreen() { return page.url().toLowerCase().contains("/masters/common/room-amenities") && page.locator("#cm-code").count() > 0; }
+
+    public String currentScreen() { return page.url(); }
+
+    /** The list is paginated (25 rows by default); widen it so a just-saved row that sorts past page 1 is
+     *  still visible to {@link #existing()}. */
+    public void setRowsPerPageMax() {
+        try {
+            Locator sel = page.locator("select").filter(new Locator.FilterOptions().setHas(page.locator("option:text-is('100')")));
+            if (sel.count() == 0) return;
+            int before = page.locator("table.tbl tbody tr").count();
+            sel.first().selectOption("100");
+            for (int i = 0; i < 20; i++) {
+                page.waitForTimeout(300);
+                int now = page.locator("table.tbl tbody tr").count();
+                if (now != before || now >= 26) break;
+            }
         } catch (Exception ignore) { }
-        Object appCfg = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(!a) return false; a.id='__appCfgMenu'; return true; }");
-        if (Boolean.TRUE.equals(appCfg)) {
-            try { page.locator("#__appCfgMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("RoomAmenities.nav: Application Configuration click failed - " + e.getMessage()); }
-            waitForAngular(900);
-        }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/^\\s*admission\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null && !(x.getAttribute('href')||'').includes('#/')); if(a) a.click(); }");
-        waitForAngular(700);
-        // real-click the visible "Room Amenities" link if present (capture its route)
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/^\\s*room\\s*amenit/i.test(norm(x.textContent)) && x.offsetParent!==null); if(!a) return ''; a.id='__roomAmMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__roomAmMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("RoomAmenities.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-            if (href.toString().contains("#/")) ROUTE = href.toString().substring(href.toString().indexOf("#/"));
-        }
-        // mine ANY anchor (even hidden) whose text starts "Room Amenit" or href mentions room amenities
-        if (ROUTE.isEmpty()) {
-            Object mined = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const a=[...document.querySelectorAll('a[href]')].find(x=>/^\\s*room\\s*amenit/i.test(norm(x.textContent)) || /roomamenit/i.test(x.getAttribute('href')||'')); return a ? (a.getAttribute('href')||'') : ''; }");
-            System.out.println("RoomAmenities.nav: mined href => " + mined);
-            if (mined != null && mined.toString().contains("#/")) ROUTE = mined.toString().substring(mined.toString().indexOf("#/"));
-        }
-        if (!onScreen() && !ROUTE.isEmpty()) {
-            System.out.println("RoomAmenities.nav: direct route " + ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
     }
 
-    public boolean onScreen() {
-        return !ROUTE.isEmpty() && page.url().toLowerCase().contains(ROUTE.replace("#/", "").toLowerCase());
+    // ---- the list -----------------------------------------------------------------------------------------------
+
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('table.tbl tbody tr')];"
+                + " return rows.map(tr => { const tds=[...tr.querySelectorAll('td')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
     }
 
-    // ---- actions ---------------------------------------------------------
-
-    /** Enter <b>Code</b> (unique) + <b>Remark</b> — by ng-model {@code commonmaster.Code}/{@code commonmaster.Description}
-     *  first (the shared master pattern), else by label. {@code attempt} shifts BOTH values so a retry after an
-     *  "already exists" toast submits genuinely different details. Returns a summary incl. the discovered ng-models. */
-    public String fillCodeAndRemark(int attempt) {
-        String code = "RA" + String.format("%06d", Math.abs((System.nanoTime() + attempt * 7919L) % 1000000));
-        lastCode = code;
-        // Unique per run (a fixed pool is exhausted for good on the shared QA env), kept within 30 characters.
-        String suffix = " " + code.substring(2);
-        String base = REMARKS[attempt % REMARKS.length];
-        lastRemark = (base.length() + suffix.length() > 30 ? base.substring(0, 30 - suffix.length()).trim() : base) + suffix;
-        // The form can render async — poll for a real code/master input to appear.
+    /** Types {@code code} into the list's own "Filter Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Filter Code']}) and returns the matching rows — more reliable than scanning
+     *  every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('input[ng-model],textarea[ng-model]')].some(e=>e.offsetParent!==null && /commonmaster|code|amenit/i.test(e.getAttribute('ng-model')||''))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(10000));
-        } catch (Exception ignore) {
-            System.out.println("RoomAmenities inputs => " + page.evaluate("() => [...document.querySelectorAll('input,textarea')].filter(e=>e.offsetParent!==null).map(e=>e.tagName+' ng=\"'+(e.getAttribute('ng-model')||'')+'\"').join(' | ')"));
+            Locator filter = page.locator("input[aria-label='Filter Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1000);
+        return existing();
+    }
+
+    public List<String[]> awaitExisting() {
+        List<String[]> rows = new ArrayList<>();
+        for (int i = 0; i < 80 && rows.isEmpty(); i++) { rows = existing(); if (rows.isEmpty()) page.waitForTimeout(250); }
+        return rows;
+    }
+
+    private static boolean taken(List<String[]> rows, String code, String desc) {
+        for (String[] r : rows) {
+            if (!code.isEmpty() && r[0].trim().equalsIgnoreCase(code.trim())) return true;
+            if (!desc.isEmpty() && r[1].trim().equalsIgnoreCase(desc.trim())) return true;
         }
-        Object r = page.evaluate("(a) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const A=window.angular;"
-                + " const setNg=(ng,v)=>{ const e=document.querySelector(\"input[ng-model='\"+ng+\"'],textarea[ng-model='\"+ng+\"']\"); if(!e) return null; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return v; };"
-                + " const labelField=(labels)=>{ for(const label of labels){ const want=label.toLowerCase();"
-                + "   const lbls=[...document.querySelectorAll('label,.control-label,span,th,td,b')].filter(e=>e.offsetParent!==null && norm(e.textContent).replace(/\\*/g,'').trim().toLowerCase()===want);"
-                + "   for(const l of lbls){ const g=l.closest('.form-group,.row,.col-sm-6,.col-md-6,.col-sm-4,td,tr,div'); const f=g?g.querySelector('input:not([type=hidden]),textarea'):null; if(f&&f.offsetParent!==null) return f; } } return null; };"
-                + " const setInp=(e,v)=>{ if(!e) return '(no)'; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return v; };"
-                + " let cd=setNg('commonmaster.Code', a.code); let cn='commonmaster.Code'; if(cd===null){ const f=labelField(['Code','Amenity Code','Room Amenities Code']); cd=setInp(f, a.code); cn=f?f.getAttribute('ng-model'):'-'; }"
-                + " let rm=setNg('commonmaster.Description', a.remark); let rn='commonmaster.Description'; if(rm===null){ const f=labelField(['Remark','Remarks','Description']); rm=setInp(f, a.remark); rn=f?f.getAttribute('ng-model'):'-'; }"
-                + " return 'Code='+cd+' | Remark='+rm+' | codeNg='+cn+' | remNg='+rn; }",
-                java.util.Map.of("code", code, "remark", lastRemark));
-        waitForAngular(400);
+        return false;
+    }
+
+    // ---- fill + submit -----------------------------------------------------------------------------------------
+
+    private boolean type(String id, String value, String what) {
+        Locator in = page.locator("#" + id);
+        try {
+            in.scrollIntoViewIfNeeded();
+            in.click(new Locator.ClickOptions().setTimeout(5000));
+            in.fill("", new Locator.FillOptions().setTimeout(5000));
+            in.pressSequentially(value, new Locator.PressSequentiallyOptions().setDelay(30));
+        } catch (Exception e) { problems.add("the " + what + " could not be typed"); return false; }
+        page.waitForTimeout(300);
+        String box = String.valueOf(page.evaluate("(i) => { const e=document.getElementById(i); return e? e.value : ''; }", id)).trim();
+        if (!value.equals(box)) problems.add("the " + what + " box shows \"" + box + "\" instead of \"" + value + "\"");
+        return ok();
+    }
+
+    /**
+     * Fill a unique Code + Description, retrying against {@code attempt} so a retry after "already exists"
+     * differs. The Code uses {@code RA} + a 5-digit number one above the largest in use (falling back to
+     * {@code RA00001} with nothing to copy).
+     */
+    public String fillCodeAndDescription(List<String[]> rows, int attempt) {
+        problems.clear();
+        String desc = "";
+        int seen = 0;
+        for (int round = 0; round < 50 && desc.isEmpty(); round++) {
+            for (String base : DESCRIPTIONS) {
+                String cand = round == 0 ? base : base + " (" + (round + 1) + ")";
+                if (taken(rows, "", cand)) continue;
+                if (seen++ < attempt) continue;
+                desc = cand;
+                break;
+            }
+        }
+        // The list is paginated (far more rows exist than the one page `rows` holds), so a code derived only
+        // from the visible rows' highest number can still collide with a used code on another page. Starting
+        // well past the visible maximum, with a wide per-attempt jump, keeps retries from repeating a
+        // collision instead of just varying the description against the same already-taken code.
+        int maxNo = 0;
+        for (String[] r : rows) {
+            String c = r[0].trim();
+            if (c.length() == 7 && c.startsWith("RA") && c.substring(2).matches("\\d{5}")) maxNo = Math.max(maxNo, Integer.parseInt(c.substring(2)));
+        }
+        long base = maxNo + 1000 + (System.currentTimeMillis() % 50000) + attempt * 777L;
+        String code = "";
+        for (int n = 0; n < 200 && code.isEmpty(); n++) {
+            String cand = "RA" + String.format("%05d", (base + n) % 100000);
+            if (taken(rows, cand, "")) continue;
+            code = cand;
+        }
+        lastCode = code;
+        lastDescription = desc;
+        boolean okCode = type("cm-code", code, "Code");
+        boolean okDesc = type("cm-desc", desc, "Description");
+        return "Code=" + (okCode ? code : "(failed)") + " | Description=" + (okDesc ? desc : "(failed)");
+    }
+
+    public String submitAndGetToast() {
+        problems.clear();
+        lastToast = "";
+        try {
+            page.locator("button[type=submit]:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && lastToast.isEmpty(); i++) {
+            lastToast = readToast();
+            if (lastToast.isEmpty()) page.waitForTimeout(250);
+        }
+        return lastToast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
         return r == null ? "" : r.toString();
     }
 
-    /** Click <b>Submit</b> and return the toast (success or a server error). */
-    public String submitAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__raToasts=[]; if(window.__raObs) window.__raObs.disconnect();"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__raToasts.includes(t)) window.__raToasts.push(t); }); };"
-                + " window.__raObs=new MutationObserver(grab); window.__raObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,input[type=submit]')].find(x=>/^\\s*submit\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__raSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("submitAndGetToast: Submit button not found"); return ""; }
-        try { page.locator("#__raSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("submitAndGetToast: Submit click failed - " + e.getMessage()); }
-        try {
-            page.waitForFunction("() => (window.__raToasts||[]).some(a=>/amenit|room|master|saved|success|added|updated|please|select|enter|required|exist|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__raToasts||[]).includes(t)) (window.__raToasts=window.__raToasts||[]).push(t); }); }");
-        }
-        Object r = page.evaluate("() => { const a=window.__raToasts||[]; return a.find(x=>/master saved|amenit.*(saved|added)|added successfully|saved successfully|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+    public boolean rejectedAsDuplicate() {
+        String t = lastToast.toLowerCase();
+        return t.contains("already") || t.contains("exist") || t.contains("duplicate");
+    }
+
+    public boolean saveSucceeded() {
+        String t = lastToast.toLowerCase();
+        return (t.contains("success") || t.contains("added")) && !rejectedAsDuplicate();
     }
 }

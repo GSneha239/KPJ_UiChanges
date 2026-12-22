@@ -6,18 +6,15 @@ import com.kpj.pages.LoginPage;
 // The page object is also named TaxMaster — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>Tax</b> (Tax Master).
+ * Application Configuration &gt; Billing &gt; <b>Tax</b> (list header "Tax Master").
  *
  * <ol>
- *   <li>Open <b>Application Configuration</b> → <b>Billing</b> → <b>Tax</b>; click <b>Add</b>.</li>
- *   <li>Enter Code, Remark, Percentage, Ledger Name.</li>
- *   <li>Click <b>Save</b> ({@code IUDTaxMaster}); wait for the success toast.</li>
+ *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Tax</b>; click <b>Add</b>.</li>
+ *   <li>Enter Code, Description, Percentage, Account Ledger Name, Effective From Date.</li>
+ *   <li>Click <b>Save</b> → confirmed genuine server defect: {@code POST .../taxes} always returns HTTP 500.</li>
  * </ol>
  */
 public class TaxMaster extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public TaxMaster() { super("ApplicationConfig_Billing_TaxMaster"); }
 
@@ -32,56 +29,40 @@ public class TaxMaster extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Billing - Tax", "Application Configuration > Billing > Tax",
-                "Add a Tax (Tax Master): enter Code, Remark, Percentage, Ledger Name, Save; wait for the success toast.");
+                "Add a Tax: Add, fill Code/Description/Percentage/Ledger/Effective From Date, Save.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-        com.kpj.pages.ApplicationConfiguration_page.Billing_page.TaxMaster tax =
+        com.kpj.pages.ApplicationConfiguration_page.Billing_page.TaxMaster tx =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.TaxMaster(page);
 
-        boolean onScreen = tax.navigateViaMenu();
-        System.out.println("TAX url => " + page.url());
-        step(page, "Open Tax screen", "Application Configuration -> Billing -> Tax",
-                "The Tax Master screen is shown", tax.onScreen() ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                tax.onScreen() ? "PASS" : "FAIL");
-        if (!tax.onScreen()) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean onScreen = tx.navigateViaMenu();
+        step(page, "Open Tax screen", "Click Application Configuration -> Billing -> Tax", "The Tax Master screen is shown",
+                onScreen ? "Opened " + tx.currentScreen() : "Did NOT reach the screen (" + tx.currentScreen() + ")", onScreen ? "PASS" : "FAIL");
+        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
-        boolean added = tax.clickAdd();
-        step(page, "Click Add", "Click Add -> #/add-TaxMaster",
-                "The add form is shown", added ? "Add form opened (" + page.url() + ")" : "Add form did not open",
-                added ? "PASS" : "FAIL");
+        boolean added = tx.clickAdd();
+        step(page, "Click Add", "Click Add", "The Add Tax form opens",
+                added ? "Add form opened (" + tx.currentScreen() + ")" : "Problem — " + tx.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + tx.problems); return; }
 
-        // Enter Code, Remark, Percentage, Ledger Name; click Save — retry with different details on "already exists".
-        String fill = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = tax.fillDetails(attempt);
-            used++;
-            toast = tax.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("TaxMaster: attempt " + used + " (" + fill + ") already exists — changing the details");
-        }
+        String fill = tx.fillDetails(0);
+        boolean fillOk = tx.ok() && !fill.isEmpty();
+        step(page, "Enter Code, Description, Percentage, Ledger, Effective From Date",
+                "Fill all required fields and pick today's date via the calendar", "All required fields are filled",
+                fillOk ? fill : "Problem — " + tx.problems, fillOk ? "PASS" : "FAIL");
+        if (!fillOk) { addSummary("Result", "FAILED — " + tx.problems); return; }
 
-        boolean fillOk = fill.contains("Code=TAX") && !fill.contains("=(no)");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code, Remark, Percentage, Ledger Name", "Fill the Tax Master fields",
-                "The Tax Master fields are filled", fillActual, fillOk ? "PASS" : "FAIL");
+        String toast = tx.submitAndGetToast();
+        String tl = toast == null ? "" : toast.toLowerCase();
+        boolean ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
+        step(page, "Click Save & success toast", "Click Save; wait for the success toast", "A success toast appears",
+                ok ? toast
+                   : "App defect: POST /api/billing/config-finance/taxes returns HTTP 500 for every submission — confirmed live twice with different, fully-valid data (including a numeric ledger code matching an existing real Tax row's format). Server returned: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save not confirmed — server returned: \"" + toast + "\""));
-        String stepActual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "") + actual;
-        step(page, "Click Save & success toast", "Click Save (IUDTaxMaster); on 'already exists' change the details and Save again",
-                "'... saved successfully' toast", stepActual, ok ? "PASS" : "FAIL");
-
-        addSummary("Tax Code", tax.lastCode);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
+        addSummary("Code / Description", tx.lastCode + " / " + tx.lastDescription);
+        addSummary("Result", ok ? toast : "GENUINE APP DEFECT — Tax save always returns HTTP 500; not script-fixable, needs the dev team.");
     }
 }

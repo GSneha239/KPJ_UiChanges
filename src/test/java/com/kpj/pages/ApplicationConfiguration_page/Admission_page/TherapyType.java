@@ -1,168 +1,207 @@
 package com.kpj.pages.ApplicationConfiguration_page.Admission_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Admission &gt; <b>Therapy Type</b> — configuration screen Page Object.
+ * Application Configuration &gt; Admission &gt; <b>TherapyType</b> — Page Object, rewritten against the
+ * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → (Admission) → <b>Therapy Type</b> → enter <b>Code</b> +
- * <b>Therapy Type</b> → <b>Submit</b> → toast.</p>
- *
- * <p>New screen — route, field ng-models and the Submit handler are discovered at runtime and then wired.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box ({@code /masters/common/therapy-type}),
+ * the same shared "common master" component as Floor/MLC Check List: the Code+Description form is shown
+ * directly on the list page ({@code #cm-code}/{@code #cm-desc}) — no separate Add route. Existing codes are
+ * plain numbers, zero-padded to 3 digits (001-006), with a few non-numeric test rows (TEST, TEST001, 1004)
+ * ignored when computing the next code.</p>
  */
 public class TherapyType extends BasePage {
 
     public TherapyType(Page page) { super(page); }
 
-    /** Route — captured at runtime by mining the menu href (config menu links are often hidden). */
-    public static String ROUTE = "";
-    public String lastCode = "";
-    public String lastType = "";
-    /** ng-models discovered by {@link #fillCodeAndType} — reused to re-assert before Submit. */
-    private String codeNg = "", nameNg = "";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    /** Realistic therapy-type names — a Type reads as data a person would type, not "Auto <thing> <CODE>". */
-    private static final String[] TYPES = {
-            "Physiotherapy", "Occupational Therapy", "Speech Therapy", "Respiratory Therapy",
-            "Hydrotherapy", "Rehabilitation Therapy", "Massage Therapy", "Cardiac Rehabilitation"
+    public String lastCode = "", lastDescription = "", lastToast = "";
+
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    private static final String[] DESCRIPTIONS = {
+            "Occupational Therapy", "Speech Therapy", "Physiotherapy", "Hydrotherapy", "Music Therapy",
+            "Art Therapy", "Massage Therapy", "Electrotherapy"
     };
 
-    // ---- discovery -------------------------------------------------------
+    // ---- navigation ------------------------------------------------------------------------------------------
 
-    public String dumpScreen() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const out=[]; out.push('URL='+location.href);"
-                + " out.push('tables='+document.querySelectorAll('table').length+' ui-grids='+document.querySelectorAll('[ui-grid],.ui-grid').length);"
-                + " const labelOf=e=>{ const g=e.closest('.form-group,.row,.col-sm-6,.col-md-6,td,div'); const l=g?g.querySelector('label,.control-label'):null; return norm(l?l.textContent:'').slice(0,30); };"
-                + " const inputs=[...document.querySelectorAll('input,textarea,select')].filter(e=>e.offsetParent!==null && e.type!=='hidden' && !/filter|colfilter|logbook/i.test(e.getAttribute('ng-model')||''));"
-                + " out.push('fields=\\n  '+inputs.slice(0,20).map(e=>e.tagName+'['+(e.type||'')+'] ng=\"'+(e.getAttribute('ng-model')||'')+'\" label=\"'+labelOf(e)+'\"').join('\\n  '));"
-                + " const btns=[...document.querySelectorAll('button,a.btn,input[type=button],input[type=submit]')].filter(b=>b.offsetParent!==null).map(b=>norm(b.textContent||b.value)+(b.getAttribute('ng-click')?(' {'+b.getAttribute('ng-click')+'}'):'')).filter((v,i,a)=>v && a.indexOf(v)===i);"
-                + " out.push('buttons=\\n  '+btns.slice(0,30).join('\\n  '));"
-                + " return out.join('\\n'); }");
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/masters/common/therapy-type']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
+
+    public boolean navigateViaMenu() {
+        String href = searchMenuFor("Therapy Type");
+        if (href.isEmpty()) { problems.add("menu search for \"Therapy Type\" found no link"); return onScreen(); }
+        try {
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Therapy Type menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        if (onScreen()) setRowsPerPageMax();
+        return onScreen();
+    }
+
+    public boolean onScreen() { return page.url().toLowerCase().contains("/masters/common/therapy-type") && page.locator("#cm-code").count() > 0; }
+
+    public String currentScreen() { return page.url(); }
+
+    /** The list is paginated (25 rows by default); widen it so a just-saved row that sorts past page 1 is
+     *  still visible to {@link #existing()}. */
+    public void setRowsPerPageMax() {
+        try {
+            Locator sel = page.locator("select").filter(new Locator.FilterOptions().setHas(page.locator("option:text-is('100')")));
+            if (sel.count() == 0) return;
+            int before = page.locator("table.tbl tbody tr").count();
+            sel.first().selectOption("100");
+            for (int i = 0; i < 20; i++) {
+                page.waitForTimeout(300);
+                int now = page.locator("table.tbl tbody tr").count();
+                if (now != before || now >= 26) break;
+            }
+        } catch (Exception ignore) { }
+    }
+
+    // ---- the list -----------------------------------------------------------------------------------------------
+
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('table.tbl tbody tr')];"
+                + " return rows.map(tr => { const tds=[...tr.querySelectorAll('td')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
+    }
+
+    /** Types {@code code} into the list's own "Filter Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Filter Code']}) and returns the matching rows — more reliable than scanning
+     *  every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1000);
+        return existing();
+    }
+
+    public List<String[]> awaitExisting() {
+        List<String[]> rows = new ArrayList<>();
+        for (int i = 0; i < 80 && rows.isEmpty(); i++) { rows = existing(); if (rows.isEmpty()) page.waitForTimeout(250); }
+        return rows;
+    }
+
+    private static boolean taken(List<String[]> rows, String code, String desc) {
+        for (String[] r : rows) {
+            if (!code.isEmpty() && r[0].trim().equalsIgnoreCase(code.trim())) return true;
+            if (!desc.isEmpty() && r[1].trim().equalsIgnoreCase(desc.trim())) return true;
+        }
+        return false;
+    }
+
+    // ---- fill + submit -----------------------------------------------------------------------------------------
+
+    private boolean type(String id, String value, String what) {
+        Locator in = page.locator("#" + id);
+        try {
+            in.scrollIntoViewIfNeeded();
+            in.click(new Locator.ClickOptions().setTimeout(5000));
+            in.fill("", new Locator.FillOptions().setTimeout(5000));
+            in.pressSequentially(value, new Locator.PressSequentiallyOptions().setDelay(30));
+        } catch (Exception e) { problems.add("the " + what + " could not be typed"); return false; }
+        page.waitForTimeout(300);
+        String box = String.valueOf(page.evaluate("(i) => { const e=document.getElementById(i); return e? e.value : ''; }", id)).trim();
+        if (!value.equals(box)) problems.add("the " + what + " box shows \"" + box + "\" instead of \"" + value + "\"");
+        return ok();
+    }
+
+    /**
+     * Fill a unique Code + Description, retrying against {@code attempt}. The Code is a plain number,
+     * zero-padded to 3 digits, one above the largest 3-digit numeric code in use (the non-numeric test rows
+     * TEST/TEST001/1004 are ignored when computing the maximum).
+     */
+    public String fillCodeAndDescription(List<String[]> rows, int attempt) {
+        problems.clear();
+        String desc = "";
+        int seen = 0;
+        for (int round = 0; round < 50 && desc.isEmpty(); round++) {
+            for (String base : DESCRIPTIONS) {
+                String cand = round == 0 ? base : base + " (" + (round + 1) + ")";
+                if (taken(rows, "", cand)) continue;
+                if (seen++ < attempt) continue;
+                desc = cand;
+                break;
+            }
+        }
+        int maxNo = 0;
+        for (String[] r : rows) {
+            String c = r[0].trim();
+            if (c.length() == 3 && c.matches("\\d{3}")) maxNo = Math.max(maxNo, Integer.parseInt(c));
+        }
+        String code = "";
+        for (int n = maxNo + 1; n < 1000 && code.isEmpty(); n++) {
+            String cand = String.format("%03d", n);
+            if (taken(rows, cand, "")) continue;
+            code = cand;
+        }
+        lastCode = code;
+        lastDescription = desc;
+        boolean okCode = type("cm-code", code, "Code");
+        boolean okDesc = type("cm-desc", desc, "Description");
+        return "Code=" + (okCode ? code : "(failed)") + " | Description=" + (okDesc ? desc : "(failed)");
+    }
+
+    public String submitAndGetToast() {
+        problems.clear();
+        lastToast = "";
+        try {
+            page.locator("button[type=submit]:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && lastToast.isEmpty(); i++) {
+            lastToast = readToast();
+            if (lastToast.isEmpty()) page.waitForTimeout(250);
+        }
+        return lastToast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
         return r == null ? "" : r.toString();
     }
 
-    // ---- navigation ------------------------------------------------------
-
-    public boolean navigateViaMenu() {
-        try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        Object appCfg = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(!a) return false; a.id='__appCfgMenu'; return true; }");
-        if (Boolean.TRUE.equals(appCfg)) {
-            try { page.locator("#__appCfgMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("TherapyType.nav: Application Configuration click failed - " + e.getMessage()); }
-            waitForAngular(900);
-        }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/^\\s*admission\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null && !(x.getAttribute('href')||'').includes('#/')); if(a) a.click(); }");
-        waitForAngular(700);
-        // real-click the visible "Therapy Type" link (exact text) if present (capture its route)
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/^\\s*therapy\\s*type\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(!a) return ''; a.id='__therapyMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__therapyMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("TherapyType.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-            if (href.toString().contains("#/")) ROUTE = href.toString().substring(href.toString().indexOf("#/"));
-        }
-        // mine ANY anchor (even hidden) whose text is "Therapy Type" or href mentions therapy
-        if (ROUTE.isEmpty()) {
-            Object mined = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const a=[...document.querySelectorAll('a[href]')].find(x=>/^\\s*therapy\\s*type\\s*$/i.test(norm(x.textContent)) || /therapytype|therapy/i.test(x.getAttribute('href')||'')); return a ? (a.getAttribute('href')||'') : ''; }");
-            System.out.println("TherapyType.nav: mined href => " + mined);
-            if (mined != null && mined.toString().contains("#/")) ROUTE = mined.toString().substring(mined.toString().indexOf("#/"));
-        }
-        if (!onScreen() && !ROUTE.isEmpty()) {
-            System.out.println("TherapyType.nav: direct route " + ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
+    public boolean rejectedAsDuplicate() {
+        String t = lastToast.toLowerCase();
+        return t.contains("already") || t.contains("exist") || t.contains("duplicate");
     }
 
-    public boolean onScreen() {
-        return !ROUTE.isEmpty() && page.url().toLowerCase().contains(ROUTE.replace("#/", "").toLowerCase());
-    }
-
-    // ---- actions ---------------------------------------------------------
-
-    /** Real-click the <b>Add</b> button if the screen has one (some master screens gate the form behind Add). */
-    public boolean clickAddIfPresent() {
-        Object t = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__ttAdd'; return true; }");
-        if (!Boolean.TRUE.equals(t)) return false;
-        try { page.locator("#__ttAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("TherapyType.clickAddIfPresent: click failed - " + e.getMessage()); }
-        waitForAngular(1000);
-        return true;
-    }
-
-    /** Enter <b>Code</b> (unique) + <b>Therapy Type</b> (name), by label/ng-model (polls for the async form). Records
-     *  the discovered ng-models. {@code attempt} shifts BOTH values so a retry after an "already exists" toast
-     *  submits genuinely different details. Returns a summary. */
-    public String fillCodeAndType(int attempt) {
-        // Wall-clock digits (nanoTime ticks in 100 ns on Windows, so "% 1000000" repeats far too soon) shared by the Code AND the Description: the shared
-        // environment keeps every saved Therapy Type, so a bare pool name ("Physiotherapy") is used up for good - each run's description is
-        // the pool name + this run's digits and never repeats. A retry shifts the digits, so it submits genuinely different details.
-        String digits = String.format("%06d", ((System.currentTimeMillis() / 1000) + attempt * 7919L) % 1000000);
-        String code = "TT" + digits;
-        lastCode = code;
-        lastType = TYPES[attempt % TYPES.length] + " " + digits;
-        try {
-            page.waitForFunction("() => [...document.querySelectorAll('input[ng-model],textarea[ng-model]')].some(e=>e.offsetParent!==null && /code|commonmaster|therapy|name/i.test(e.getAttribute('ng-model')||''))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(10000));
-        } catch (Exception ignore) {
-            System.out.println("TherapyType inputs => " + page.evaluate("() => [...document.querySelectorAll('input,textarea,select')].filter(e=>e.offsetParent!==null).map(e=>e.tagName+' ng=\"'+(e.getAttribute('ng-model')||'')+'\"').join(' | ')"));
-        }
-        Object r = page.evaluate("(a) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const A=window.angular;"
-                + " const setNg=(ng,v)=>{ const e=document.querySelector(\"input[ng-model='\"+ng+\"'],textarea[ng-model='\"+ng+\"']\"); if(!e) return null; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return v; };"
-                + " const labelField=(labels)=>{ for(const label of labels){ const want=label.toLowerCase();"
-                + "   const lbls=[...document.querySelectorAll('label,.control-label,span,th,td,b')].filter(e=>e.offsetParent!==null && norm(e.textContent).replace(/\\*/g,'').trim().toLowerCase()===want);"
-                + "   for(const l of lbls){ const g=l.closest('.form-group,.row,.col-sm-6,.col-md-6,.col-sm-4,td,tr,div'); const f=g?g.querySelector('input:not([type=hidden]),textarea'):null; if(f&&f.offsetParent!==null) return f; } } return null; };"
-                + " const setInp=(e,v)=>{ if(!e) return '(no)'; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return v; };"
-                // try the shared commonmaster ng-models first, else by label
-                + " let cd=setNg('commonmaster.Code', a.code); let cn='commonmaster.Code'; if(cd===null){ const f=labelField(['Code','Therapy Type Code']); cd=setInp(f, a.code); cn=f?f.getAttribute('ng-model'):'-'; }"
-                + " let nm=setNg('commonmaster.Description', a.type); let nn='commonmaster.Description'; if(nm===null){ const f=labelField(['Therapy Type','TherapyType','Bed Type','Name','Description','Remark','Remarks']); nm=setInp(f, a.type); nn=f?f.getAttribute('ng-model'):'-'; }"
-                + " return 'Code='+cd+' | Type='+nm+' | codeNg='+cn+' | nameNg='+nn; }",
-                java.util.Map.of("code", code, "type", lastType));
-        String res = r == null ? "" : r.toString();
-        // capture the discovered ng-models for the pre-submit re-assert
-        java.util.regex.Matcher mc = java.util.regex.Pattern.compile("codeNg=([^|]+)").matcher(res);
-        java.util.regex.Matcher mn = java.util.regex.Pattern.compile("nameNg=([^|]+)").matcher(res);
-        if (mc.find()) codeNg = mc.group(1).trim();
-        if (mn.find()) nameNg = mn.group(1).trim();
-        waitForAngular(400);
-        return res;
-    }
-
-    /** Click <b>Submit</b> and return the toast. Re-asserts Code + Type right before Submit (guards the intermittent
-     *  "Please fill * mark fields!" race seen on these master screens). */
-    public String submitAndGetToast() {
-        if (!codeNg.isEmpty() && !codeNg.equals("-")) {
-            page.evaluate("(a) => { const A=window.angular; const set=(ng,v)=>{ if(!ng||ng==='-') return; const e=document.querySelector(\"input[ng-model='\"+ng+\"'],textarea[ng-model='\"+ng+\"']\"); if(!e) return; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); };"
-                    + " set(a.codeNg, a.code); set(a.nameNg, a.type); }",
-                    java.util.Map.of("codeNg", codeNg, "nameNg", nameNg, "code", lastCode, "type", lastType));
-            waitForAngular(300);
-        }
-        Object tagged = page.evaluate("() => { window.__ttToasts=[]; if(window.__ttObs) window.__ttObs.disconnect();"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__ttToasts.includes(t)) window.__ttToasts.push(t); }); };"
-                + " window.__ttObs=new MutationObserver(grab); window.__ttObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,input[type=submit]')].find(x=>/^\\s*submit\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__ttSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("submitAndGetToast: Submit button not found"); return ""; }
-        try { page.locator("#__ttSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("submitAndGetToast: Submit click failed - " + e.getMessage()); }
-        try {
-            page.waitForFunction("() => (window.__ttToasts||[]).some(a=>/therapy|master|saved|success|added|updated|please|select|enter|required|exist|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__ttToasts||[]).includes(t)) (window.__ttToasts=window.__ttToasts||[]).push(t); }); }");
-        }
-        Object r = page.evaluate("() => { const a=window.__ttToasts||[]; return a.find(x=>/therapy.*(saved|added)|master.*(saved|added)|added successfully|saved successfully|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+    public boolean saveSucceeded() {
+        String t = lastToast.toLowerCase();
+        return (t.contains("success") || t.contains("added")) && !rejectedAsDuplicate();
     }
 }

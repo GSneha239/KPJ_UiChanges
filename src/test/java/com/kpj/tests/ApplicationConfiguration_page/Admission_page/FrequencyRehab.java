@@ -3,21 +3,26 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named FrequencyRehab — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Admission &gt; <b>Frequency Rehab</b>.
+ * Application Configuration &gt; Admission &gt; <b>FrequencyRehab</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Frequency Rehab</b>.</li>
- *   <li>Enter <b>Code</b> + <b>Remark</b> → <b>Submit</b> → "Master Saved Successfully." toast.</li>
- *   <li>Change a record's <b>Status</b> to true → "Status updated successfully." toast.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Enter a new, unique <b>Code</b> + <b>Description</b> directly on the list page (there is no
+ *       separate Add form on this redesigned screen).</li>
+ *   <li>Click <b>Submit</b>; verify the success toast and that the row now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server rejects the pair as a duplicate, the next unused description is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL FREQUENCY REHAB entry into the master on every run; it stays (it can only be
+ * made inactive, which this test does not do).</p>
  */
 public class FrequencyRehab extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the Code / Remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public FrequencyRehab() { super("ApplicationConfig_Admission_FrequencyRehab"); }
 
@@ -31,62 +36,68 @@ public class FrequencyRehab extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Admission - Frequency Rehab", "Application Configuration > Admission > Frequency Rehab",
-                "Add a Frequency Rehab: enter Code + Remark, Submit; then change a record's Status to true.");
+        meta("Application Configuration - Admission - FrequencyRehab", "Application Configuration > Admission > FrequencyRehab",
+                "Read the existing frequency rehab entries; enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL ENTRY.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.FrequencyRehab fr =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.FrequencyRehab(page);
 
-        // 1) Navigate
-        fr.navigateViaMenu();
-        boolean onScreen = fr.onScreen();
-        step(page, "Open Frequency Rehab screen", "Click Application Configuration -> Frequency Rehab",
-                "The Frequency Rehab screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = fr.navigateViaMenu();
+        step(page, "Open FrequencyRehab screen", "Click Application Configuration -> Admission -> FrequencyRehab", "The FrequencyRehab screen is shown",
+                on ? "Opened " + fr.currentScreen() : "Did NOT reach the screen (" + fr.currentScreen() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — FrequencyRehab not reached"); return; }
 
-        fr.clickAddIfPresent();
+        List<String[]> rows = fr.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the entries already in the table", "Read the FrequencyRehab table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " entry(ies) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing entries could not be read"); return; }
 
-        // 2) + 3) Enter Code + Remark, Submit — retry with fresh details on "already exists".
-        String fill = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = fr.fillCodeAndRemark(attempt);
-            used++;
+        String toast = "";
+        boolean ok = false;
+        String fill = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            fill = fr.fillCodeAndDescription(rows, attempt);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    fr.ok() ? fill : "Problem — " + fr.problems, fr.ok() ? "PASS" : "FAIL");
+            if (!fr.ok()) { if (attempt != 0) step(page, "Enter Code + Description (retry)", "Enter the Code + Description", "Both fields are accepted", "Problem — " + fr.problems, "FAIL"); addSummary("Result", "FAILED — " + fr.problems); return; }
+
             toast = fr.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("FrequencyRehab: attempt " + used + " (" + fill + ") already exists — changing the details");
+            ok = fr.ok() && fr.saveSucceeded();
+            if (!ok && fr.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
+        }
+        step(page, "Click Submit", "Click Submit", "The entry is submitted", fr.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + fr.problems,
+                fr.problems.isEmpty() ? "PASS" : "FAIL");
+
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : fr.searchByCode(fr.lastCode)) if (r[0].equalsIgnoreCase(fr.lastCode) && r[1].equalsIgnoreCase(fr.lastDescription)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
 
-        boolean fillOk = fill != null && fill.contains("Code=FR") && !fill.contains("Remark=(no") && !fill.contains("Remark=null");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code + Remark", "Enter the Code and Remark", "Code and Remark are entered",
-                fillActual, fillOk ? "PASS" : "FAIL");
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        String actual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "")
-                + (toast == null || toast.isEmpty() ? "No toast appeared" : (ok ? toast : "Save failed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
-                "'Master Saved Successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        // 4) Change status to true -> "Status updated successfully."
-        String statusToast = fr.changeStatusToTrue();
-        boolean statusOk = statusToast != null && (statusToast.toLowerCase().contains("status")
-                || statusToast.toLowerCase().contains("updated") || statusToast.toLowerCase().contains("success"));
-        step(page, "Change status to true & toast", "Tick a record's Status checkbox in the grid (change to true)",
-                "'Status updated successfully.' toast",
-                statusToast == null || statusToast.isEmpty() ? "No status toast appeared" : statusToast, statusOk ? "PASS" : "FAIL");
-
-        addSummary("Frequency Rehab Code", fr.lastCode);
-        addSummary("Remark", fr.lastRemark);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", (ok ? toast : "not saved") + " | " + (statusOk ? statusToast : "status not updated"));
+        addSummary("Existing entries before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", fr.lastCode + " / " + fr.lastDescription);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

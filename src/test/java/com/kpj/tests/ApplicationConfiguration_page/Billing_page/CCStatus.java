@@ -3,23 +3,24 @@ package com.kpj.tests.ApplicationConfiguration_page.Billing_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named CCStatus — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>CC Status</b>.
+ * Application Configuration &gt; Billing &gt; <b>CC Status</b> (menu label "Credit Admin Status"; on-screen
+ * heading "CC Status list").
  *
  * <ol>
- *   <li>Open <b>Application Configuration</b> → <b>Billing</b> → <b>CC Status</b> (clicking <b>Add</b> first
- *       if the screen has one — a no-op on inline-add screens).</li>
- *   <li>Enter <b>Code*</b> and <b>Remark*</b>.</li>
- *   <li>Click <b>Submit</b>; wait for the success toast. If the toast says the code/remark already exists,
- *       change the details and Submit again.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Select Form Name = "Credit Admin Status"; enter a new, unique <b>Code</b> + <b>Description</b>
+ *       directly on the list page (there is no separate Add form on this redesigned screen).</li>
+ *   <li>Click <b>Submit</b>; verify the success toast and that the row now appears in the list.</li>
  * </ol>
+ *
+ * <p>This test SAVES A REAL CC STATUS into the master on every run.</p>
  */
 public class CCStatus extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public CCStatus() { super("ApplicationConfig_Billing_CCStatus"); }
 
@@ -33,82 +34,72 @@ public class CCStatus extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - CC Status",
-                "Application Configuration > Billing > CC Status",
-                "Add a CC Status: enter Code + Remark, Submit; wait for the success toast. "
-                        + "On 'already exists', change the details and Submit again.");
+        meta("Application Configuration - Billing - CC Status", "Application Configuration > Billing > CC Status",
+                "Read the existing CC statuses; select Form Name, enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL CC STATUS.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-        com.kpj.pages.ApplicationConfiguration_page.Billing_page.CCStatus ccs =
+        com.kpj.pages.ApplicationConfiguration_page.Billing_page.CCStatus cc =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.CCStatus(page);
 
-        // 1) Navigate — if the app serves a different screen, FAIL and say so plainly.
-        boolean on = ccs.navigateViaMenu();
-        String landed = ccs.currentScreen();
-        step(page, "Open CC Status screen", "Application Configuration -> Billing -> CC Status",
-                "The CC Status screen is shown",
-                on ? "Opened " + landed
-                   : "WRONG PAGE - expected CC Status but the app opened: " + landed + "\n" + ccs.describeForm(),
-                on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED - wrong page opened: " + landed); return; }
+        boolean on = cc.navigateViaMenu();
+        step(page, "Open CC Status screen", "Click Application Configuration -> Billing -> CC Status", "The CC Status screen is shown",
+                on ? "Opened " + cc.currentScreen() : "Did NOT reach the screen (" + cc.currentScreen() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — CC Status not reached"); return; }
 
-        // 2) Add, if this screen has one (inline-add screens already show the form).
-        String addHow = ccs.clickAddIfPresent();
-        step(page, "Open the add form", "Click Add if the screen has one", "The Code / Remark form is available",
-                addHow, addHow.startsWith("no Add button") ? "FAIL" : "PASS");
+        List<String[]> rows = cc.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the CC statuses already in the table", "Read the CC Status table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " CC status(es) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing CC statuses could not be read"); return; }
 
-        // 3) + 4) Code / Remark, Submit — retry with different details on "already exists".
-        String details = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        byte[] filledPng = null;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            details = ccs.fillDetails(attempt);
-            used++;
-            // Screenshot the FILLED form here — before Submit, which can clear the form or show a toast that
-            // would otherwise be what this step's screenshot ends up showing instead of the entered values.
-            try { filledPng = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(8000)); }
-            catch (Exception e) { System.out.println("CCStatus: filled-form screenshot failed - " + e.getMessage()); }
-            toast = ccs.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;   // saved, or a different (non-retryable) message
-            System.out.println("CCStatus: attempt " + used + " (" + details + ") already exists — changing the details");
+        boolean formOk = cc.selectFormName();
+        step(page, "Select Form Name", "Open the Form Name dropdown and pick \"Credit Admin Status\"", "\"Credit Admin Status\" is selected",
+                formOk ? "Form Name set to Credit Admin Status" : "Problem — " + cc.problems, formOk ? "PASS" : "FAIL");
+        if (!formOk) { addSummary("Result", "FAILED — " + cc.problems); return; }
+
+        String toast = "";
+        boolean ok = false;
+        String fill = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            fill = cc.fillCodeAndDescription(rows, attempt);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    cc.ok() ? fill : "Problem — " + cc.problems, cc.ok() ? "PASS" : "FAIL");
+            if (!cc.ok()) { if (attempt != 0) step(page, "Enter Code + Description (retry)", "Enter the Code + Description", "Both fields are accepted", "Problem — " + cc.problems, "FAIL"); addSummary("Result", "FAILED — " + cc.problems); return; }
+
+            toast = cc.submitAndGetToast();
+            ok = cc.ok() && cc.saveSucceeded();
+            if (!ok && cc.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
         }
+        step(page, "Click Submit", "Click Submit", "The CC status is submitted", cc.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + cc.problems,
+                cc.problems.isEmpty() ? "PASS" : "FAIL");
 
-        boolean detOk = details.contains("Code=CS") && !details.contains("(no field)");
-        String detActual = details + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        if (filledPng != null && filledPng.length > 0) {
-            step(filledPng, "Enter Code and Remark", "Enter Code* (unique) and Remark*",
-                    "Code and Remark are entered", detActual, detOk ? "PASS" : "FAIL");
-        } else {
-            step(page, "Enter Code and Remark", "Enter Code* (unique) and Remark*",
-                    "Code and Remark are entered", detActual, detOk ? "PASS" : "FAIL");
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : cc.searchByCode(cc.lastCode)) if (r[0].equalsIgnoreCase(cc.lastCode) && r[1].equalsIgnoreCase(cc.lastDescription)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared\n" + ccs.describeForm()
-                : (ok ? toast
-                      : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                : "Submit not confirmed - server returned: \"" + toast + "\"\nHTTP: " + ccs.lastSaveHttp));
-        String stepActual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "") + actual;
-        if (ccs.toastPng != null && ccs.toastPng.length > 0) {
-            step(ccs.toastPng, "Click Submit & success toast",
-                    "Click Submit; on 'already exists' change the details and Submit again",
-                    "A '... saved successfully' success toast is shown", stepActual, ok ? "PASS" : "FAIL");
-        } else {
-            step(page, "Click Submit & success toast",
-                    "Click Submit; on 'already exists' change the details and Submit again",
-                    "A '... saved successfully' success toast is shown", stepActual, ok ? "PASS" : "FAIL");
-        }
-
-        addSummary("CC Status Code", ccs.lastCode);
-        addSummary("Remark", ccs.lastRemark);
-        addSummary("Field models", ccs.lastCodeModel + " / " + ccs.lastRemarkModel);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : (toast == null || toast.isEmpty() ? "Not confirmed" : toast));
+        addSummary("Existing CC statuses before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", cc.lastCode + " / " + cc.lastDescription);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

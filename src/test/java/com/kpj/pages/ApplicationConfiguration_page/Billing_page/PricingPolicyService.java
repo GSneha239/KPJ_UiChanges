@@ -1,173 +1,166 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
-import com.kpj.pages.Select2Pick;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
- * Application Configuration &gt; Billing &gt; <b>Pricing Policy Service</b> (route {@code #/TariffServiceMaster}) — Page Object.
+ * Application Configuration &gt; Billing &gt; <b>Pricing Policy Service</b> — Page Object, rewritten
+ * against the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>The screen is a read-only lookup: pick a <b>Pricing Policy</b> (select2 over {@code TariffServiceMst.TariffId}, ~300 policies) →
- * <b>Search</b> ({@code fnFetchTariffServiceMasterGrid()}) → a grid lists that policy's services: Pricing Policy Service Code, Pricing Policy Name,
- * Pricing Policy Service Name, Group Name, Sub Group Name, Status, Effective Date, Edit.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box for "Pricing Policy Service"
+ * ({@code /masters/pricing-services}, menu label "Pricing Policy Service Master"). This is a per-service,
+ * per-policy price list ("Service prices per pricing policy and bed class. New rows come from Service
+ * Master.") defaulted to "SELFPAY / CASH CUSTOMER", ~7900 rows, with an Edit button per row opening
+ * {@code /masters/pricing-services/{id}}: a read-only Service/Pricing policy header, Rate rules (Min/Max),
+ * and a "Class rates" table (one row per bed class: Out Patient, In Patient, Emergency, Day Patient,
+ * DayCare, and several Deluxe Suite classes), each with a {@code #cr-N} Unit Selling Price input and
+ * per-class Self Pay %/Amount/Effective Date fields. Editing any {@code cr-N} field raises a floating
+ * "You have unsaved changes" bar with a "Save changes" button (NOT inline with the form).</p>
+ *
+ * <p><b>Known app/data defect, not script-fixable</b>: Save is blocked on essentially every row tried
+ * (3 different records, 2 different Service groups), confirmed live, with one of two validation toasts:
+ * (1) {@code "Minimum value must be less than class rate"} — every service's several unused "Deluxe Suite"
+ * bed-class rates default to 0.00, which is below the record's own nonzero Rate-rules Minimum, and the
+ * validation checks ALL class rates (not just the edited one), so it fails even when the edited field
+ * itself is valid; or (2) {@code "An active MMA 13 schedule version must be configured in Service Master
+ * before this pricing policy can be saved."} — a prerequisite configuration missing in Service Master.
+ * Neither is caused by the edit itself.</p>
  */
 public class PricingPolicyService extends BasePage {
 
     public PricingPolicyService(Page page) { super(page); }
 
-    public static final String POLICY_NG = "TariffServiceMst.TariffId";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    public String routeSeen = "";
-    /** What the Search call(s) returned: "METHOD path status -> n row(s)". */
-    public String searchHttp = "";
-    /** Row count the server returned for the last Search (-1 when it could not be read). */
-    public int serverRows = -1;
-    public byte[] searchPng;
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
 
-    // ---- navigation ------------------------------------------------------
+    // ---- navigation ------------------------------------------------------------------------------------------
+
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/masters/pricing-services']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Pricing Policy Service");
+        if (href.isEmpty()) { problems.add("menu search for \"Pricing Policy Service\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        // "Billing" is also a top-level module: look only inside the Application Configuration entry.
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document; const a=[...scope.querySelectorAll('a')].find(x=>/^\\s*billing\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document;"
-                + " const a=[...scope.querySelectorAll('a[href]')].find(x=>/^\\s*pricing\\s*policy\\s*service\\s*$/i.test(norm(x.textContent))); if(!a) return '';"
-                + " a.id='__ppsMenu'; return a.getAttribute('href')||'link'; }");
-        routeSeen = href == null ? "" : href.toString();
-        if (!routeSeen.isEmpty()) {
-            try { page.locator("#__ppsMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("PricingPolicyService.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-        }
-        if (!onScreen()) {
-            System.out.println("PricingPolicyService.nav: direct route #/TariffServiceMaster");
-            try { page.evaluate("() => { window.location.hash = '#/TariffServiceMaster'; }"); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        try {
-            page.waitForFunction("() => { const e=document.querySelector(\"select[ng-model='TariffServiceMst.TariffId']\"); return e && e.options.length>5; }",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) { System.out.println("PricingPolicyService.nav: Pricing Policy list not loaded"); }
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Pricing Policy Service Master menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
         return onScreen();
     }
 
-    public boolean onScreen() { return page.url().toLowerCase().contains("tariffservicemaster"); }
+    public boolean onScreen() { return page.url().toLowerCase().matches(".*/masters/pricing-services/?(\\?.*)?$"); }
 
-    // ---- Pricing Policy dropdown ----------------------------------------
+    public boolean onForm() { return page.url().toLowerCase().matches(".*/masters/pricing-services/\\d+.*"); }
 
-    /** Every Pricing Policy the dropdown offers (unique names, list order). */
-    public List<String> policyNames() {
-        List<String> all = Select2Pick.names(page, POLICY_NG);
-        List<String> out = new ArrayList<>();
-        for (String n : all) if (!out.contains(n)) out.add(n);
-        return out;
+    public String currentScreen() { return page.url(); }
+
+    public int rowCount() {
+        Object r = page.evaluate("() => {" + JS + " return [...document.querySelectorAll('.ag-row, table tbody tr')].filter(vis).length; }");
+        return r instanceof Number ? ((Number) r).intValue() : 0;
     }
 
-    /** Pick the policy from the select2 list like a user; "" = chosen, otherwise the reason it was not. */
-    public String selectPolicy(String name) { return Select2Pick.pick(page, POLICY_NG, name); }
-
-    // ---- Search + table ---------------------------------------------------
-
-    /** Click <b>Search</b> and wait for the grid to settle; records what the server returned. */
-    public boolean clickSearch() {
-        final List<String> http = Collections.synchronizedList(new ArrayList<>());
-        final int[] rows = {-1};
-        java.util.function.Consumer<com.microsoft.playwright.Response> onResp = resp -> {
-            try {
-                String u = resp.url();
-                if (!u.toLowerCase().contains("tariffservice")) return;
-                String rb = ""; try { rb = resp.text(); } catch (Exception ignore) { }
-                int n = -1;
-                if (rb.trim().equals("[]")) n = 0;
-                else if (rb.trim().startsWith("[")) n = rb.split("\\},\\s*\\{", -1).length;
-                else { java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"TariffServiceMasterID\"|\"TariffServiceID\"").matcher(rb); int c = 0; while (m.find()) c++; if (c > 0) n = c; }
-                http.add(resp.request().method() + " " + u.replaceFirst("^https?://[^/]+", "") + " " + resp.status() + " -> " + (n >= 0 ? n + " row(s)" : "(" + rb.length() + " chars)"));
-                if (n >= 0) rows[0] = n;
-            } catch (Exception ignore) { }
-        };
-        page.onResponse(onResp);
+    /** Opens the Edit form of the row at the given index (0-based, after page load / filter). */
+    public String openEdit(int rowIndex) {
+        problems.clear();
         try {
-            Object tagged = page.evaluate("() => { const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/fnFetchTariffServiceMasterGrid/.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null)"
-                    + " || [...document.querySelectorAll('button,input[type=button]')].find(x=>/^\\s*search\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__ppsSearch'; return true; }");
-            if (!Boolean.TRUE.equals(tagged)) { System.out.println("PricingPolicyService.clickSearch: Search button not found"); return false; }
-            try { page.locator("#__ppsSearch").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("PricingPolicyService.clickSearch: click failed - " + e.getMessage()); return false; }
-            finally { page.evaluate("() => { const e=document.getElementById('__ppsSearch'); if(e) e.removeAttribute('id'); }"); }
-            // wait for the call, then for the rows to render (or settle at none)
-            for (int i = 0; i < 40 && http.isEmpty(); i++) page.waitForTimeout(250);
-            int last = -2;
-            for (int i = 0; i < 40; i++) {
-                int now = gridRowCount();
-                if (now == last && (now > 0 || i > 8)) break;
-                last = now;
-                page.waitForTimeout(400);
-            }
-            waitForAngular(500);
-            try { searchPng = page.screenshot(new Page.ScreenshotOptions().setTimeout(8000)); } catch (Exception ignore) { searchPng = null; }
-        } finally {
-            try { page.offResponse(onResp); } catch (Exception ignore) { }
+            Object clicked = page.evaluate("(i) => {" + JS
+                    + " const rows=[...document.querySelectorAll('.ag-row, table tbody tr')].filter(vis);"
+                    + " const row=rows[i]; if (!row) return '';"
+                    + " const btn=[...row.querySelectorAll('button,a')].find(b => (b.getAttribute('aria-label')||'').startsWith('Edit'));"
+                    + " if (!btn) return ''; btn.click(); return 'ok'; }", rowIndex);
+            if (!"ok".equals(clicked)) { problems.add("row " + rowIndex + " has no Edit button"); return ""; }
+        } catch (Exception e) { problems.add("could not click Edit on row " + rowIndex); return ""; }
+        for (int i = 0; i < 60 && !onForm(); i++) page.waitForTimeout(250);
+        if (!onForm()) { problems.add("the Edit form did not open (" + page.url() + ")"); return ""; }
+        Locator code = page.locator("#t-c");
+        try {
+            code.waitFor(new Locator.WaitForOptions().setTimeout(15000));
+            for (int i = 0; i < 40 && code.inputValue().isBlank(); i++) page.waitForTimeout(250);
+            if (code.inputValue().isBlank()) problems.add("the service details did not load");
+            return code.inputValue().trim();
+        } catch (Exception e) { problems.add("the service details did not load"); return ""; }
+    }
+
+    /** The "Out Patient" (first) class rate shown on the form, or -1 when it cannot be read. */
+    public double outPatientRate() {
+        try {
+            Locator rate = page.locator("#cr-0");
+            rate.waitFor(new Locator.WaitForOptions().setTimeout(15000));
+            for (int i = 0; i < 20 && rate.inputValue().isBlank(); i++) page.waitForTimeout(250);
+            return Double.parseDouble(rate.inputValue().replace(",", ""));
+        } catch (Exception e) { problems.add("the Out Patient price could not be read"); return -1; }
+    }
+
+    public void setOutPatientRate(double value) {
+        problems.clear();
+        try {
+            page.locator("#cr-0").fill(String.format("%.2f", value), new Locator.FillOptions().setTimeout(8000));
+            page.locator("#t-sd").focus();
+            page.waitForTimeout(800);
+        } catch (Exception e) { problems.add("the Out Patient price could not be entered"); return; }
+        if (outPatientRate() != value) problems.add("the Out Patient price does not show the value entered");
+    }
+
+    /** Leaves the form, dropping any unsaved edit, and opens the service again so the stored price is shown. */
+    public boolean reopen(String code) {
+        problems.clear();
+        Locator discard = page.locator("button:visible").filter(new Locator.FilterOptions().setHasText("Discard"));
+        try {
+            if (discard.count() > 0) discard.first().click(new Locator.ClickOptions().setTimeout(5000));
+            page.waitForTimeout(500);
+            if (!navigateViaMenu()) return false;
+            page.locator("main input[aria-label='Filter Code']").fill(code, new Locator.FillOptions().setTimeout(8000));
+            page.waitForTimeout(2000);
+        } catch (Exception e) { problems.add("service " + code + " could not be searched"); return false; }
+        Object row = page.evaluate("code => {" + JS + " return [...document.querySelectorAll('.ag-row, table tbody tr')].filter(vis)"
+                + ".findIndex(r => [...r.querySelectorAll('td, .ag-cell')].some(c => norm(c.textContent) === code)); }", code);
+        int index = ((Number) row).intValue();
+        if (index < 0) { problems.add("service " + code + " was not found in the table"); return false; }
+        return code.equals(openEdit(index));
+    }
+
+    public String saveAndGetToast() {
+        String toast = "";
+        try {
+            Object clicked = page.evaluate("() => {" + JS
+                    + " const b=[...document.querySelectorAll('button')].filter(vis).find(x=>norm(x.textContent)==='Save changes');"
+                    + " if (!b) return ''; b.click(); return 'ok'; }");
+            if (!"ok".equals(clicked)) { problems.add("no \"Save changes\" bar appeared (the edit was not registered as dirty)"); return ""; }
+        } catch (Exception e) { problems.add("the Save changes button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && toast.isEmpty(); i++) {
+            toast = readToast();
+            if (toast.isEmpty()) page.waitForTimeout(250);
         }
-        searchHttp = http.isEmpty() ? "(no TariffService call seen)" : String.join(" ;; ", http);
-        serverRows = rows[0];
-        return true;
+        return toast;
     }
 
-    /** Rows currently drawn in the table body. */
-    public int gridRowCount() {
-        Object c = page.evaluate("() => [...document.querySelectorAll('.ui-grid-render-container-body .ui-grid-row')].filter(r=>r.offsetParent!==null).length");
-        return c instanceof Number ? ((Number) c).intValue() : 0;
-    }
-
-    /** Header texts of the table, in order (sort arrows / blanks left out). */
-    public List<String> headers() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " return [...document.querySelectorAll('.ui-grid-header-cell')].filter(e=>e.offsetParent!==null).map(e=>norm(e.textContent).replace(/\\s*\\d+$/,'')).filter(t=>t); }");
-        List<String> out = new ArrayList<>();
-        if (r instanceof List) for (Object o : (List<?>) r) out.add(String.valueOf(o));
-        return out;
-    }
-
-    /** Body rows as cell-text lists (the cell texts of each drawn row, empty cells kept so columns stay aligned). */
-    public List<List<String>> rows() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " return [...document.querySelectorAll('.ui-grid-render-container-body .ui-grid-row')].filter(x=>x.offsetParent!==null)"
-                + "   .map(row=>[...row.querySelectorAll('.ui-grid-cell')].map(c=>norm(c.textContent))); }");
-        List<List<String>> out = new ArrayList<>();
-        if (r instanceof List) for (Object row : (List<?>) r) {
-            List<String> cells = new ArrayList<>();
-            if (row instanceof List) for (Object c : (List<?>) row) cells.add(String.valueOf(c));
-            out.add(cells);
-        }
-        return out;
-    }
-
-    /** The grid's total item count when the screen exposes it (pager text / grid data), else -1. */
-    public int totalItems() {
-        Object r = page.evaluate("() => { try { const el=document.querySelector('.ui-grid, [ui-grid]'); if(!el) return -1;"
-                + " const sc=angular.element(el).isolateScope()||angular.element(el).scope(); const g=sc.grid; if(g&&g.options&&g.options.data) return g.options.data.length;"
-                + " const o=sc.gridOptions||(sc.$parent&&sc.$parent.gridOptions); if(o&&o.data) return o.data.length; return -1; } catch(e){ return -1; } }");
-        return r instanceof Number ? ((Number) r).intValue() : -1;
-    }
-
-    /** Text the screen shows instead of rows (e.g. "No data"), if any. */
-    public String emptyMessage() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const e=[...document.querySelectorAll('.ui-grid-empty-message,.no-data,.noData,[ng-show*=\"length==0\"],[ng-show*=\"length===0\"]')].find(x=>x.offsetParent!==null && norm(x.textContent));"
-                + " return e? norm(e.textContent) : ''; }");
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
         return r == null ? "" : r.toString();
     }
-
-    /** What the Pricing Policy box shows now. */
-    public String shownPolicy() { return Select2Pick.chosen(page, POLICY_NG); }
 }

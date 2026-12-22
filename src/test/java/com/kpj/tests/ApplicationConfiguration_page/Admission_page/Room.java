@@ -70,7 +70,7 @@ public class Room extends DevHisBase {
             used++;
             if (attempt == 0) {
                 rt = room.selectRoomType();
-                rtOk = rt != null && !rt.startsWith("(");
+                rtOk = rt != null && !rt.isEmpty();
                 amenity = room.selectAmenity();
                 amOk = amenity != null && !amenity.isEmpty();
             }
@@ -101,9 +101,24 @@ public class Room extends DevHisBase {
         step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
                 "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
 
+        // 7) Verify the saved room now appears in the list table.
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : room.searchByCode(room.lastCode)) if (r[0].equalsIgnoreCase(room.lastCode) && r[1].equalsIgnoreCase(room.lastRemark)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Remark appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
+
         addSummary("Room Code", room.lastCode);
         addSummary("Remark", room.lastRemark);
         addSummary("Attempts", String.valueOf(used));
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
         addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }

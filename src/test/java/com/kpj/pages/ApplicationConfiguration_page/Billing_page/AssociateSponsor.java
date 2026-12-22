@@ -1,222 +1,169 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Billing &gt; <b>Associate Sponsor</b> — configuration screen Page Object.
+ * Application Configuration &gt; Billing &gt; <b>Associate Sponsor</b> — Page Object, rewritten against the
+ * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Billing</b> (submenu) → <b>Associate Sponsor</b> (route
- * {@code #/associatereceivableMaster}) → <b>Add</b> ({@code #/add-associatereceivable}) → select
- * <b>Location</b>, <b>Pricing Policy</b>, <b>Payor</b>, <b>Associate Sponsor</b> → <b>Submit</b> → toast.</p>
- *
- * <p>The four fields are a CASCADE of {@code <select>}s (each loads after its parent):
- * Location {@code associatereceivable.Locationid} → Pricing Policy {@code associatereceivable.Tariffid} →
- * Payor {@code associatereceivable.Receivableid} → Associate Sponsor {@code associatereceivable.ReceivableAssociateid}.
- * If Submit reports the combination already exists, pick a DIFFERENT Pricing Policy (next Tariff option) and
- * Submit again — {@link #fillCascade(int)} takes the 1-based Tariff ordinal for that retry.</p>
+ * <p>Confirmed live: in this UI the screen is titled "Associate Receivable" and reached via the sidebar's
+ * own "Search menu" box for "Associate" ({@code /billing/associate-receivables}). The Add form
+ * ({@code /billing/associate-receivables/new}) has FOUR cascading PrimeNG {@code p-select} dropdowns, in
+ * document order: <b>Location</b> (1 option, confirmed live), <b>Pricing Policy</b> (required; ~188
+ * options), <b>Payor</b> (required; filtered by Pricing Policy), <b>Associate Sponsor</b> (required;
+ * filtered by Payor). A successful save shows the toast "Associate Sponsor Saved Successfully" and returns
+ * to the list. The list itself renders as an <b>ag-Grid</b> (not a {@code table.tbl}) with columns Location
+ * Name, Sponsor Name (Payor), Associate Sponsor Name, Pricing Policy Name, Status — confirmed live with 4
+ * existing rows, no rows-per-page control (ag-Grid shows all rows without an explicit page size).</p>
  */
 public class AssociateSponsor extends BasePage {
 
     public AssociateSponsor(Page page) { super(page); }
 
-    public static String LIST_ROUTE = "#/associatereceivableMaster";
-    public static String ADD_ROUTE = "#/add-associatereceivable";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    // Values chosen in the last fillCascade — used to locate the new row in the list after saving.
-    public String lastLocation = "", lastPricingPolicy = "", lastPayor = "", lastAssociate = "";
+    public String lastLocation = "", lastPricingPolicy = "", lastPayor = "", lastAssociate = "", lastToast = "";
 
-    // ---- navigation ------------------------------------------------------
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    // dropdown-trigger indices, in the confirmed-live document order
+    private static final int DD_LOCATION = 0, DD_PRICING_POLICY = 1, DD_PAYOR = 2, DD_ASSOCIATE = 3;
+
+    // ---- navigation ------------------------------------------------------------------------------------------
+
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/associate-receivables']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Associate");
+        if (href.isEmpty()) { problems.add("menu search for \"Associate\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        // Billing (submenu parent) → expand
-        // "Billing" is ALSO a top-level module in the sidebar, listed before Application Configuration: an unscoped lookup clicks
-        // that one, which collapses the Application Configuration menu again. Look only inside the Application Configuration entry.
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document;"
-                + " const a=[...scope.querySelectorAll('a')].find(x=>/^\\s*billing\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        // Associate Sponsor child link
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a[href]')].find(x=>/associate\\s*sponsor/i.test(norm(x.textContent)) || /associatereceivable/i.test(x.getAttribute('href')||'')); if(!a) return ''; a.id='__assocMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__assocMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("AssociateSponsor.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-        }
-        if (!onScreen()) {
-            System.out.println("AssociateSponsor.nav: direct route " + LIST_ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Associate Sponsor menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        return onScreen();
     }
 
-    public boolean onScreen() {
-        return page.url().toLowerCase().contains("associatereceivable");
-    }
+    public boolean onScreen() { return page.url().toLowerCase().matches(".*/billing/associate-receivables/?(\\?.*)?$"); }
 
-    // ---- actions ---------------------------------------------------------
+    public boolean onForm() { return page.url().toLowerCase().contains("/billing/associate-receivables/new"); }
 
-    /**
-     * The combinations the list ({@code #/associatereceivableMaster}) already holds, as upper-case "policy | payor | associate" keys — read from the grid's own data
-     * once it has loaded. The shared environment keeps every saved row for good, so a run has to know which combinations are taken before it picks one.
-     */
-    @SuppressWarnings("unchecked")
-    public java.util.Set<String> existingCombinations() {
-        try {
-            page.waitForFunction("() => { const g=document.querySelector('[ui-grid]'); if(!g) return false; try{ const d=angular.element(g).scope().$eval(g.getAttribute('ui-grid')+'.data')||[]; return d.length>0; }catch(e){ return false; } }",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { System.out.println("AssociateSponsor.existingCombinations: the list did not load"); }
-        Object r = page.evaluate("() => { const up=s=>(s||'').replace(/\\s+/g,' ').trim().toUpperCase(); const g=document.querySelector('[ui-grid]'); if(!g) return [];"
-                + " let d=[]; try{ d=angular.element(g).scope().$eval(g.getAttribute('ui-grid')+'.data')||[]; }catch(e){}"
-                + " return d.map(x=>up(x.tariffname)+' | '+up(x.receivablename)+' | '+up(x.associatereceivablename)); }");
-        java.util.Set<String> out = new java.util.LinkedHashSet<>();
-        if (r instanceof java.util.List) for (Object o : (java.util.List<Object>) r) out.add(String.valueOf(o));
+    // ---- the list (ag-Grid — no table.tbl here) ------------------------------------------------------------
+
+    /** No rows-per-page control was found on this ag-Grid list; kept as a no-op for parity with other screens. */
+    public void setRowsPerPageMax() { }
+
+    /** Every associate sponsor as {payor, associate, pricingPolicy}; columns are Location, Sponsor (Payor),
+     *  Associate Sponsor, Pricing Policy, Status. */
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('.ag-row')];"
+                + " return rows.map(row => { const tds=[...row.querySelectorAll('.ag-cell')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'', tds[3]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1)), String.valueOf(c.get(2))}); }
         return out;
     }
 
-    /** How many real (non "-Select-") options the Payor and the Associate Sponsor lists hold right now: {payors, associates}. */
-    public int[] cascadeCounts() {
-        Object r = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const n=ng=>{ const e=document.querySelector(\"select[ng-model='\"+ng+\"']\"); return e ? [...e.options].filter(o=>o.value && !/^-*\\s*select/i.test(norm(o.textContent))).length : 0; };"
-                + " return [n('associatereceivable.Receivableid'), n('associatereceivable.ReceivableAssociateid')]; }");
-        int[] out = {0, 0};
-        if (r instanceof java.util.List && ((java.util.List<?>) r).size() == 2) {
-            out[0] = ((Number) ((java.util.List<?>) r).get(0)).intValue();
-            out[1] = ((Number) ((java.util.List<?>) r).get(1)).intValue();
-        }
-        return out;
+    /** Types {@code text} into the list's own global filter box (confirmed live:
+     *  {@code input[aria-label='Filter associate sponsors']} — this screen has no per-column filter) and
+     *  returns the matching rows — more reliable than scanning every page for a just-saved row. */
+    public List<String[]> searchByText(String text) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter associate sponsors']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(text, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1200);
+        return existing();
     }
 
-    /** The key {@link #existingCombinations()} uses for the combination chosen by the last {@link #fillCascade}. */
-    public String lastCombinationKey() {
-        return (lastPricingPolicy + " | " + lastPayor + " | " + lastAssociate).replaceAll("\\s+", " ").trim().toUpperCase();
-    }
+    // ---- Add ---------------------------------------------------------------------------------------------
 
-    /** Real-click the <b>Add</b> button (polls). Lands on {@code #/add-associatereceivable}. */
     public boolean clickAdd() {
-        boolean tagged = false;
-        for (int i = 0; i < 15 && !tagged; i++) {
-            tagged = Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__assocAdd'; return true; }"));
-            if (!tagged) page.waitForTimeout(500);
-        }
-        if (!tagged) { System.out.println("AssociateSponsor.clickAdd: Add button not found"); return false; }
-        try { page.locator("#__assocAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("AssociateSponsor.clickAdd: click failed - " + e.getMessage()); }
+        problems.clear();
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('select')].some(e=>e.offsetParent!==null && (e.getAttribute('ng-model')||'')==='associatereceivable.Locationid')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { System.out.println("AssociateSponsor.clickAdd: add form not ready"); }
-        waitForAngular(800);
-        return true;
+            page.locator("button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Add button could not be clicked"); return false; }
+        for (int i = 0; i < 80 && !onForm(); i++) page.waitForTimeout(250);
+        if (!onForm()) problems.add("the Associate Sponsor form did not open (" + page.url() + ")");
+        return ok();
     }
 
-    /** How many real (non "-Select-") Pricing Policy (Tariff) options exist after a Location is chosen. */
-    public int tariffOptionCount() {
-        // ensure a Location is picked first (Tariff loads after)
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const A=window.angular; const $=window.jQuery;"
-                + " const e=document.querySelector(\"select[ng-model='associatereceivable.Locationid']\"); if(e && (e.selectedIndex<=0 || /^-*\\s*select/i.test(norm((e.options[e.selectedIndex]||{}).text)))){ const i=[...e.options].findIndex(o=>o.value && !/^-*\\s*select/i.test(norm(o.textContent))); if(i>=0){ e.selectedIndex=i; e.dispatchEvent(new Event('change',{bubbles:true})); try{A.element(e).triggerHandler('change');}catch(x){} if($){try{$(e).trigger('change');}catch(x){}} } } }");
-        waitForAngular(1200);
-        Object c = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const e=document.querySelector(\"select[ng-model='associatereceivable.Tariffid']\"); if(!e) return 0; return [...e.options].filter(o=>o.value && !/^-*\\s*select/i.test(norm(o.textContent))).length; }");
-        return c instanceof Number ? ((Number) c).intValue() : 0;
+    // ---- cascading dropdowns --------------------------------------------------------------------------------
+
+    /** Open the {@code index}-th dropdown trigger and click its {@code ordinal}-th option (1-based, wrapping).
+     *  Returns the text picked, or "" if the dropdown had no options. */
+    private String pickDropdown(int index, int ordinal, String what) {
+        Locator trigger = page.locator("main .p-select-dropdown").nth(index);
+        try { trigger.click(new Locator.ClickOptions().setTimeout(6000)); }
+        catch (Exception e) { problems.add("the " + what + " dropdown could not be opened"); return ""; }
+        Locator options = page.locator("li[role=option]");
+        int count = 0;
+        for (int i = 0; i < 30 && count == 0; i++) { count = options.count(); if (count == 0) page.waitForTimeout(300); }
+        if (count == 0) { problems.add("no options were available for " + what); return ""; }
+        int idx = ((ordinal - 1) % count + count) % count;
+        Locator chosen = options.nth(idx);
+        String text = chosen.textContent();
+        try { chosen.click(new Locator.ClickOptions().setTimeout(5000)); }
+        catch (Exception e) { problems.add("the " + what + " option could not be clicked"); return ""; }
+        page.waitForTimeout(400);
+        return text == null ? "" : text.trim();
     }
 
-    /** Convenience: the {@code tariffOrdinal}-th Pricing Policy with the first Payor / Associate Sponsor. */
-    public String fillCascade(int tariffOrdinal) { return fillCascade(tariffOrdinal, 1, 1); }
-
-    /**
-     * Fill the cascade choosing the {@code tariffOrdinal}-th Pricing Policy, {@code payorOrdinal}-th Payor and
-     * {@code assocOrdinal}-th Associate Sponsor (all 1-based, over the real non "-Select-" options). Location =
-     * first real option. Each child list is polled after its parent changes, then set to the requested ordinal —
-     * uniqueness is on the whole Location/Tariff/Payor/Associate combination, so every axis has to be steerable
-     * (fixing Payor + Associate to the first option only explores one row of the space and hits "already exists").
-     * Returns a summary; a field reads {@code (exhausted)} when that ordinal is past the end of its list.
-     */
-    public String fillCascade(int tariffOrdinal, int payorOrdinal, int assocOrdinal) {
-        Object r = page.evaluate("(o) => new Promise(async (resolve) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const A=window.angular; const $=window.jQuery; const sleep=ms=>new Promise(r=>setTimeout(r,ms));"
-                + " const sel=ng=>document.querySelector(\"select[ng-model='\"+ng+\"']\");"
-                + " const real=e=>[...e.options].map((o,i)=>({o,i})).filter(x=>x.o.value && !/^-*\\s*select/i.test(norm(x.o.textContent)));"
-                + " const fire=e=>{ e.dispatchEvent(new Event('change',{bubbles:true})); try{A.element(e).triggerHandler('change');}catch(x){} if($){try{$(e).trigger('change');}catch(x){}} };"
-                // Poll for the (async) child list, then FORCE-select the requested ordinal.
-                + " const pickPoll=async(ng,ordinal)=>{ for(let k=0;k<15;k++){ const e=sel(ng); if(e){ const rs=real(e); if(rs.length){ if(rs.length<ordinal) return '(exhausted)'; const t=rs[ordinal-1]; e.selectedIndex=t.i; fire(e); return norm(t.o.textContent); } } await sleep(400); } return '(no-opt)'; };"
-                + " const loc=await pickPoll('associatereceivable.Locationid', 1); await sleep(1000);"
-                + " const tar=await pickPoll('associatereceivable.Tariffid', o.tar); await sleep(1000);"
-                + " const pay=await pickPoll('associatereceivable.Receivableid', o.pay); await sleep(800);"
-                + " const asc=await pickPoll('associatereceivable.ReceivableAssociateid', o.asc); await sleep(400);"
-                + " resolve('Location='+loc+' | PricingPolicy='+tar+' | Payor='+pay+' | AssociateSponsor='+asc); })",
-                java.util.Map.of("tar", tariffOrdinal, "pay", payorOrdinal, "asc", assocOrdinal));
-        waitForAngular(400);
-        String res = r == null ? "" : r.toString();
-        lastLocation = grab(res, "Location");
-        lastPricingPolicy = grab(res, "PricingPolicy");
-        lastPayor = grab(res, "Payor");
-        lastAssociate = grab(res, "AssociateSponsor");
-        return res;
+    /** Select Location (always ordinal 1), then Pricing Policy at the given ordinal (1-based — shifts on
+     *  retry after "already exists"), then the first Payor and first Associate Sponsor the cascade offers. */
+    public String fillCascade(int pricingPolicyOrdinal) {
+        problems.clear();
+        lastLocation = pickDropdown(DD_LOCATION, 1, "Location");
+        lastPricingPolicy = pickDropdown(DD_PRICING_POLICY, pricingPolicyOrdinal, "Pricing Policy");
+        lastPayor = lastPricingPolicy.isEmpty() ? "" : pickDropdown(DD_PAYOR, 1, "Payor");
+        lastAssociate = lastPayor.isEmpty() ? "" : pickDropdown(DD_ASSOCIATE, 1, "Associate Sponsor");
+        return "Location=" + (lastLocation.isEmpty() ? "(none)" : lastLocation)
+                + " | PricingPolicy=" + (lastPricingPolicy.isEmpty() ? "(none)" : lastPricingPolicy)
+                + " | Payor=" + (lastPayor.isEmpty() ? "(none)" : lastPayor)
+                + " | AssociateSponsor=" + (lastAssociate.isEmpty() ? "(none)" : lastAssociate);
     }
 
-    private static String grab(String s, String key) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile(key + "=([^|]+)").matcher(s);
-        return m.find() ? m.group(1).trim() : "";
-    }
+    // ---- submit ------------------------------------------------------------------------------------------------
 
-    /**
-     * After a successful Save, open the Associate Sponsor list ({@code #/associatereceivableMaster}) and confirm the
-     * new record appears — a grid row whose Location / Sponsor(Payor) / Associate Sponsor / Pricing Policy cells
-     * match what was just saved. Returns the matched row text (Location | Sponsor | Associate | PricingPolicy), or "".
-     */
-    public String findAddedInList() {
-        if (!onScreen() || page.url().toLowerCase().contains("add-")) {
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-        }
-        try {
-            page.waitForFunction("() => { const g=document.querySelector('[ui-grid]'); if(!g) return false; try{ return (angular.element(g).scope().$eval(g.getAttribute('ui-grid')+'.data')||[]).length>0; }catch(e){ return false; } }",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        waitForAngular(1000);
-        // Read the grid's own DATA, not its DOM rows: the grid draws only the rows that fit its viewport and a new row lands LAST, out of view. Match the names EXACTLY — a shorter
-        // name ("EUROP ASSISTANCE SERVICES (M) SDN BHD") is contained in longer ones ("… C/O AXA AFFIN …"), so a substring match found an OLDER row and could pass with no new row.
-        Object r = page.evaluate("(v) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const up=s=>norm(s).toUpperCase();"
-                + " const g=document.querySelector('[ui-grid]'); if(!g) return '';"
-                + " let d=[]; try{ d=angular.element(g).scope().$eval(g.getAttribute('ui-grid')+'.data')||[]; }catch(e){}"
-                + " const hit=d.find(x=>up(x.tariffname)===up(v.pol) && up(x.receivablename)===up(v.pay) && up(x.associatereceivablename)===up(v.asc) && (!v.loc || up(x.locationname)===up(v.loc)));"
-                + " if(!hit) return '';"
-                // bring the new row into view, so the screenshot of this step shows it
-                + " [...document.querySelectorAll('.ui-grid-viewport')].forEach(vp=>{ vp.scrollTop=vp.scrollHeight; });"
-                + " return 'row '+hit.AssociateReceivableid+' of '+d.length+': '+[hit.locationname,hit.tariffname,hit.receivablename,hit.associatereceivablename].join(' | '); }",
-                java.util.Map.of("loc", lastLocation, "pol", lastPricingPolicy, "pay", lastPayor, "asc", lastAssociate));
-        waitForAngular(600);
-        return r == null ? "" : r.toString().trim();
-    }
-
-    /** Click <b>Submit</b> and return the toast. */
     public String submitAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__asToasts=[]; if(window.__asObs) window.__asObs.disconnect();"
-                // clear any lingering toast from a previous attempt so the captured toast is the CURRENT submit's.
-                + " try{ if(window.toastr) toastr.clear(); }catch(e){} document.querySelectorAll('#toast-container .toast, .toast-message').forEach(t=>t.remove());"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__asToasts.includes(t)) window.__asToasts.push(t); }); };"
-                + " window.__asObs=new MutationObserver(grab); window.__asObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=submit]')].find(x=>/^\\s*submit\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__assocSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("submitAndGetToast: Submit button not found"); return ""; }
-        try { page.locator("#__assocSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("submitAndGetToast: Submit click failed - " + e.getMessage()); }
+        lastToast = "";
         try {
-            page.waitForFunction("() => (window.__asToasts||[]).some(a=>/associate|receivable|sponsor|saved|success|added|updated|please|select|exist|already|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__asToasts||[]).includes(t)) (window.__asToasts=window.__asToasts||[]).push(t); }); }");
+            page.locator("button[type=submit]:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && lastToast.isEmpty(); i++) {
+            lastToast = readToast();
+            if (lastToast.isEmpty()) page.waitForTimeout(250);
         }
-        Object r = page.evaluate("() => { const a=window.__asToasts||[]; return a.find(x=>/saved|added|success/i.test(x)) || a.find(x=>/exist|already/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+        return lastToast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
+        return r == null ? "" : r.toString();
     }
 }

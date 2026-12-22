@@ -74,7 +74,21 @@ public class AutoCharges extends DevHisBase {
                 toast == null || toast.isEmpty() ? "No toast appeared" : (ok ? toast : "Not saved — server returned: \"" + toast + "\""),
                 ok ? "PASS" : "FAIL");
 
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String s : ac.searchByService(service)) if (s.equalsIgnoreCase(service)) listed = s;
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Service in the table's own Services filter", "The newly added Service appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
+
         addSummary("Service", service);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
         addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }

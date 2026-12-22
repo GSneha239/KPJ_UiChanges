@@ -6,21 +6,18 @@ import com.kpj.pages.LoginPage;
 // The page object is also named PlanMaster — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>Plan</b> (Plan Master).
+ * Application Configuration &gt; Billing &gt; <b>Plan</b> (list header "Plan Master").
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Plan</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Location</b>, <b>Plan Code</b>, <b>Plan Name</b>, <b>Pricing Policy</b>, <b>Group</b>,
- *       <b>Sub Group</b>, <b>Services</b>, <b>Class</b>, <b>Co-Pay(%)</b>, <b>Discount</b>.</li>
- *   <li>Click <b>Add</b> (add the detail line), then <b>Submit</b> → success toast.</li>
- *   <li>Check the list table for the added row.</li>
+ *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Plan</b>; click <b>Add</b>.</li>
+ *   <li>Enter Plan Code + Plan Name; select Location, Pricing Policy, and a Group whose cascade offers a
+ *       Service, then Class, Co-Pay% and Discount%; click the form's own <b>Add</b> to append the detail
+ *       row.</li>
+ *   <li>Click <b>Submit</b> → success toast → verify the new Plan is stored in the list (via its own Code
+ *       filter).</li>
  * </ol>
  */
 public class PlanMaster extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the plan code / name already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public PlanMaster() { super("ApplicationConfig_Billing_PlanMaster"); }
 
@@ -35,79 +32,61 @@ public class PlanMaster extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Billing - Plan", "Application Configuration > Billing > Plan",
-                "Add a Plan: Add, enter Location + Plan Code + Plan Name + Pricing Policy + Group + Sub Group + Services + Class + Co-Pay(%) + Discount, Add the detail line, Submit, then check the table.");
+                "Add a Plan: Add, fill Plan Code/Plan Name, select the Location/Pricing Policy/Group/Services/Class cascade "
+                        + "+ Co-Pay/Discount, add the detail row, Submit.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Billing_page.PlanMaster pl =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.PlanMaster(page);
 
-        // 1) Navigate
-        pl.navigateViaMenu();
-        boolean onScreen = pl.onScreen();
-        step(page, "Open Plan screen", "Click Application Configuration -> Billing -> Plan",
-                "The Plan screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
+        boolean onScreen = pl.navigateViaMenu();
+        step(page, "Open Plan screen", "Click Application Configuration -> Billing -> Plan", "The Plan Master screen is shown",
+                onScreen ? "Opened " + pl.currentScreen() : "Did NOT reach the screen (" + pl.currentScreen() + ")", onScreen ? "PASS" : "FAIL");
         if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
-        // 2) Add
         boolean added = pl.clickAdd();
         step(page, "Click Add", "Click Add", "The Plan add form opens",
-                added ? "Add clicked (" + page.url() + ")" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+                added ? "Add form opened (" + pl.currentScreen() + ")" : "Problem — " + pl.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + pl.problems); return; }
 
-        // 3) + 4) Enter fields, add the detail line, Submit — retry with different details on "already exists".
-        String fill = "", lineToast = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = pl.fillDetails(attempt);
-            lineToast = pl.addDetailLine();
-            used++;
-            toast = pl.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("PlanMaster: attempt " + used + " (" + fill + ") already exists — changing the details");
-        }
+        String code = "PL" + (100000 + (int) (Math.random() * 900000));
+        String name = "Test Plan Automation " + (int) (Math.random() * 10000);
+        boolean namedOk = pl.fillCodeAndName(code, name);
+        step(page, "Enter Plan Code + Plan Name", "Fill the Plan Code and Plan Name fields", "Both fields are filled",
+                namedOk ? "Code=" + code + " | Name=" + name : "Problem — " + pl.problems, namedOk ? "PASS" : "FAIL");
+        if (!namedOk) { addSummary("Result", "FAILED — " + pl.problems); return; }
 
-        boolean fillOk = fill != null && fill.contains("PlanCode=PL") && !fill.contains("Location=(no")
-                && !fill.contains("PricingPolicy=(no") && !fill.contains("Group=(no") && !fill.contains("Class=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Plan details",
-                "Enter Location, Plan Code, Plan Name, Pricing Policy, Group, Sub Group, Services, Class, Co-Pay(%), Discount",
-                "All fields are entered", fillActual, fillOk ? "PASS" : "FAIL");
+        String cascade = pl.fillCascade(1, "10", "5");
+        boolean cascadeOk = pl.ok() && !cascade.contains("ServiceLineAdded=false") && !cascade.contains("Services=(none)");
+        step(page, "Select the Location/Pricing Policy/Group/Services/Class cascade + Co-Pay/Discount, add the row",
+                "Select Location, Pricing Policy, a Group whose cascade offers a Service, then Class, Co-Pay% and Discount%; click the form's own Add",
+                "The detail row is appended", cascadeOk ? cascade : "Problem — " + cascade + (pl.ok() ? "" : " — " + pl.problems),
+                cascadeOk ? "PASS" : "FAIL");
+        if (!cascadeOk) { addSummary("Result", "FAILED — " + cascade); return; }
 
-        boolean lineOk = lineToast != null && (lineToast.toLowerCase().contains("added")
-                || lineToast.toLowerCase().contains("detail row") || lineToast.toLowerCase().contains("success"));
-        step(page, "Click Add (add the detail line)", "Click Add (fnAddListOfServices) to add the detail line",
-                "The detail line is added to the plan grid",
-                (lineToast == null || lineToast.isEmpty() ? "No confirmation after Add" : lineToast) + (pl.lastAddHttp.isEmpty() ? "" : "  [server: " + pl.lastAddHttp + "]"), lineOk ? "PASS" : "FAIL");
+        String toast = pl.submitAndGetToast();
+        String tl = toast == null ? "" : toast.toLowerCase();
+        boolean ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
+        step(page, "Click Submit & success toast", "Click Submit; wait for the success toast", "'Plan Saved Successfully' toast",
+                toast == null || toast.isEmpty() ? "No toast appeared" : toast, ok ? "PASS" : "FAIL");
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save not confirmed — server returned: \"" + toast + "\"" + (pl.lastSubmitHttp.isEmpty() ? "" : "  [server: " + pl.lastSubmitHttp + "]")));
-        step(page, "Click Submit & success toast", "Click Submit (fnIUDPlanMaster); wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        // 5) Check the table
+        String listed = "";
         if (ok) {
-            String row = pl.findAddedInList();
-            boolean found = row != null && !row.isEmpty();
-            step(page, "Check the list table for the added row",
-                    "Open the Plan list; find the row just added (by Plan Code)",
-                    "The newly added Plan row is shown in the table",
-                    found ? "Found in table: " + row : "Saved (toast confirmed) but the new row was not located — Plan Code=" + pl.lastCode,
-                    found ? "PASS" : "FAIL");
-            addSummary("Added row", found ? row : "Not located in table");
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : pl.searchByCode(code)) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(name)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own filter", "The newly added Code + Name appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        addSummary("Plan Code", pl.lastCode);
-        addSummary("Plan Name", pl.lastName);
-        addSummary("Attempts", String.valueOf(used));
+        addSummary("Plan Code / Name", code + " / " + name);
+        addSummary("Cascade", cascade);
         addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }

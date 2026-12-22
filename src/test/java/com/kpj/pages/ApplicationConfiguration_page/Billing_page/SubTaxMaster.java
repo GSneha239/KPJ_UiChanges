@@ -1,123 +1,149 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Billing &gt; <b>SubTax Master</b> — configuration screen Page Object.
+ * Application Configuration &gt; Billing &gt; <b>SubTax Master</b> — Page Object, rewritten against the
+ * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Billing</b> → <b>SubTax Master</b> (route
- * {@code #/SubTaxMasterList}) → <b>Add</b> → fill the details → <b>Save</b> → success toast.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box for "Sub Tax"
+ * ({@code /inventory/config/sub-tax}). The Add form ({@code /inventory/config/sub-tax/new}, header
+ * "New sub tax") has {@code #st-code} (Code*), {@code #st-desc} (Description*), ONE PrimeNG
+ * {@code p-select} for Base tax* (confirmed live with exactly one option, "Service Tax"), and
+ * {@code #st-pct} (Percentage*). A successful save shows the toast "SubTax added successfully" and returns
+ * to the list, an ag-Grid with columns Code, Description, Base tax, Status, Edit, and a global filter
+ * {@code input[aria-label='Filter sub taxes']}.</p>
  */
 public class SubTaxMaster extends BasePage {
 
     public SubTaxMaster(Page page) { super(page); }
 
-    public static String LIST_ROUTE = "#/SubTaxMasterList";
-    public String lastCode = "";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    // ---- navigation ------------------------------------------------------
+    public String lastCode = "", lastDescription = "";
+
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    // ---- navigation ------------------------------------------------------------------------------------------
+
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/inventory/config/sub-tax']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Sub Tax");
+        if (href.isEmpty()) { problems.add("menu search for \"Sub Tax\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        // "Billing" is ALSO a top-level module in the sidebar, listed before Application Configuration: an unscoped lookup clicks
-        // that one, which collapses the Application Configuration menu again. Look only inside the Application Configuration entry.
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document; const a=[...scope.querySelectorAll('a')].find(x=>/^\\s*billing\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const a=[...document.querySelectorAll('a[href]')].find(x=>/^\\s*sub\\s*tax(\\s*master)?\\s*$/i.test(norm(x.textContent)) || /#\\/SubTaxMasterList/i.test(x.getAttribute('href')||'')); if(!a) return ''; a.id='__stMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__stMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("SubTaxMaster.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-        }
-        if (!onScreen()) {
-            System.out.println("SubTaxMaster.nav: direct route " + LIST_ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Sub Tax Master menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        return onScreen();
     }
 
-    public boolean onScreen() { return page.url().toLowerCase().contains("subtaxmaster"); }
+    public boolean onScreen() { return page.url().toLowerCase().matches(".*/inventory/config/sub-tax/?(\\?.*)?$"); }
 
-    /** Real-click the <b>Add</b> button (polls). */
+    public boolean onForm() { return page.url().toLowerCase().contains("/inventory/config/sub-tax/new"); }
+
+    public String currentScreen() { return page.url(); }
+
+    public List<String> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('.ag-row, table tbody tr')].filter(vis);"
+                + " return rows.map(row => norm(row.textContent)); }");
+        List<String> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) out.add(String.valueOf(row));
+        return out;
+    }
+
+    public List<String> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter sub taxes']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1200);
+        return existing();
+    }
+
+    // ---- Add ---------------------------------------------------------------------------------------------
+
     public boolean clickAdd() {
-        boolean tagged = false;
-        for (int i = 0; i < 15 && !tagged; i++) {
-            tagged = Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__stAdd'; return true; }"));
-            if (!tagged) page.waitForTimeout(500);
-        }
-        if (!tagged) { System.out.println("SubTaxMaster.clickAdd: Add button not found"); return false; }
-        try { page.locator("#__stAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("SubTaxMaster.clickAdd: click failed - " + e.getMessage()); }
+        problems.clear();
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('input')].some(e=>e.offsetParent!==null && (e.getAttribute('ng-model')||'')==='SubTaxMaster.code')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { System.out.println("SubTaxMaster.clickAdd: add form not ready"); }
-        waitForAngular(800);
-        return true;
+            page.locator("a:has-text('Add'), button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Add button could not be clicked"); return false; }
+        for (int i = 0; i < 80 && !onForm(); i++) page.waitForTimeout(250);
+        if (!onForm()) problems.add("the New Sub Tax form did not open (" + page.url() + ")");
+        return ok();
     }
 
-    /**
-     * Realistic SubTax names — not generic filler text; only the Code stays a generated unique value.
-     */
-    private static final String[] SUBTAX_NAMES = {
-            "State Tax", "Federal Tax", "Local Tax", "Sales Levy", "Consumption Tax",
-            "Tourism Levy", "Environmental Levy", "Health Levy", "Education Cess",
-            "Infrastructure Cess", "Digital Levy", "Service Charge"
-    };
-
-    /**
-     * Enter Code, Remark, Base Tax (first real option), Percentage. {@code attempt} shifts BOTH the code and
-     * the remark so a retry after an "already exists" toast submits genuinely different details.
-     */
+    /** Fills Code/Description/Percentage and picks the first Base tax option. Returns a summary string, or
+     *  "" on failure. */
     public String fillDetails(int attempt) {
-        String code = "STX" + String.format("%05d", Math.abs((System.nanoTime() + attempt * 7919L) % 100000));
-        lastCode = code;
-        String remark = SUBTAX_NAMES[attempt % SUBTAX_NAMES.length] + (attempt >= SUBTAX_NAMES.length ? " " + (attempt / SUBTAX_NAMES.length + 1) : "");
-        // text fields
-        page.evaluate("(a) => { const A=window.angular; const set=(ng,v)=>{ const e=[...document.querySelectorAll(\"[ng-model='\"+ng+\"']\")].find(x=>x.offsetParent!==null); if(!e) return; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); }; set('SubTaxMaster.code',a.code); set('SubTaxMaster.description',a.remark); set('SubTaxMaster.percentage','3'); }",
-                java.util.Map.of("code", code, "remark", remark));
-        // Base Tax* dropdown — first real option
-        String baseTax = "(n/a)";
+        problems.clear();
+        String code = "ST" + (100000 + (int) (Math.random() * 900000));
+        String name = "Test Sub Tax Automation " + (1000 + attempt);
         try {
-            String sel = "select[ng-model='SubTaxMaster.basetaxid']";
-            page.waitForFunction("(s) => { const e=document.querySelector(s); return e && [...e.options].some(o=>o.value && (o.textContent||'').trim() && !/^-*\\s*select/i.test((o.textContent||'').trim())); }",
-                    sel, new Page.WaitForFunctionOptions().setTimeout(8000));
-            Object idx = page.evaluate("(s) => { const e=document.querySelector(s); return [...e.options].findIndex(o=>o.value && (o.textContent||'').trim() && !/^-*\\s*select/i.test((o.textContent||'').trim())); }", sel);
-            int i = idx instanceof Number ? ((Number) idx).intValue() : 1;
-            page.locator(sel).first().selectOption(new com.microsoft.playwright.options.SelectOption().setIndex(i));
-            baseTax = String.valueOf(page.evaluate("(s) => { const e=document.querySelector(s); return (e.options[e.selectedIndex]||{}).textContent||''; }", sel)).trim();
-        } catch (Exception e) { System.out.println("fillDetails: Base Tax select failed - " + e.getMessage()); }
-        waitForAngular(400);
-        return "Code=" + code + " | Remark=" + remark + " | BaseTax=" + baseTax + " | Percentage=3";
+            page.locator("#st-code").fill(code, new Locator.FillOptions().setTimeout(5000));
+            page.locator("#st-desc").fill(name, new Locator.FillOptions().setTimeout(5000));
+            page.locator("#st-pct").fill("2", new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("Code/Description/Percentage could not be filled"); return ""; }
+
+        String baseTax = "";
+        try {
+            page.locator("main .p-select").first().click(new Locator.ClickOptions().setTimeout(6000));
+            Locator options = page.locator("li[role=option]");
+            int count = 0;
+            for (int i = 0; i < 30 && count == 0; i++) { count = options.count(); if (count == 0) page.waitForTimeout(300); }
+            if (count > 0) {
+                baseTax = options.first().textContent();
+                options.first().click(new Locator.ClickOptions().setTimeout(5000));
+            }
+        } catch (Exception e) { /* fall through */ }
+        if (baseTax == null || baseTax.isEmpty()) { problems.add("no Base tax option could be selected"); return ""; }
+
+        lastCode = code; lastDescription = name;
+        page.waitForTimeout(300);
+        return "Code=" + code + " | Description=" + name + " | Base tax=" + baseTax.trim() + " | Percentage=2";
     }
 
-    /** Click <b>Save</b> ({@code fnIUDSubTaxMaster}) and return the toast (toastr cleared first). */
     public String submitAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__stToasts=[]; if(window.__stObs) window.__stObs.disconnect();"
-                + " try{ if(window.toastr) toastr.clear(); }catch(e){} document.querySelectorAll('#toast-container .toast, .toast-message').forEach(t=>t.remove());"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__stToasts.includes(t)) window.__stToasts.push(t); }); };"
-                + " window.__stObs=new MutationObserver(grab); window.__stObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=submit]')].find(x=>/fnIUDSubTaxMaster/i.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null)"
-                + " || [...document.querySelectorAll('button,input[type=submit]')].find(x=>/^\\s*(submit|save)\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__stSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("submitAndGetToast: Submit button not found"); return ""; }
-        try { page.locator("#__stSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("submitAndGetToast: Submit click failed - " + e.getMessage()); }
+        String toast = "";
         try {
-            page.waitForFunction("() => (window.__stToasts||[]).some(a=>/tax|saved|success|added|updated|please|enter|required|exist|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__stToasts||[]).includes(t)) (window.__stToasts=window.__stToasts||[]).push(t); }); }");
+            page.locator("button:has-text('Save')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Save button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && toast.isEmpty(); i++) {
+            toast = readToast();
+            if (toast.isEmpty()) page.waitForTimeout(250);
         }
-        Object r = page.evaluate("() => { const a=window.__stToasts||[]; return a.find(x=>/saved|added|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+        return toast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
+        return r == null ? "" : r.toString();
     }
 }

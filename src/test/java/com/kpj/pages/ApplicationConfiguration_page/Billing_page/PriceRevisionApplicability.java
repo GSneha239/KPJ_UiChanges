@@ -1,167 +1,209 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Billing &gt; <b>Price Revision/ Applicability</b> — configuration screen Page Object.
+ * Application Configuration &gt; Billing &gt; <b>Price Revision/ Applicability</b> — Page Object, rewritten
+ * against the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Billing</b> → <b>Price Revision/ Applicability</b> (route
- * {@code #/ServiceApplicableList}) → <b>Add</b> ({@code #/add-tariff}) → enter <b>Code</b>, <b>Remark</b>
- * (+ tick a mandatory <b>Location</b>) → <b>Submit</b> ({@code fnIUDtariffDetails('Discount')}) → toast.</p>
- *
- * <p>Fields: {@code tariffDetails.Code}, {@code tariffDetails.Description} (Remark). <b>Location Details*</b> is
- * mandatory — tick a {@code loc.IsSelected} checkbox (not in the user's field list but required for the save).
- * Base Pricing Policy / Class / Group / Subgroup / Discount% are optional.</p>
+ * <p>Confirmed live: in this UI the screen is titled "Service Applicable List" and reached via the sidebar's
+ * own "Search menu" box for "Applicable" ({@code /billing/service-applicable}). Its Add form is actually the
+ * Pricing Policy entity's Add form ({@code /billing/pricing-policies/new}, header "Add pricing policy") with
+ * {@code #pp-code} (Code*), {@code #pp-desc} (Description*), an optional Base Pricing Policy dropdown, and a
+ * MANDATORY Location Details checkbox list (at least one location must be ticked, e.g.
+ * {@code input[aria-label='Location KPJ DAMANSARA SPECIALIST HOSPITAL']}). The form's own "Submit" always
+ * shows the toast "Tariff Details Saved Successfully" even with NO Discount/Mark-up Policy detail row — but
+ * confirmed live, TWICE, that a save with Code+Description+Location only and no detail row does NOT
+ * actually persist (the toast is a false positive; the row never appears in the list afterwards, by Code or
+ * even a wider prefix search). Adding ONE Discount/Mark-up Policy detail row first (its own {@code #pf-payor}
+ * Tariff/Payor text field, a Group {@code p-select}, a Type {@code p-select}, {@code #pf-pct}
+ * Markup/Discount%, {@code #pf-hr} Hospital Rate, then the form's own (second) "Add" button) makes the save
+ * persist reliably — confirmed live. A successful, PERSISTED save redirects to
+ * {@code /billing/pricing-policies} ("Pricing Policy Master") — confirmed live to be the SAME underlying
+ * list/data as "Service Applicable List", both using the identical filter box label
+ * {@code input[aria-label='Code Filter Input']}.</p>
  */
 public class PriceRevisionApplicability extends BasePage {
 
     public PriceRevisionApplicability(Page page) { super(page); }
 
-    public static String LIST_ROUTE = "#/ServiceApplicableList";
-    public static String ADD_ROUTE = "#/add-tariff";
-    public String lastCode = "";
-    public String lastRemark = "";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    /** Realistic Remark values — a fresh one is picked per retry attempt after "already exists". */
-    private static final String[] REMARKS = {
-            "Standard Tariff Revision", "Annual Price Update", "Insurance Tariff Schedule", "Corporate Rate Revision",
-            "Panel Price Adjustment", "Government Scheme Tariff", "Self-Pay Rate Update", "Special Package Pricing",
-            "Promotional Rate Schedule", "Quarterly Price Review"
-    };
+    public String lastCode = "", lastName = "";
 
-    // ---- navigation ------------------------------------------------------
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    // ---- navigation ------------------------------------------------------------------------------------------
+
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/service-applicable']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Applicable");
+        if (href.isEmpty()) { problems.add("menu search for \"Applicable\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        // "Billing" is ALSO a top-level module in the sidebar, listed before Application Configuration: an unscoped lookup clicks
-        // that one, which collapses the Application Configuration menu again. Look only inside the Application Configuration entry.
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document;"
-                + " const a=[...scope.querySelectorAll('a')].find(x=>/^\\s*billing\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a[href]')].find(x=>/price\\s*revision|applicab/i.test(norm(x.textContent)) || /serviceapplicable/i.test(x.getAttribute('href')||'')); if(!a) return ''; a.id='__prMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__prMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("PriceRevision.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-        }
-        if (!onScreen()) {
-            System.out.println("PriceRevision.nav: direct route " + LIST_ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Service Applicable List menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        return onScreen();
     }
 
-    public boolean onScreen() {
-        return page.url().toLowerCase().contains("serviceapplicable");
+    public boolean onScreen() { return page.url().toLowerCase().matches(".*/billing/service-applicable/?(\\?.*)?$"); }
+
+    public boolean onForm() { return page.url().toLowerCase().contains("/billing/pricing-policies/new"); }
+
+    public String currentScreen() { return page.url(); }
+
+    // ---- the list ----------------------------------------------------------------------------------------------
+
+    public void setRowsPerPageMax() { }
+
+    /** Every row's full normalized text. Column order differs between /billing/service-applicable (Code,
+     *  Description, Status, then Edit/Copy action text) and /billing/pricing-policies (Edit/Copy action text
+     *  FIRST, then Code, Description, Status) — confirmed live — so callers should check with
+     *  {@code String.contains(...)} rather than assume a column position. */
+    public List<String> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('.ag-row, table tbody tr')].filter(vis);"
+                + " return rows.map(row => norm(row.textContent)); }");
+        List<String> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) out.add(String.valueOf(row));
+        return out;
     }
 
-    // ---- actions ---------------------------------------------------------
+    /** Types {@code code} into the list's own "Code Filter Input" column filter (confirmed live to exist on
+     *  both /billing/service-applicable and the post-save /billing/pricing-policies landing page) and
+     *  returns the matching rows' full text. */
+    public List<String> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Code Filter Input']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1500);
+        return existing();
+    }
 
-    /** Real-click the <b>Add</b> button (polls). Lands on {@code #/add-tariff}. */
+    // ---- Add ---------------------------------------------------------------------------------------------
+
     public boolean clickAdd() {
-        boolean tagged = false;
-        for (int i = 0; i < 15 && !tagged; i++) {
-            tagged = Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__prAdd'; return true; }"));
-            if (!tagged) page.waitForTimeout(500);
-        }
-        if (!tagged) { System.out.println("PriceRevision.clickAdd: Add button not found"); return false; }
-        try { page.locator("#__prAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("PriceRevision.clickAdd: click failed - " + e.getMessage()); }
+        problems.clear();
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('input')].some(e=>e.offsetParent!==null && (e.getAttribute('ng-model')||'')==='tariffDetails.Code')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { System.out.println("PriceRevision.clickAdd: add form not ready"); }
-        waitForAngular(800);
-        return true;
+            page.locator("a:has-text('Add'), button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Add button could not be clicked"); return false; }
+        for (int i = 0; i < 80 && !onForm(); i++) page.waitForTimeout(250);
+        if (!onForm()) problems.add("the Add pricing policy form did not open (" + page.url() + ")");
+        return ok();
     }
 
-    /** Enter Code + Remark, and tick a mandatory Location checkbox. Returns a summary. {@code attempt} shifts
-     *  BOTH Code and Remark so a retry after an "already exists" toast submits genuinely different details. */
+    // ---- form ------------------------------------------------------------------------------------------------
+
+    /** Fills Code + Description, and ticks the first available Location checkbox (mandatory). Returns a
+     *  summary string, or "" on failure. */
     public String fillDetails(int attempt) {
-        String code = "PR" + String.format("%06d", Math.abs((System.nanoTime() + attempt * 7919L) % 1000000));
-        lastCode = code;
-        // The Remark (Description) must be unique and the shared environment keeps every saved row for good: 10 names + a counter had reached "… 3" (26 attempts) and runs out
-        // after a few more — stamp each Remark with the Code's own digits, so it still reads like a real name but is never used up.
-        lastRemark = REMARKS[attempt % REMARKS.length] + " " + code.substring(2);
-        page.evaluate("(a) => { const A=window.angular; const set=(ng,v)=>{ const e=[...document.querySelectorAll(\"[ng-model='\"+ng+\"']\")].find(x=>x.offsetParent!==null); if(!e) return; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); };"
-                + " set('tariffDetails.Code',a.code); set('tariffDetails.Description',a.remark); }",
-                java.util.Map.of("code", code, "remark", lastRemark));
-        waitForAngular(300);
-        // Location Details* — tick the first location checkbox (real click so ng-change fires).
-        String loc = "(none)";
-        Object tagged = page.evaluate("() => { const cb=[...document.querySelectorAll(\"input[type=checkbox][ng-model='loc.IsSelected']\")].find(x=>x.offsetParent!==null && !x.checked); if(!cb) return false; cb.id='__prLoc'; return true; }");
-        if (Boolean.TRUE.equals(tagged)) {
-            try { page.locator("#__prLoc").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(4000)); loc = "ticked 1 location"; }
-            catch (Exception e) { System.out.println("fillDetails: location tick failed - " + e.getMessage()); }
-            page.evaluate("() => { const e=document.getElementById('__prLoc'); if(e) e.removeAttribute('id'); }");
-        } else {
-            // nothing to tick: say WHY — the location box(es) already carry a tick, or the screen shows no location checkbox at all
-            Object n = page.evaluate("() => { const all=[...document.querySelectorAll(\"input[type=checkbox][ng-model='loc.IsSelected']\")].filter(x=>x.offsetParent!==null); return [all.length, all.filter(x=>x.checked).length]; }");
-            if (n instanceof java.util.List && ((java.util.List<?>) n).size() == 2) {
-                int total = ((Number) ((java.util.List<?>) n).get(0)).intValue(), on = ((Number) ((java.util.List<?>) n).get(1)).intValue();
-                loc = total == 0 ? "no location checkbox on screen" : "already ticked (" + on + " of " + total + ")";
+        problems.clear();
+        String code = "PP" + (100000 + (int) (Math.random() * 900000));
+        String name = "Test Pricing Policy Automation " + (100000 + (int) (Math.random() * 900000)) + "-" + attempt;
+        try {
+            page.locator("#pp-code").fill(code, new Locator.FillOptions().setTimeout(5000));
+            page.locator("#pp-desc").fill(name, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("Code / Description could not be filled"); return ""; }
+        boolean ticked = false;
+        try {
+            Locator boxes = page.locator("main input[type=checkbox][aria-label^='Location ']");
+            if (boxes.count() > 0) { boxes.first().click(new Locator.ClickOptions().setTimeout(5000)); ticked = true; }
+        } catch (Exception e) { /* fall through */ }
+        if (!ticked) { problems.add("no Location checkbox could be ticked"); return ""; }
+        lastCode = code; lastName = name;
+        page.waitForTimeout(300);
+        return "Code=" + code + " | Description=" + name + " | Location ticked";
+    }
+
+    /** Fills and adds ONE Discount/Mark-up Policy detail row — confirmed live to be REQUIRED for the save to
+     *  actually persist (see the class javadoc). Call AFTER {@link #fillDetails}, BEFORE
+     *  {@link #submitAndGetToast}. Returns a summary string, or "" on failure. */
+    public String addDiscountMarkupRow() {
+        problems.clear();
+        String group = "", type = "";
+        try {
+            // #pf-payor is rendered disabled (confirmed live) — its "Tariff/Payor" column is derived, not
+            // user-entered — so it is intentionally left alone here.
+            group = pickDropdown(1, 1, "Group");
+            type = group.isEmpty() ? "" : pickDropdown(3, 1, "Type");
+            if (!type.isEmpty()) {
+                page.locator("#pf-pct").fill("5", new Locator.FillOptions().setTimeout(5000));
+                page.locator("#pf-hr").fill("100", new Locator.FillOptions().setTimeout(5000));
             }
-        }
-        waitForAngular(300);
-        return "Code=" + code + " | Remark=" + lastRemark + " | Location=" + loc;
+        } catch (Exception e) { problems.add("the Discount/Mark-up Policy detail fields could not be filled"); return ""; }
+        if (type.isEmpty()) { problems.add("Group/Type could not be selected for the detail row"); return ""; }
+        boolean added = false;
+        try {
+            page.locator("button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+            added = true;
+        } catch (Exception e) { problems.add("the detail row's own Add button could not be clicked"); }
+        page.waitForTimeout(600);
+        return added ? ("Group=" + group + " | Type=" + type + " | row added") : "";
     }
 
-    /** Click <b>Submit</b> ({@code fnIUDtariffDetails}) and return the toast (toastr cleared first). */
+    /** Open the {@code index}-th {@code .p-select} (document order, among the ones on screen right now) and
+     *  click its {@code ordinal}-th option (1-based, wrapping). */
+    private String pickDropdown(int index, int ordinal, String what) {
+        Locator trigger = page.locator("main .p-select").nth(index);
+        try { trigger.click(new Locator.ClickOptions().setTimeout(6000)); }
+        catch (Exception e) { problems.add("the " + what + " dropdown could not be opened"); return ""; }
+        Locator options = page.locator("li[role=option]");
+        int count = 0;
+        for (int i = 0; i < 30 && count == 0; i++) { count = options.count(); if (count == 0) page.waitForTimeout(300); }
+        if (count == 0) { problems.add("no options were available for " + what); return ""; }
+        int idx = ((ordinal - 1) % count + count) % count;
+        Locator chosen = options.nth(idx);
+        String text = chosen.textContent();
+        try { chosen.click(new Locator.ClickOptions().setTimeout(5000)); }
+        catch (Exception e) { problems.add("the " + what + " option could not be clicked"); return ""; }
+        page.waitForTimeout(500);
+        return text == null ? "" : text.trim();
+    }
+
+    // ---- submit ------------------------------------------------------------------------------------------------
+
     public String submitAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__prToasts=[]; if(window.__prObs) window.__prObs.disconnect();"
-                + " try{ if(window.toastr) toastr.clear(); }catch(e){} document.querySelectorAll('#toast-container .toast, .toast-message').forEach(t=>t.remove());"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__prToasts.includes(t)) window.__prToasts.push(t); }); };"
-                + " window.__prObs=new MutationObserver(grab); window.__prObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=submit]')].find(x=>/fnIUDtariffDetails/.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null)"
-                + " || [...document.querySelectorAll('button,input[type=submit]')].find(x=>/^\\s*submit\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__prSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("submitAndGetToast: Submit button not found"); return ""; }
-        try { page.locator("#__prSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("submitAndGetToast: Submit click failed - " + e.getMessage()); }
+        String toast = "";
         try {
-            page.waitForFunction("() => (window.__prToasts||[]).some(a=>/tariff|price|revision|applicab|saved|success|added|updated|please|select|enter|required|exist|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__prToasts||[]).includes(t)) (window.__prToasts=window.__prToasts||[]).push(t); }); }");
+            page.locator("button:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && toast.isEmpty(); i++) {
+            toast = readToast();
+            if (toast.isEmpty()) page.waitForTimeout(250);
         }
-        Object r = page.evaluate("() => { const a=window.__prToasts||[]; return a.find(x=>/saved|added|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+        return toast;
     }
 
-    /** After Submit, open the list ({@code #/ServiceApplicableList}) and confirm a grid row matches the saved Code. */
-    public String findAddedInList() {
-        if (!onScreen() || page.url().toLowerCase().contains("add-")) {
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-        }
-        try {
-            page.waitForFunction("() => [...document.querySelectorAll('.ui-grid-row, table tr')].length > 0",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { }
-        waitForAngular(1000);
-        // if there's a column filter, type the code to load the row
-        page.evaluate("(code) => { const f=document.querySelector('.ui-grid-filter-input'); if(f){ const c=window.angular&&angular.element(f).controller('ngModel'); f.value=code; if(c){c.$setViewValue(code);c.$render();} f.dispatchEvent(new Event('input',{bubbles:true})); f.dispatchEvent(new Event('keyup',{bubbles:true})); f.dispatchEvent(new Event('change',{bubbles:true})); } }", lastCode);
-        waitForAngular(1200);
-        try {
-            page.waitForFunction("(code) => { const up=s=>(s||'').toUpperCase(); const cc=up(code); return [...document.querySelectorAll('.ui-grid-row, table tbody tr')].some(r=>up(r.textContent||'').includes(cc)); }",
-                    lastCode, new Page.WaitForFunctionOptions().setTimeout(10000));
-        } catch (Exception ignore) { }
-        waitForAngular(600);
-        Object r = page.evaluate("(code) => { const up=s=>(s||'').replace(/\\s+/g,' ').trim().toUpperCase(); const cc=up(code);"
-                + " const rows=[...document.querySelectorAll('.ui-grid-row')].length ? [...document.querySelectorAll('.ui-grid-row')] : [...document.querySelectorAll('table tr')];"
-                + " for(const row of rows){ const cells=[...row.querySelectorAll('.ui-grid-cell-contents, td')].map(c=>up(c.textContent)); if(cells.some(c=>c===cc || c.includes(cc))) return (row.textContent||'').replace(/\\s+/g,' ').trim().slice(0,160); }"
-                + " let found=''; document.querySelectorAll('*').forEach(el=>{ if(found) return; try{ const s=angular.element(el).scope(); const d=(s&&s.grid&&s.grid.options&&s.grid.options.data)||(s&&s.gridOptions&&s.gridOptions.data); if(d){ const m=d.find(x=>JSON.stringify(x).toUpperCase().includes(cc)); if(m) found=Object.values(m).filter(v=>v!=null && typeof v!=='object').join(' | ').slice(0,160); } }catch(e){} }); return found; }", lastCode);
-        return r == null ? "" : r.toString().trim();
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
+        return r == null ? "" : r.toString();
     }
 }

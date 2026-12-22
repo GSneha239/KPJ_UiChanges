@@ -3,23 +3,25 @@ package com.kpj.tests.ApplicationConfiguration_page.Billing_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named BillStatus — referenced by its fully-qualified name.
 
 /**
  * Application Configuration &gt; Billing &gt; <b>Bill Status</b>.
  *
  * <ol>
- *   <li>Open <b>Application Configuration</b> → <b>Billing</b> → <b>Bill Status</b> (clicking <b>Add</b> first
- *       if the screen has one — a no-op on inline-add screens).</li>
- *   <li>Enter <b>Code*</b> and <b>Remark*</b>.</li>
- *   <li>Click <b>Submit</b>; wait for the success toast. If the toast says the code/remark already exists,
- *       change the details and Submit again.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Select Form Name = "Bill Status"; enter a new, unique <b>Code</b> + <b>Description</b> directly
+ *       on the list page (there is no separate Add form on this redesigned screen).</li>
+ *   <li>Click <b>Submit</b>; verify the success toast and that the row now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server rejects the pair as a duplicate, the next unused description is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL BILL STATUS into the master on every run.</p>
  */
 public class BillStatus extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public BillStatus() { super("ApplicationConfig_Billing_BillStatus"); }
 
@@ -33,91 +35,72 @@ public class BillStatus extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Bill Status",
-                "Application Configuration > Billing > Bill Status",
-                "Add a Bill Status: enter Code + Remark, Submit; wait for the success toast. "
-                        + "On 'already exists', change the details and Submit again.");
+        meta("Application Configuration - Billing - Bill Status", "Application Configuration > Billing > Bill Status",
+                "Read the existing bill statuses; select Form Name, enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL BILL STATUS.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Billing_page.BillStatus bs =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.BillStatus(page);
 
-        // 1) Navigate — if the URL is right but Code+Remark are not both offered, FAIL and say why. The
-        // route DOES resolve correctly (verified live: URL lands on #/BillStatus) — what actually fails
-        // is that the form has no Remark field at all: no matching input, and no rich-text editor either
-        // (the one input that looks like a candidate, id="textAngular-editableFix-...", is a hidden
-        // accessibility artefact — class="ta-hidden-input" aria-hidden="true", no ng-model, no real
-        // binding). This is the same "Code + Store only" defect confirmed on ~35 sibling screens elsewhere
-        // in this suite — not a navigation failure, so the message says that plainly instead of "wrong page".
         boolean on = bs.navigateViaMenu();
-        String landed = bs.currentScreen();
-        step(page, "Open Bill Status screen", "Application Configuration -> Billing -> Bill Status",
-                "The Bill Status screen is shown, offering both a Code and a Remark field",
-                on ? "Opened " + landed
-                   : "Navigation reached " + landed + ", but the form does NOT offer a Remark field — "
-                     + "only Code (and Store) are present. Not a navigation defect: the same "
-                     + "\"Code + Store only\" gap confirmed on ~35 other generic-master screens in this "
-                     + "suite. Detail: " + bs.describeForm(),
-                on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED — form offers no Remark field (Code + Store only)"); return; }
+        step(page, "Open Bill Status screen", "Click Application Configuration -> Billing -> Bill Status", "The Bill Status screen is shown",
+                on ? "Opened " + bs.currentScreen() : "Did NOT reach the screen (" + bs.currentScreen() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Bill Status not reached"); return; }
 
-        // 2) Add, if this screen has one (inline-add screens already show the form).
-        String addHow = bs.clickAddIfPresent();
-        step(page, "Open the add form", "Click Add if the screen has one", "The Code / Remark form is available",
-                addHow, addHow.startsWith("no Add button") ? "FAIL" : "PASS");
+        List<String[]> rows = bs.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the bill statuses already in the table", "Read the Bill Status table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " bill status(es) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing bill statuses could not be read"); return; }
 
-        // 3) + 4) Code / Remark, Submit — retry with different details on "already exists".
-        String details = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        byte[] filledPng = null;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            details = bs.fillDetails(attempt);
-            used++;
-            // Screenshot the FILLED form here — before Submit, which can clear the form or show a toast that
-            // would otherwise be what this step's screenshot ends up showing instead of the entered values.
-            try { filledPng = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(8000)); }
-            catch (Exception e) { System.out.println("BillStatus: filled-form screenshot failed - " + e.getMessage()); }
+        boolean formOk = bs.selectFormName();
+        step(page, "Select Form Name", "Open the Form Name dropdown and pick \"Bill Status\"", "\"Bill Status\" is selected",
+                formOk ? "Form Name set to Bill Status" : "Problem — " + bs.problems, formOk ? "PASS" : "FAIL");
+        if (!formOk) { addSummary("Result", "FAILED — " + bs.problems); return; }
+
+        String toast = "";
+        boolean ok = false;
+        String fill = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            fill = bs.fillCodeAndDescription(rows, attempt);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    bs.ok() ? fill : "Problem — " + bs.problems, bs.ok() ? "PASS" : "FAIL");
+            if (!bs.ok()) { if (attempt != 0) step(page, "Enter Code + Description (retry)", "Enter the Code + Description", "Both fields are accepted", "Problem — " + bs.problems, "FAIL"); addSummary("Result", "FAILED — " + bs.problems); return; }
+
             toast = bs.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;   // saved, or a different (non-retryable) message
-            System.out.println("BillStatus: attempt " + used + " (" + details + ") already exists — changing the details");
+            ok = bs.ok() && bs.saveSucceeded();
+            if (!ok && bs.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
         }
+        step(page, "Click Submit", "Click Submit", "The bill status is submitted", bs.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + bs.problems,
+                bs.problems.isEmpty() ? "PASS" : "FAIL");
 
-        boolean detOk = details.contains("Code=BS") && !details.contains("(no field)");
-        String detActual = details + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        if (filledPng != null && filledPng.length > 0) {
-            step(filledPng, "Enter Code and Remark", "Enter Code* (unique) and Remark*",
-                    "Code and Remark are entered", detActual, detOk ? "PASS" : "FAIL");
-        } else {
-            step(page, "Enter Code and Remark", "Enter Code* (unique) and Remark*",
-                    "Code and Remark are entered", detActual, detOk ? "PASS" : "FAIL");
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : bs.searchByCode(bs.lastCode)) if (r[0].equalsIgnoreCase(bs.lastCode) && r[1].equalsIgnoreCase(bs.lastDescription)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared\n" + bs.describeForm()
-                : (ok ? toast
-                      : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                : "Submit not confirmed - server returned: \"" + toast + "\"\nHTTP: " + bs.lastSaveHttp));
-        String stepActual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "") + actual;
-        if (bs.toastPng != null && bs.toastPng.length > 0) {
-            step(bs.toastPng, "Click Submit & success toast",
-                    "Click Submit; on 'already exists' change the details and Submit again",
-                    "A '... saved successfully' success toast is shown", stepActual, ok ? "PASS" : "FAIL");
-        } else {
-            step(page, "Click Submit & success toast",
-                    "Click Submit; on 'already exists' change the details and Submit again",
-                    "A '... saved successfully' success toast is shown", stepActual, ok ? "PASS" : "FAIL");
-        }
-
-        addSummary("Bill Status Code", bs.lastCode);
-        addSummary("Remark", bs.lastRemark);
-        addSummary("Field models", bs.lastCodeModel + " / " + bs.lastRemarkModel);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : (toast == null || toast.isEmpty() ? "Not confirmed" : toast));
+        addSummary("Existing bill statuses before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", bs.lastCode + " / " + bs.lastDescription);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

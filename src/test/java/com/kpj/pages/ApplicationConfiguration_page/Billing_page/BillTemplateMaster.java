@@ -1,30 +1,39 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Billing &gt; <b>Bill Template Master</b> — configuration screen Page Object.
+ * Application Configuration &gt; Billing &gt; <b>Bill Template Master</b> — Page Object, rewritten against
+ * the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Billing</b> → <b>Bill Template Master</b> (route
- * {@code #/BillTemplateList}) → <b>Add</b> ({@code #/add-BillTemplateMaster}) → enter <b>Code</b>,
- * <b>Template Name</b>, <b>Print Name</b>, <b>Group</b>, <b>Sub Group</b>, <b>Services</b>, <b>Quantity</b>,
- * <b>Unit Purchase Price</b> → click <b>Add</b> ({@code fnAddListOfServices}) to add the service line →
- * <b>Submit</b> ({@code fnIUDBillTemplate}) → success toast.</p>
- *
- * <p>Fields (discovered): {@code BillTemplate.code} / {@code .description} (Template Name) / {@code .printname};
- * cascade {@code .groupid} → {@code .subgroupid} → {@code .serviceitemid} (each loads after its parent);
- * {@code .quantity}; {@code .rate} (Unit Purchase Price); {@code .total} / {@code .totaltemplateamount} auto-compute.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box for "Bill Template"
+ * ({@code /billing/bill-templates}). The Add form ({@code /billing/bill-templates/new}) has <b>Code</b>
+ * ({@code #bt-code}), <b>Template Name</b> ({@code #bt-desc}), <b>Print Name</b> ({@code #bt-print}), then
+ * THREE cascading PrimeNG {@code p-select} dropdowns in document order — Group, Sub Group, Services — plus
+ * <b>Quantity</b> ({@code #bt-qty}) and <b>Rate</b> ({@code #bt-rate}); clicking the form's own (inner)
+ * <b>Add</b> button appends the line to a running list and updates <b>Total Template Amount</b>
+ * ({@code #bt-tta}). <b>Remark</b> is {@code #bt-rem}. The outer <b>Submit</b> button is confirmed live to
+ * be {@code type="button"} (NOT {@code type="submit"} like most other screens) — it must be matched by its
+ * text. A successful save shows "Bill Template Saved Successfully" and returns to the list, which renders
+ * as an <b>ag-Grid</b> (not {@code table.tbl}) with columns Action, Code, Template Name, Total Amount.</p>
  */
 public class BillTemplateMaster extends BasePage {
 
     public BillTemplateMaster(Page page) { super(page); }
 
-    public static String LIST_ROUTE = "#/BillTemplateList";
-    public static String ADD_ROUTE = "#/add-BillTemplateMaster";
-    public String lastCode = "";
-    public String lastTemplateName = "";
-    public String lastPrintName = "";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
+
+    public String lastCode = "", lastTemplateName = "", lastPrintName = "", lastToast = "";
+
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
 
     /** Realistic bill template names — a Template Name reads as data a person would type, not "Auto <thing> <CODE>". */
     private static final String[] TEMPLATE_NAMES = {
@@ -39,188 +48,232 @@ public class BillTemplateMaster extends BasePage {
             "Executive Checkup", "Imaging Package", "Physiotherapy Package", "Dental Package"
     };
 
-    // ---- navigation ------------------------------------------------------
+    // ---- navigation ------------------------------------------------------------------------------------------
+
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/bill-templates']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Bill Template");
+        if (href.isEmpty()) { problems.add("menu search for \"Bill Template\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        // "Billing" is ALSO a top-level module in the sidebar, listed before Application Configuration: an unscoped lookup clicks
-        // that one, which collapses the Application Configuration menu again. Look only inside the Application Configuration entry.
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document;"
-                + " const a=[...scope.querySelectorAll('a')].find(x=>/^\\s*billing\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a[href]')].find(x=>/bill\\s*template\\s*master/i.test(norm(x.textContent)) || /billtemplate/i.test(x.getAttribute('href')||'')); if(!a) return ''; a.id='__btMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__btMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("BillTemplateMaster.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-        }
-        if (!onScreen()) {
-            System.out.println("BillTemplateMaster.nav: direct route " + LIST_ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Bill Template Master menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        return onScreen();
     }
 
-    public boolean onScreen() {
-        return page.url().toLowerCase().contains("billtemplate");
+    public boolean onScreen() { return page.url().toLowerCase().matches(".*/billing/bill-templates/?(\\?.*)?$"); }
+
+    public boolean onForm() {
+        return page.url().toLowerCase().contains("/billing/bill-templates/new") && page.locator("#bt-code").count() > 0;
     }
 
-    // ---- actions ---------------------------------------------------------
+    // ---- the list (ag-Grid) --------------------------------------------------------------------------------
 
-    /** Real-click the <b>Add</b> button (polls). Lands on {@code #/add-BillTemplateMaster}. */
+    /** Every bill template as {code, templateName}; columns are Action, Code, Template Name, Total Amount. */
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('.ag-row')];"
+                + " return rows.map(row => { const tds=[...row.querySelectorAll('.ag-cell')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
+    }
+
+    /** Types {@code code} into the list's own "Search Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Search Code']}) and returns the matching rows — more reliable than scanning
+     *  every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Search Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1200);
+        return existing();
+    }
+
+    // ---- Add ---------------------------------------------------------------------------------------------
+
     public boolean clickAdd() {
-        boolean tagged = false;
-        for (int i = 0; i < 15 && !tagged; i++) {
-            tagged = Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__btAdd'; return true; }"));
-            if (!tagged) page.waitForTimeout(500);
-        }
-        if (!tagged) { System.out.println("BillTemplateMaster.clickAdd: Add button not found"); return false; }
-        try { page.locator("#__btAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("BillTemplateMaster.clickAdd: click failed - " + e.getMessage()); }
+        problems.clear();
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('input,select')].some(e=>e.offsetParent!==null && (e.getAttribute('ng-model')||'')==='BillTemplate.code')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { System.out.println("BillTemplateMaster.clickAdd: add form not ready"); }
-        waitForAngular(800);
+            // Confirmed live: the "Add" control here is an <a routerlink> styled as a button, not a <button>.
+            page.locator("a:has-text('Add'), button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Add button could not be clicked"); return false; }
+        for (int i = 0; i < 80 && !onForm(); i++) page.waitForTimeout(250);
+        if (!onForm()) problems.add("the Bill Template form did not open (" + page.url() + ")");
+        return ok();
+    }
+
+    // ---- fill ----------------------------------------------------------------------------------------------
+
+    private boolean type(String id, String value, String what) {
+        Locator in = page.locator("#" + id);
+        try {
+            in.scrollIntoViewIfNeeded();
+            in.click(new Locator.ClickOptions().setTimeout(5000));
+            in.fill("", new Locator.FillOptions().setTimeout(5000));
+            in.pressSequentially(value, new Locator.PressSequentiallyOptions().setDelay(30));
+        } catch (Exception e) { problems.add("the " + what + " could not be typed"); return false; }
+        page.waitForTimeout(300);
         return true;
     }
 
-    /** Enter Code, Template Name, Print Name; cascade Group → Sub Group → Services (each via a REAL Playwright
-     *  selectOption so the ng-change loads the dependent — synthetic change does NOT); Quantity + Unit Purchase
-     *  Price (rate). {@code attempt} shifts Code, Template Name and Print Name so a retry after an "already
-     *  exists" toast submits genuinely different details. Returns a summary of the values set. */
-    public String fillDetails(int attempt) {
-        String code = "BT" + String.format("%06d", Math.abs((System.nanoTime() + attempt * 7919L) % 1000000));
-        lastCode = code;
-        lastTemplateName = TEMPLATE_NAMES[attempt % TEMPLATE_NAMES.length] + (attempt >= TEMPLATE_NAMES.length ? " " + (attempt / TEMPLATE_NAMES.length + 1) : "");
-        lastPrintName = PRINT_NAMES[attempt % PRINT_NAMES.length] + (attempt >= PRINT_NAMES.length ? " " + (attempt / PRINT_NAMES.length + 1) : "");
-        // Text fields (JS binding is fine).
-        page.evaluate("(a) => { const A=window.angular; const set=(ng,v)=>{ const e=[...document.querySelectorAll(\"[ng-model='\"+ng+\"']\")].find(x=>x.offsetParent!==null); if(!e) return; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); };"
-                + " set('BillTemplate.code',a.code); set('BillTemplate.description',a.templateName); set('BillTemplate.printname',a.printName); }",
-                java.util.Map.of("code", code, "templateName", lastTemplateName, "printName", lastPrintName));
-        waitForAngular(300);
-        // Not every Group has Sub Groups, and not every Sub Group has Services — search the Group→SubGroup→Service
-        // cascade (real selectOption so ng-change fires) until a full chain is found.
-        String group = "(no-opt)", subgroup = "(no-opt)", service = "(no-opt)";
-        int groupCount = realCount("BillTemplate.groupid");
-        boolean done = false;
-        for (int gi = 1; gi <= Math.min(groupCount, 15) && !done; gi++) {
-            String g = selectRealOrdinal("BillTemplate.groupid", gi);
-            if (g.startsWith("(")) continue;
-            waitForAngular(800);
-            pollHasReal("BillTemplate.subgroupid", 8000);
-            int subCount = realCount("BillTemplate.subgroupid");
-            if (subCount == 0) continue; // this Group has no Sub Groups — try the next Group
-            for (int sj = 1; sj <= Math.min(subCount, 15) && !done; sj++) {
-                String s = selectRealOrdinal("BillTemplate.subgroupid", sj);
-                if (s.startsWith("(")) continue;
-                waitForAngular(800);
-                pollHasReal("BillTemplate.serviceitemid", 12000);
-                if (realCount("BillTemplate.serviceitemid") > 0) {
-                    String sv = selectRealOrdinal("BillTemplate.serviceitemid", 1);
-                    if (!sv.startsWith("(")) { group = g; subgroup = s; service = sv; done = true; }
+    /** PrimeNG shows this literal text as a fake, non-clickable "option" when a dropdown's filtered list is empty. */
+    private static boolean isPlaceholder(String text) {
+        return text == null || text.isEmpty() || text.trim().equalsIgnoreCase("No results found");
+    }
+
+    /** Click the {@code index}-th dropdown trigger to open its panel; waits for at least one option to render.
+     *  Returns the Locator for its options (count may still be 0 if the panel failed to open). */
+    private Locator openDropdown(int index, String what) {
+        Locator trigger = page.locator("main .p-select-dropdown").nth(index);
+        try { trigger.click(new Locator.ClickOptions().setTimeout(6000)); }
+        catch (Exception e) { problems.add("the " + what + " dropdown could not be opened"); }
+        Locator options = page.locator("li[role=option]");
+        for (int i = 0; i < 30 && options.count() == 0; i++) page.waitForTimeout(300);
+        return options;
+    }
+
+    /** The text of every REAL (non-placeholder) option currently in {@code options} (panel already open). */
+    private java.util.List<String> realTexts(Locator options) {
+        java.util.List<String> texts = new ArrayList<>();
+        int count = options.count();
+        for (int i = 0; i < count; i++) {
+            String t = options.nth(i).textContent();
+            if (!isPlaceholder(t)) texts.add(t.trim());
+        }
+        return texts;
+    }
+
+    /** Click the option matching {@code text} exactly in the ALREADY-OPEN {@code options} panel — does NOT
+     *  re-click the dropdown trigger (that would just toggle the open panel closed). */
+    private boolean clickOptionByText(Locator options, String text, String what) {
+        int count = options.count();
+        for (int i = 0; i < count; i++) {
+            String t = options.nth(i).textContent();
+            if (t != null && t.trim().equals(text)) {
+                try { options.nth(i).click(new Locator.ClickOptions().setTimeout(5000)); }
+                catch (Exception e) { problems.add("the " + what + " option \"" + text + "\" could not be clicked"); return false; }
+                page.waitForTimeout(500);
+                return true;
+            }
+        }
+        problems.add("the " + what + " option \"" + text + "\" was not found");
+        return false;
+    }
+
+    /** Find a Group -> Sub Group -> Services chain that is fully real (not every Group has Sub Groups, and not
+     *  every Sub Group has Services) — tries "Bed" first (confirmed live to have a full chain), then any other
+     *  Group in order. Returns {group, subgroup, service} (each "" if none could be found). */
+    private String[] findWorkingCascade() {
+        Locator groupOptions = openDropdown(0, "Group");
+        java.util.List<String> groups = realTexts(groupOptions);
+        if (groups.isEmpty()) { problems.add("the Group dropdown had no real options"); return new String[]{"", "", ""}; }
+        java.util.List<String> ordered = new ArrayList<>();
+        if (groups.contains("Bed")) ordered.add("Bed");
+        for (String g : groups) if (!g.equals("Bed")) ordered.add(g);
+
+        for (int gi = 0; gi < Math.min(ordered.size(), 25); gi++) {
+            String group = ordered.get(gi);
+            Locator curGroupOptions = (gi == 0) ? groupOptions : openDropdown(0, "Group");
+            if (!clickOptionByText(curGroupOptions, group, "Group")) continue;
+
+            Locator subOptionsFirst = openDropdown(1, "Sub Group");
+            java.util.List<String> subgroups = realTexts(subOptionsFirst);
+            if (subgroups.isEmpty()) continue; // this Group has no Sub Groups - try the next Group
+            for (int si = 0; si < Math.min(subgroups.size(), 10); si++) {
+                String subgroup = subgroups.get(si);
+                Locator curSubOptions = (si == 0) ? subOptionsFirst : openDropdown(1, "Sub Group");
+                if (!clickOptionByText(curSubOptions, subgroup, "Sub Group")) continue;
+
+                Locator svcOptions = openDropdown(2, "Services");
+                java.util.List<String> services = realTexts(svcOptions);
+                if (!services.isEmpty()) {
+                    String svc = services.get(0);
+                    if (clickOptionByText(svcOptions, svc, "Services")) return new String[]{group, subgroup, svc};
                 }
             }
-            System.out.println("BillTemplate: group '" + g + "' subCount=" + subCount + (done ? " -> DONE" : " -> no service, next group"));
+            System.out.println("BillTemplateMaster: Group '" + group + "' has " + subgroups.size() + " Sub Group(s) but none has a Service - trying the next Group");
         }
-        // Quantity + Unit Purchase Price (rate). NOTE: fnAddListOfServices validates quantity/rate but shows the
-        // MISLABELED toast "Please Enter Discount (%)" when either is empty — so always set BOTH to real values.
-        setQuantityAndRate();
-        waitForAngular(400);
-        Object rate = page.evaluate("() => { const r=[...document.querySelectorAll(\"[ng-model='BillTemplate.rate']\")].find(x=>x.offsetParent!==null); return r?r.value:''; }");
-        return "Code=" + code + " | TemplateName=" + lastTemplateName + " | PrintName=" + lastPrintName
-                + " | Group=" + group + " | SubGroup=" + subgroup + " | Services=" + service
-                + " | Quantity=1 | UnitPurchasePrice=" + (rate == null ? "" : rate);
+        problems.add("no Group/Sub Group had a full Services chain");
+        return new String[]{"", "", ""};
     }
 
-    /** Set Quantity (1) and Unit Purchase Price / rate (100) — both non-empty (guards the mislabeled
-     *  "Please Enter Discount (%)" validation which really means quantity/rate is empty). */
-    private void setQuantityAndRate() {
-        page.evaluate("() => { const A=window.angular; const $=window.jQuery;"
-                + " const setNg=(ng,v)=>{ const e=[...document.querySelectorAll(\"[ng-model='\"+ng+\"']\")].find(x=>x.offsetParent!==null); if(!e) return; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); if($){try{$(e).trigger('input').trigger('change');}catch(x){}} };"
-                + " setNg('BillTemplate.quantity','1'); setNg('BillTemplate.rate','100'); }");
-        waitForAngular(300);
+    /** Fill Code, Template Name, Print Name, then the Group -> Sub Group -> Services cascade. {@code attempt}
+     *  shifts Code/Template Name/Print Name so a retry after "already exists" submits genuinely different
+     *  details. */
+    public String fillDetails(int attempt) {
+        problems.clear();
+        String code = "BT" + String.format("%06d", Math.abs((System.nanoTime() + attempt * 7919L) % 1000000));
+        lastCode = code;
+        lastTemplateName = TEMPLATE_NAMES[attempt % TEMPLATE_NAMES.length] + " " + ((System.currentTimeMillis() + attempt) % 100000);
+        lastPrintName = PRINT_NAMES[attempt % PRINT_NAMES.length] + " " + ((System.currentTimeMillis() + attempt) % 100000);
+
+        boolean okCode = type("bt-code", code, "Code");
+        boolean okName = type("bt-desc", lastTemplateName, "Template Name");
+        boolean okPrint = type("bt-print", lastPrintName, "Print Name");
+
+        String[] cascade = findWorkingCascade();
+        String group = cascade[0], subgroup = cascade[1], service = cascade[2];
+
+        boolean okQty = type("bt-qty", "1", "Quantity");
+        boolean okRate = type("bt-rate", "100", "Rate");
+
+        return "Code=" + (okCode ? code : "(failed)") + " | TemplateName=" + (okName ? lastTemplateName : "(failed)")
+                + " | PrintName=" + (okPrint ? lastPrintName : "(failed)")
+                + " | Group=" + (group.isEmpty() ? "(none)" : group) + " | SubGroup=" + (subgroup.isEmpty() ? "(none)" : subgroup)
+                + " | Services=" + (service.isEmpty() ? "(none)" : service)
+                + " | Quantity=" + (okQty ? "1" : "(failed)") + " | Rate=" + (okRate ? "100" : "(failed)");
     }
 
-    /** Count real (non "-Select-") options currently in the {@code selNg} dropdown. */
-    private int realCount(String selNg) {
-        Object c = page.evaluate("(s) => { const e=document.querySelector(s); if(!e) return 0; return [...e.options].filter(o=>o.value && !/^-*\\s*select/i.test((o.textContent||'').trim())).length; }",
-                "select[ng-model='" + selNg + "']");
-        return c instanceof Number ? ((Number) c).intValue() : 0;
-    }
-
-    /** Poll (up to {@code timeoutMs}) for the {@code selNg} dropdown to have at least one real option. */
-    private void pollHasReal(String selNg, int timeoutMs) {
-        try {
-            page.waitForFunction("(s) => { const e=document.querySelector(s); return e && [...e.options].some(o=>o.value && !/^-*\\s*select/i.test((o.textContent||'').trim())); }",
-                    "select[ng-model='" + selNg + "']", new Page.WaitForFunctionOptions().setTimeout(timeoutMs));
-        } catch (Exception ignore) { }
-    }
-
-    /** REAL Playwright selectOption of the {@code ordinal}-th (1-based) real option of {@code selNg} (fires the
-     *  ng-change that loads dependents). Returns the chosen option text, or an {@code (…)} marker. */
-    private String selectRealOrdinal(String selNg, int ordinal) {
-        String sel = "select[ng-model='" + selNg + "']";
-        Object idx = page.evaluate("(a) => { const e=document.querySelector(a.s); if(!e) return -1; const reals=[...e.options].map((o,i)=>({o,i})).filter(x=>x.o.value && !/^-*\\s*select/i.test((x.o.textContent||'').trim())); return reals.length>=a.ord ? reals[a.ord-1].i : -1; }",
-                java.util.Map.of("s", sel, "ord", ordinal));
-        int i = idx instanceof Number ? ((Number) idx).intValue() : -1;
-        if (i < 0) return "(no-opt)";
-        String chosen = "(no)";
-        try {
-            page.locator(sel).selectOption(new com.microsoft.playwright.options.SelectOption().setIndex(i));
-            chosen = String.valueOf(page.evaluate("(s) => { const e=document.querySelector(s); return (e.options[e.selectedIndex]||{}).textContent||''; }", sel)).trim();
-        } catch (Exception e) { System.out.println("selectRealOrdinal: selectOption failed for " + selNg + " - " + e.getMessage()); return "(err)"; }
-        waitForAngular(600);
-        return chosen;
-    }
-
-    /** Click the <b>Add</b> button ({@code fnAddListOfServices}) that adds the service line to the grid. Returns the
-     *  toast (if any) OR "(row added)" if a detail row appeared, else "". */
+    /** Click the form's own (inner) Add button to add the service line to the running list. Returns the new
+     *  Total Template Amount, or "" if the line was not added. */
     public String addServiceLine() {
-        setQuantityAndRate(); // re-assert — selecting the service can async-reset rate to empty (mislabeled "Discount (%)")
-        int before = ((Number) page.evaluate("() => document.querySelectorAll('.ui-grid-row, table tbody tr').length")).intValue();
-        page.evaluate("() => { window.__btToasts=[]; if(window.__btObs) window.__btObs.disconnect();"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__btToasts.includes(t)) window.__btToasts.push(t); }); };"
-                + " window.__btObs=new MutationObserver(grab); window.__btObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/fnAddListOfServices/.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null); if(b) b.click(); }");
-        waitForAngular(1200);
-        Object toast = page.evaluate("() => { const a=window.__btToasts||[]; return a.find(x=>/service|added|success|please|select|enter|required/i.test(x)) || a[0] || ''; }");
-        String t = toast == null ? "" : toast.toString().trim();
-        int after = ((Number) page.evaluate("() => document.querySelectorAll('.ui-grid-row, table tbody tr').length")).intValue();
-        if (t.isEmpty() && after > before) t = "(service row added)";
-        return t;
+        Object before = page.evaluate("() => { const e=document.getElementById('bt-tta'); return e? e.value : ''; }");
+        try {
+            page.locator("main button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the inner Add button could not be clicked"); return ""; }
+        page.waitForTimeout(600);
+        Object after = page.evaluate("() => { const e=document.getElementById('bt-tta'); return e? e.value : ''; }");
+        return after == null ? "" : after.toString();
     }
 
-    /** Click <b>Submit</b> ({@code fnIUDBillTemplate}) and return the success toast. */
+    // ---- submit ------------------------------------------------------------------------------------------------
+
+    /** This screen's Submit is confirmed live to be {@code type="button"} (not {@code type="submit"}). */
     public String submitAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__btToasts=[]; if(window.__btObs) window.__btObs.disconnect();"
-                + " try{ if(window.toastr) toastr.clear(); }catch(e){} document.querySelectorAll('#toast-container .toast, .toast-message').forEach(t=>t.remove());"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__btToasts.includes(t)) window.__btToasts.push(t); }); };"
-                + " window.__btObs=new MutationObserver(grab); window.__btObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=submit]')].find(x=>/fnIUDBillTemplate/.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null)"
-                + " || [...document.querySelectorAll('button,input[type=submit]')].find(x=>/^\\s*submit\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__btSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("submitAndGetToast: Submit button not found"); return ""; }
-        try { page.locator("#__btSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("submitAndGetToast: Submit click failed - " + e.getMessage()); }
+        lastToast = "";
         try {
-            page.waitForFunction("() => (window.__btToasts||[]).some(a=>/template|bill|saved|success|added|updated|please|select|enter|required|exist|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__btToasts||[]).includes(t)) (window.__btToasts=window.__btToasts||[]).push(t); }); }");
+            page.locator("main button:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && lastToast.isEmpty(); i++) {
+            lastToast = readToast();
+            if (lastToast.isEmpty()) page.waitForTimeout(250);
         }
-        Object r = page.evaluate("() => { const a=window.__btToasts||[]; return a.find(x=>/saved|added|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+        return lastToast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
+        return r == null ? "" : r.toString();
     }
 }

@@ -1,221 +1,165 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Billing &gt; <b>Payor</b> (Receivable Master) — configuration screen Page Object.
+ * Application Configuration &gt; Billing &gt; <b>Payor</b> — Page Object, rewritten against the redesigned
+ * nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Billing</b> → <b>Payor</b> (route {@code #/receivableMaster}) →
- * <b>Add</b> ({@code #/add-receivable}) → enter <b>Payor Type</b>, <b>Payable Code</b>, <b>Payor</b>,
- * <b>Primary Phone No</b>, <b>E-mail</b>, <b>Primary Contact Person</b> → <b>Submit</b>
- * ({@code fnIUDReceivable}) → toast → verify in the list table.</p>
+ * <p>Confirmed live: in this UI the screen is titled "Receivable Master" and reached via the sidebar's own
+ * "Search menu" box for "Receivable Master" ({@code /billing/receivables}). The Add form
+ * ({@code /billing/receivables/new}, header "Add payor") has fields {@code #rc-code} (Payable Code*),
+ * {@code #rc-name} (Payor*), {@code #rc-phone} (Primary Phone No*), {@code #rc-person} (Primary Contact
+ * Person*), {@code #rc-email} (Email*), plus 9 PrimeNG {@code p-select} dropdowns in document order: Payor
+ * Type* (index 0), Country, State, City, Area, Payor Category, Parent Company, Payor Sub Category, Payor
+ * Status* (index 8).</p>
  *
- * <p>Fields (the required *): {@code receivable.ReceivableTypeID} (Payor Type select), {@code .ReceivableCode}
- * (Payable Code), {@code .ReceivableName} (Payor), {@code .PrimaryPhoneNo}, {@code .EmailID},
- * {@code .PrimaryContactPerson}. (Many other optional fields — Address/Country/City/etc. — are left blank.)
- * NOTE: several menu links read "Payor"; the master is the one whose href is {@code #/receivableMaster}
- * (NOT {@code associatereceivableMaster}, {@code CompanyPaymentSettlement} or {@code COMPANY}).</p>
+ * <p><b>Known app defect, not script-fixable</b>: the two REQUIRED dropdowns — Payor Type
+ * ({@code #rc-type}) and Payor Status ({@code #rc-pstatus}) — are rendered permanently disabled
+ * ({@code class="p-disabled"}) on the Add form, confirmed live on a completely fresh login (full logout +
+ * re-login, not just a stale page state). Their option lists ARE populated server-side (confirmed via
+ * {@code GET /api/billing/config-finance/receivables/lookups} returning 29 {@code receivableTypes}), so this
+ * is not a missing-data issue — the controls themselves are locked. A new Payor cannot be saved via this UI
+ * at all right now, the same class of defect as {@link Group}.</p>
  */
 public class Payor extends BasePage {
 
     public Payor(Page page) { super(page); }
 
-    public static String LIST_ROUTE = "#/receivableMaster";
-    public static String ADD_ROUTE = "#/add-receivable";
-    public String lastCode = "";
-    public String lastName = "";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    /** Realistic Payor (insurer / company) names — a fresh one is picked per retry attempt after "already exists". */
-    private static final String[] PAYOR_NAMES = {
-            "Allianz General Insurance", "AIA Malaysia", "Great Eastern Life Assurance", "Prudential Assurance",
-            "AXA Affin General Insurance", "Zurich Insurance Malaysia", "Etiqa Insurance", "Tokio Marine Life Insurance",
-            "MSIG Insurance", "Manulife Insurance"
-    };
+    public String lastCode = "", lastName = "";
 
-    // ---- navigation ------------------------------------------------------
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    // ---- navigation ------------------------------------------------------------------------------------------
+
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/receivables']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Receivable Master");
+        if (href.isEmpty()) { problems.add("menu search for \"Receivable Master\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        // "Billing" is ALSO a top-level module in the sidebar, listed before Application Configuration: an unscoped lookup clicks
-        // that one, which collapses the Application Configuration menu again. Look only inside the Application Configuration entry.
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document;"
-                + " const a=[...scope.querySelectorAll('a')].find(x=>/^\\s*billing\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        // The Payor master link — href is exactly #/receivableMaster (NOT associatereceivableMaster).
-        Object href = page.evaluate("() => { const a=[...document.querySelectorAll('a[href]')].find(x=>{ const h=x.getAttribute('href')||''; return /(^|[^e])receivableMaster/i.test(h) && !/associate/i.test(h); }); if(!a) return ''; a.id='__payorMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__payorMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("Payor.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-        }
-        if (!onScreen()) {
-            System.out.println("Payor.nav: direct route " + LIST_ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Receivable Master menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        return onScreen();
     }
 
-    public boolean onScreen() {
-        String u = page.url().toLowerCase();
-        return u.contains("receivablemaster") && !u.contains("associate");
+    public boolean onScreen() { return page.url().toLowerCase().matches(".*/billing/receivables/?(\\?.*)?$"); }
+
+    public boolean onForm() { return page.url().toLowerCase().contains("/billing/receivables/new"); }
+
+    public String currentScreen() { return page.url(); }
+
+    // ---- the list (ag-Grid) ----------------------------------------------------------------------------------
+
+    public void setRowsPerPageMax() { }
+
+    /** Every payor as {code, name}; columns are Action, Payor Code, Payor Name, Status. */
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('.ag-row')];"
+                + " return rows.map(row => { const tds=[...row.querySelectorAll('.ag-cell')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
     }
 
-    // ---- actions ---------------------------------------------------------
+    /** Types {@code code} into the list's own global filter box (confirmed live:
+     *  {@code input[aria-label='Filter payors']}) and returns the matching rows. */
+    public List<String[]> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter payors']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1200);
+        return existing();
+    }
 
-    /** Real-click the <b>Add</b> button (polls). Lands on {@code #/add-receivable}. */
+    // ---- Add ---------------------------------------------------------------------------------------------
+
     public boolean clickAdd() {
-        boolean tagged = false;
-        for (int i = 0; i < 15 && !tagged; i++) {
-            tagged = Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__payorAdd'; return true; }"));
-            if (!tagged) page.waitForTimeout(500);
-        }
-        if (!tagged) { System.out.println("Payor.clickAdd: Add button not found"); return false; }
-        try { page.locator("#__payorAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("Payor.clickAdd: click failed - " + e.getMessage()); }
+        problems.clear();
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('input,select')].some(e=>e.offsetParent!==null && (e.getAttribute('ng-model')||'')==='receivable.ReceivableCode')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { System.out.println("Payor.clickAdd: add form not ready"); }
-        waitForAngular(800);
-        return true;
+            page.locator("button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Add button could not be clicked"); return false; }
+        for (int i = 0; i < 80 && !onForm(); i++) page.waitForTimeout(250);
+        if (!onForm()) problems.add("the Receivable Master form did not open (" + page.url() + ")");
+        return ok();
     }
 
-    /**
-     * Enter Payor Type (select, first real), Payable Code, Payor, Primary Phone No, E-mail, Primary Contact Person.
-     * {@code attempt} shifts BOTH Payable Code and Payor so a retry after an "already exists" toast submits
-     * genuinely different details.
-     */
+    /** True when the two required dropdowns (Payor Type, Payor Status) are disabled — the known app defect. */
+    public boolean typeAndStatusAreDisabled() {
+        Object r = page.evaluate("() => {" + JS + " const t=document.getElementById('rc-type'), s=document.getElementById('rc-pstatus');"
+                + " const dis=el=>{ if(!el) return false; const w=el.closest('.p-select'); return !!w && w.classList.contains('p-disabled'); };"
+                + " return dis(t) && dis(s); }");
+        return Boolean.TRUE.equals(r);
+    }
+
+    // ---- form ------------------------------------------------------------------------------------------------
+
+    /** Fill the always-fillable required fields (Payable Code, Payor name, Primary Phone No, Primary Contact
+     *  Person, Email) with a fresh value for this attempt. Does NOT touch Payor Type / Payor Status (see
+     *  {@link #typeAndStatusAreDisabled()}). */
     public String fillDetails(int attempt) {
-        String code = "PY" + String.format("%06d", Math.abs((System.nanoTime() + attempt * 7919L) % 1000000));
-        lastCode = code;
-        lastName = PAYOR_NAMES[attempt % PAYOR_NAMES.length] + (attempt >= PAYOR_NAMES.length ? " " + (attempt / PAYOR_NAMES.length + 1) : "");
-        // Payor Type — real selectOption (first real).
-        String payorType = "(no-opt)";
+        problems.clear();
+        String code = "PY" + (100000 + (int) (Math.random() * 900000));
+        String name = "Test Payor Automation " + (1000 + attempt);
         try {
-            page.waitForFunction("() => { const e=document.querySelector(\"select[ng-model='receivable.ReceivableTypeID']\"); return e && [...e.options].some(o=>o.value && (o.textContent||'').trim() && !/^-*\\s*select/i.test((o.textContent||'').trim())); }",
-                    null, new Page.WaitForFunctionOptions().setTimeout(10000));
-            Object idx = page.evaluate("() => { const e=document.querySelector(\"select[ng-model='receivable.ReceivableTypeID']\"); return [...e.options].findIndex(o=>o.value && (o.textContent||'').trim() && !/^-*\\s*select/i.test((o.textContent||'').trim())); }");
-            int i = idx instanceof Number ? ((Number) idx).intValue() : 1;
-            page.locator("select[ng-model='receivable.ReceivableTypeID']").selectOption(new com.microsoft.playwright.options.SelectOption().setIndex(i));
-            waitForAngular(400);
-            payorType = String.valueOf(page.evaluate("() => { const e=document.querySelector(\"select[ng-model='receivable.ReceivableTypeID']\"); return (e.options[e.selectedIndex]||{}).textContent||''; }")).trim();
-        } catch (Exception e) { System.out.println("fillDetails: Payor Type select failed - " + e.getMessage()); }
-        // Text fields — use a REAL Playwright .fill() (types + fires proper events); JS $setViewValue did not commit
-        // the model for PrimaryContactPerson (an input directive on that field).
-        String pc = fillText("receivable.ReceivableCode", code);
-        String pn = fillText("receivable.ReceivableName", lastName);
-        String ph = fillText("receivable.PrimaryPhoneNo", "0123456789");
-        String em = fillText("receivable.EmailID", "auto" + code.toLowerCase() + "@test.com");
-        String cp = fillText("receivable.PrimaryContactPerson", "Auto Contact Person");
-        // Payor Status is a mandatory (*) dropdown on the Details tab. Left at "--Select--" Submit saves nothing and shows no toast.
-        String status = selectByLabel("payor\\s*status");
-        waitForAngular(400);
-        return "PayorType=" + payorType + " | PayableCode=" + pc + " | Payor=" + pn
-                + " | PrimaryPhoneNo=" + ph + " | Email=" + em + " | PrimaryContactPerson=" + cp + " | PayorStatus=" + status;
+            page.locator("#rc-code").fill(code, new Locator.FillOptions().setTimeout(5000));
+            page.locator("#rc-name").fill(name, new Locator.FillOptions().setTimeout(5000));
+            page.locator("#rc-phone").fill("0123456789", new Locator.FillOptions().setTimeout(5000));
+            page.locator("#rc-person").fill("Test Contact", new Locator.FillOptions().setTimeout(5000));
+            page.locator("#rc-email").fill("test" + (1000 + attempt) + "@example.com", new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("a required text field could not be filled"); return ""; }
+        lastCode = code; lastName = name;
+        page.waitForTimeout(300);
+        return "Code=" + code + " | Name=" + name;
     }
 
-    /**
-     * Choose a real option (preferring "Active") in the select that belongs to the label matching {@code labelRegex}. The select is
-     * found through its label rather than a guessed ng-model, and set in the page with change events fired through Angular and jQuery.
-     * The list can load a moment after the form opens, so it is polled.
-     *
-     * @return the chosen text plus its ng-model, or {@code (no-label)} / {@code (no-select)} / {@code (no-option)}
-     */
-    private String selectByLabel(String labelRegex) {
-        String r = "(no-option)";
-        for (int i = 0; i < 12 && r.startsWith("(no-option)"); i++) {
-            if (i > 0) waitForAngular(500);
-            Object o = page.evaluate("(rx) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const lab=[...document.querySelectorAll('label')].find(l=>new RegExp(rx,'i').test(norm(l.textContent)) && l.offsetParent!==null);"
-                    + " if(!lab) return '(no-label)';"
-                    + " let sel=null; const f=lab.getAttribute('for'); if(f) sel=document.getElementById(f);"
-                    + " for(let c=lab.parentElement, n=0; !sel && c && n<4; c=c.parentElement, n++) sel=c.querySelector('select');"
-                    + " if(!sel) return '(no-select)';"
-                    + " const real=x=>x.value && norm(x.textContent) && !/^-*\\s*select/i.test(norm(x.textContent));"
-                    + " const opts=[...sel.options]; let k=opts.findIndex(x=>real(x) && /^active$/i.test(norm(x.textContent))); if(k<0) k=opts.findIndex(real);"
-                    + " if(k<0) return '(no-option)';"
-                    + " sel.selectedIndex=k; sel.dispatchEvent(new Event('change',{bubbles:true}));"
-                    + " try{ window.angular.element(sel).triggerHandler('change'); }catch(e){}"
-                    + " if(window.jQuery){ try{ window.jQuery(sel).trigger('change'); }catch(e){} }"
-                    + " return norm(sel.options[k].textContent)+' ['+(sel.getAttribute('ng-model')||'?')+']'; }", labelRegex);
-            r = o == null ? "(no-option)" : o.toString();
-        }
-        waitForAngular(300);
-        return r;
-    }
+    // ---- submit ------------------------------------------------------------------------------------------------
 
-    /** Real Playwright fill of the (first visible) input bound to {@code ng-model}. Returns the value, or "(no)". */
-    private String fillText(String ng, String value) {
-        com.microsoft.playwright.Locator loc = page.locator("[ng-model='" + ng + "']").first();
-        try {
-            loc.click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(4000));
-            loc.fill("");
-            loc.fill(value);
-            loc.blur();
-            waitForAngular(150);
-            return value;
-        } catch (Exception e) { System.out.println("fillText: failed for " + ng + " - " + e.getMessage()); return "(no)"; }
-    }
-
-    /** Click <b>Submit</b> ({@code fnIUDReceivable}) and return the toast (toastr cleared first). */
     public String submitAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__pyToasts=[]; if(window.__pyObs) window.__pyObs.disconnect();"
-                + " try{ if(window.toastr) toastr.clear(); }catch(e){} document.querySelectorAll('#toast-container .toast, .toast-message').forEach(t=>t.remove());"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__pyToasts.includes(t)) window.__pyToasts.push(t); }); };"
-                + " window.__pyObs=new MutationObserver(grab); window.__pyObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=submit]')].find(x=>/fnIUDReceivable/.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null)"
-                + " || [...document.querySelectorAll('button,input[type=submit]')].find(x=>/^\\s*submit\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__payorSubmit'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("submitAndGetToast: Submit button not found"); return ""; }
-        try { page.locator("#__payorSubmit").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("submitAndGetToast: Submit click failed - " + e.getMessage()); }
+        String toast = "";
         try {
-            page.waitForFunction("() => (window.__pyToasts||[]).some(a=>/payor|receivable|saved|success|added|updated|please|enter|select|valid|required|exist|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__pyToasts||[]).includes(t)) (window.__pyToasts=window.__pyToasts||[]).push(t); }); }");
+            page.locator("button[type=submit]:has-text('Submit')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Submit button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && toast.isEmpty(); i++) {
+            toast = readToast();
+            if (toast.isEmpty()) page.waitForTimeout(250);
         }
-        Object r = page.evaluate("() => { const a=window.__pyToasts||[]; return a.find(x=>/saved|added|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+        return toast;
     }
 
-    /** After Submit, open the list ({@code #/receivableMaster}) and confirm the added Payor is there. The list grid
-     *  is EMPTY until filtered — type the Payable Code into the <b>Payor Code</b> column filter (the first
-     *  {@code .ui-grid-filter-input}), which loads the matching row(s). Returns the matched row text, or "". */
-    public String findAddedInList() {
-        if (!onScreen() || page.url().toLowerCase().contains("add-")) {
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-        }
-        waitForAngular(1000);
-        // Set the Payor Code column filter (first .ui-grid-filter-input) via JS input events — ui-grid picks it up.
-        page.evaluate("(code) => { const f=document.querySelector('.ui-grid-filter-input'); if(f){ const c=window.angular&&angular.element(f).controller('ngModel'); f.value=code; if(c){c.$setViewValue(code);c.$render();} f.dispatchEvent(new Event('input',{bubbles:true})); f.dispatchEvent(new Event('keyup',{bubbles:true})); f.dispatchEvent(new Event('change',{bubbles:true})); } }", lastCode);
-        waitForAngular(1200);
-        // Click the top Search button (the list grid is server-loaded — Search fetches the filtered rows).
-        page.evaluate("() => { const b=[...document.querySelectorAll('button,a,input[type=button],input[type=submit]')].find(x=>/^\\s*search\\s*$/i.test((x.textContent||x.value||'').replace(/\\s+/g,' ').trim()) && x.offsetParent!==null); if(b) b.click(); }");
-        // wait for a matching row/data to appear
-        try {
-            page.waitForFunction("(code) => { const up=s=>(s||'').toUpperCase(); const cc=up(code);"
-                    + " if([...document.querySelectorAll('.ui-grid-row')].some(r=>up(r.textContent||'').includes(cc))) return true;"
-                    + " let hit=false; document.querySelectorAll('*').forEach(el=>{ if(hit) return; try{ const s=angular.element(el).scope(); const d=(s&&s.grid&&s.grid.options&&s.grid.options.data)||(s&&s.gridOptions&&s.gridOptions.data); if(d&&d.some(x=>JSON.stringify(x).toUpperCase().includes(cc))) hit=true; }catch(e){} }); return hit; }",
-                    lastCode, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        waitForAngular(800);
-        Object r = page.evaluate("(code) => { const up=s=>(s||'').replace(/\\s+/g,' ').trim().toUpperCase(); const cc=up(code);"
-                + " const rows=[...document.querySelectorAll('.ui-grid-row')];"
-                + " for(const row of rows){ const cells=[...row.querySelectorAll('.ui-grid-cell-contents, td')].map(c=>up(c.textContent)); if(cells.some(c=>c===cc || c.includes(cc))) return (row.textContent||'').replace(/\\s+/g,' ').trim().slice(0,160); }"
-                // fall back to the grid data array (avoids virtualization)
-                + " let found=''; document.querySelectorAll('*').forEach(el=>{ if(found) return; try{ const s=angular.element(el).scope(); const d=(s&&s.grid&&s.grid.options&&s.grid.options.data)||(s&&s.gridOptions&&s.gridOptions.data); if(d){ const m=d.find(x=>JSON.stringify(x).toUpperCase().includes(cc)); if(m){ found=Object.values(m).filter(v=>v!=null && typeof v!=='object').join(' | ').slice(0,160); } } }catch(e){} }); return found; }", lastCode);
-        return r == null ? "" : r.toString().trim();
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
+        return r == null ? "" : r.toString();
     }
 }

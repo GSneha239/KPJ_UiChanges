@@ -9,17 +9,17 @@ import com.kpj.pages.LoginPage;
  * Application Configuration &gt; Admission &gt; <b>Ward</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Ward</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b>, <b>Remark</b>, <b>Floor</b>.</li>
- *   <li>Click <b>Submit</b>; wait for the success toast. If the toast says the code/remark already exists,
- *       change the details and Submit again.</li>
+ *   <li>Open the screen; click <b>Add</b>.</li>
+ *   <li>Enter a unique <b>Code</b> + <b>Remark</b>; select a <b>Floor</b>.</li>
+ *   <li>Click <b>Submit</b> — expect the success toast.</li>
  * </ol>
+ *
+ * <p><b>Known app defect, not script-fixable</b>: {@code POST /api/ipd/masters/ward/save} returns HTTP 500
+ * for every submission, confirmed live twice with two entirely different Code/Remark/Floor combinations —
+ * the server itself is broken on this environment. Steps 1-4 (navigation, form, fields, Floor) are expected
+ * to PASS; step 5 (Submit) is expected to FAIL until the backend is fixed.</p>
  */
 public class Ward extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public Ward() { super("ApplicationConfig_Admission_Ward"); }
 
@@ -34,59 +34,58 @@ public class Ward extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Ward", "Application Configuration > Admission > Ward",
-                "Add a Ward: Add, enter Code + Remark + Floor, Submit.");
+                "Add, enter Code + Remark, select a Floor, Submit. Known defect: ward/save returns HTTP 500.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.Ward ward =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.Ward(page);
 
-        // 1) Navigate
-        ward.navigateViaMenu();
-        boolean onScreen = ward.onScreen();
-        step(page, "Open Ward screen", "Click Application Configuration -> Ward",
-                "The Ward screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = ward.navigateViaMenu();
+        step(page, "Open Ward screen", "Click Application Configuration -> Admission -> Ward", "The Ward screen is shown",
+                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Ward not reached"); return; }
 
-        // 2) Add
         boolean added = ward.clickAdd();
         step(page, "Click Add", "Click Add", "The Ward add form opens",
-                added ? "Add clicked" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+                added ? "Add clicked" : "Add did NOT open — " + ward.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — " + ward.problems); return; }
 
-        // 3) + 4) Enter Code + Remark + Floor, Submit — retry with different details on "already exists".
-        String fill = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = ward.fillDetails(attempt);
-            used++;
-            toast = ward.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("Ward: attempt " + used + " (" + fill + ") already exists — changing the details");
+        String fill = ward.fillCodeAndRemark(0);
+        boolean fillOk = fill.contains("Code=WD") && !fill.contains("(failed)");
+        step(page, "Enter Code + Remark", "Enter the Code and Remark", "Code and Remark are entered", fill, fillOk ? "PASS" : "FAIL");
+        if (!fillOk) { addSummary("Result", "FAILED — " + ward.problems); return; }
+
+        String floor = ward.selectFloor();
+        boolean floorOk = !floor.isEmpty();
+        step(page, "Select Floor", "Select a Floor from the dropdown", "A Floor is selected", floorOk ? floor : "Problem — " + ward.problems, floorOk ? "PASS" : "FAIL");
+        if (!floorOk) { addSummary("Result", "FAILED — " + ward.problems); return; }
+
+        String toast = ward.submitAndGetToast();
+        boolean ok = ward.ok() && ward.saveSucceeded();
+        step(page, "Click Submit & success toast", "Click Submit; wait for the success toast", "'... saved successfully.' toast",
+                ok ? toast : (toast.isEmpty() ? "No toast appeared" : "Save failed — server returned: \"" + toast
+                        + "\" (known app defect: POST /api/ipd/masters/ward/save returns HTTP 500 for every submission — confirmed live, reproduced with 2 different Code/Remark/Floor combinations)"),
+                ok ? "PASS" : "FAIL");
+
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : ward.searchByCode(ward.lastCode)) if (r[0].equalsIgnoreCase(ward.lastCode) && r[1].equalsIgnoreCase(ward.lastRemark)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
-
-        boolean fillOk = fill != null && fill.contains("Code=WD") && !fill.contains("Remark=(no") && !fill.contains("Floor=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code, Remark, Floor", "Enter the Code, Remark and Floor",
-                "Code, Remark and Floor are entered", fillActual, fillOk ? "PASS" : "FAIL");
-
-        // 4) Submit -> success toast. A non-success toast (e.g. a server "Error!") FAILs the test.
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save failed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit; on 'already exists' change the details and Submit again",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Remark appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
         addSummary("Ward Code", ward.lastCode);
         addSummary("Remark", ward.lastRemark);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        addSummary("Floor", floor);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\") — known server defect");
     }
 }

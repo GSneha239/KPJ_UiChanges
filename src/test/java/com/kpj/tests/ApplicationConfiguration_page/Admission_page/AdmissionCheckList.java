@@ -86,21 +86,25 @@ public class AdmissionCheckList extends DevHisBase {
         step("Click Submit", "Click Submit", "The checklist item is submitted", ac.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + ac.problems,
                 ac.problems.isEmpty() ? "PASS" : "FAIL");
 
+        step("Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared"
+                                     : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
         // the new item should now be in the list (the screen returns to it after a save)
         String listed = "";
         if (ok) {
             long end = System.currentTimeMillis() + 15000;
             while (System.currentTimeMillis() < end && listed.isEmpty()) {
-                for (String[] r : ac.existing()) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(remark)) listed = r[0] + " = " + r[1] + " (status " + r[2] + ")";
+                for (String[] r : ac.searchByCode(code)) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(remark)) listed = r[0] + " = " + r[1] + " (status " + r[2] + ")";
                 if (listed.isEmpty()) page.waitForTimeout(500);
             }
         }
-        step("Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
-                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
-                        + (listed.isEmpty() ? "; the new row was not found in the list afterwards" : "; the list now shows " + listed)
-                   : toast.isEmpty() ? "FAILS because no toast appeared"
-                                     : "FAILS because the toast is not a success message: \"" + toast + "\"",
-                ok ? "PASS" : "FAIL");
+        boolean stored = ok && !listed.isEmpty();
+        step("Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Remark appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
         addSummary("Existing items before", String.valueOf(rows.size()));
         addSummary("Code / Remark added", code + " / " + remark);

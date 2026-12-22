@@ -11,15 +11,16 @@ import java.util.List;
  * Application Configuration &gt; Admission &gt; <b>Floor</b>.
  *
  * <ol>
- *   <li>Read the floors already in the table (their codes run FL00000001, FL00000002, ...).</li>
- *   <li>Enter the <b>Code</b> in the same format (the next number, so FL00000008 when FL00000007 is the largest); enter a <b>Description</b> — a real floor name that is not in the table, continuing the naming (for
- *       example "Level 6"); click <b>Submit</b>. The form is inline on this screen: there is no Add button.</li>
- *   <li>Verify the success toast, and that the new floor now appears in the list.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Enter a new, unique <b>Code</b> + <b>Description</b> directly on the list page (there is no
+ *       separate Add form on this redesigned screen).</li>
+ *   <li>Click <b>Submit</b>; verify the success toast and that the row now appears in the list.</li>
  * </ol>
  *
- * <p>If the server still rejects the pair as a duplicate, the next unused code and description are tried, up to three times.</p>
+ * <p>If the server rejects the pair as a duplicate, the next unused description is tried, up to three times.</p>
  *
- * <p>This test SAVES A REAL FLOOR into the master on every run; it stays (it can only be made inactive, which this test does not do).</p>
+ * <p>This test SAVES A REAL FLOOR into the master on every run; it stays (it can only be made inactive,
+ * which this test does not do).</p>
  */
 public class Floor extends DevHisBase {
 
@@ -36,72 +37,65 @@ public class Floor extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Floor", "Application Configuration > Admission > Floor",
-                "Read the existing floors; enter a Code in the existing format; enter a suitable, unique Description (not in the table); Submit; verify the success toast. SAVES A REAL FLOOR.");
+                "Read the existing floors; enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL FLOOR.");
 
         new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-        com.kpj.pages.ApplicationConfiguration_page.Admission_page.Floor dd = new com.kpj.pages.ApplicationConfiguration_page.Admission_page.Floor(page);
+        com.kpj.pages.ApplicationConfiguration_page.Admission_page.Floor fl =
+                new com.kpj.pages.ApplicationConfiguration_page.Admission_page.Floor(page);
 
-        boolean on = dd.navigateViaMenu();
-        step("Open Floor", "Click Application Configuration -> Admission -> Floor", "The Floor screen is shown",
-                on ? "Opened " + page.url() + " (Form Name \"" + dd.formName() + "\")" : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
+        boolean on = fl.navigateViaMenu();
+        step(page, "Open Floor screen", "Click Application Configuration -> Floor", "The Floor screen is shown",
+                on ? "Opened " + fl.currentScreen() : "Did NOT reach the screen (" + fl.currentScreen() + ")", on ? "PASS" : "FAIL");
         if (!on) { addSummary("Result", "FAILED — Floor not reached"); return; }
 
-        List<String[]> rows = dd.awaitExisting();
-        boolean ready = dd.gridReady();
-        String codes = rows.stream().map(r -> r[0]).toList().toString();
-        step("Read the floors already in the table", "Read the Floor table (all pages)", "The existing codes and descriptions are known",
-                !ready ? "The table did not load" : rows.isEmpty() ? "The table is empty (pager: \"" + dd.pagerText() + "\")"
-                                                                  : rows.size() + " floor(s) exist (pager: \"" + dd.pagerText() + "\"); codes " + codes + "; descriptions " + rows.stream().map(r -> r[1]).toList(),
-                ready ? "PASS" : "FAIL");
-        if (!ready) { addSummary("Result", "FAILED — the table did not load"); return; }
+        List<String[]> rows = fl.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the floors already in the table", "Read the Floor table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " floor(s) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing floors could not be read"); return; }
 
         String toast = "";
         boolean ok = false;
-        String code = "", description = "", tried = "";
+        String fill = "", tried = "";
         for (int attempt = 0; attempt < 3 && !ok; attempt++) {
-            code = dd.pickCode(rows, attempt);
-            boolean codeOk = dd.enterCode(code);
-            if (attempt == 0) step("Enter code", "Enter a Code in the existing format (" + code + ")", "The code is accepted",
-                    codeOk ? "Code \"" + code + "\" entered — same format as the existing codes " + codes + ", one above the largest" : "Problem — " + dd.problems, codeOk ? "PASS" : "FAIL");
-            if (!codeOk) { addSummary("Result", "FAILED — code: " + dd.problems); return; }
+            fill = fl.fillCodeAndDescription(rows, attempt);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    fl.ok() ? fill : "Problem — " + fl.problems, fl.ok() ? "PASS" : "FAIL");
+            if (!fl.ok()) { if (attempt != 0) step(page, "Enter Code + Description (retry)", "Enter the Code + Description", "Both fields are accepted", "Problem — " + fl.problems, "FAIL"); addSummary("Result", "FAILED — " + fl.problems); return; }
 
-            description = dd.pickDescription(rows, attempt);
-            boolean descOk = dd.enterDescription(description);
-            if (attempt == 0) step("Enter description", "Enter a suitable, unique Description that is not in the table (" + description + ")", "The description is accepted",
-                    descOk ? "Description \"" + description + "\" entered (different from every one of the " + rows.size() + " existing descriptions)" : "Problem — " + dd.problems, descOk ? "PASS" : "FAIL");
-            if (!descOk) { addSummary("Result", "FAILED — description: " + dd.problems); return; }
-
-            toast = dd.submitAndGetToast();
-            ok = dd.ok() && dd.saveSucceeded();
-            if (!ok && dd.rejectedAsDuplicate() && attempt < 2) {
-                tried += (tried.isEmpty() ? "" : "; ") + code + " / " + description + " was rejected (\"" + toast + "\")";
+            toast = fl.submitAndGetToast();
+            ok = fl.ok() && fl.saveSucceeded();
+            if (!ok && fl.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
                 continue;
             }
             if (!ok) break;
         }
-        step("Click Submit", "Click Submit", "The floor is submitted", dd.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + dd.problems,
-                dd.problems.isEmpty() ? "PASS" : "FAIL");
+        step(page, "Click Submit", "Click Submit", "The floor is submitted", fl.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + fl.problems,
+                fl.problems.isEmpty() ? "PASS" : "FAIL");
 
-        // the new floor should now be in the list
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
         String listed = "";
         if (ok) {
             long end = System.currentTimeMillis() + 15000;
             while (System.currentTimeMillis() < end && listed.isEmpty()) {
-                for (String[] r : dd.existing()) if (r[0].equalsIgnoreCase(code) && r[1].equalsIgnoreCase(description)) listed = r[0] + " = " + r[1] + " (status " + r[2] + ")";
+                for (String[] r : fl.searchByCode(fl.lastCode)) if (r[0].equalsIgnoreCase(fl.lastCode) && r[1].equalsIgnoreCase(fl.lastDescription)) listed = r[0] + " = " + r[1];
                 if (listed.isEmpty()) page.waitForTimeout(500);
             }
         }
-        step("Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
-                ok ? "PASSES because the toast is a success message: \"" + toast + "\"" + (dd.lastSaveMessage.isEmpty() ? "" : " and the server answered \"" + dd.lastSaveMessage + "\"")
-                        + (listed.isEmpty() ? "; the new row was not found in the list afterwards" : "; the list now shows " + listed)
-                   : toast.isEmpty() ? "FAILS because no toast appeared — " + dd.saveDiagnosis()
-                                     : "FAILS because the toast is not a success message: \"" + toast + "\" — " + dd.saveDiagnosis(),
-                ok ? "PASS" : "FAIL");
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        addSummary("Floors in the table before", String.valueOf(rows.size()));
-        addSummary("Code / Description added", code + " / " + description);
+        addSummary("Existing floors before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", fl.lastCode + " / " + fl.lastDescription);
         addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
         addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }

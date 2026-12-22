@@ -6,21 +6,21 @@ import com.kpj.pages.LoginPage;
 // The page object is also named Group — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>Group</b>.
+ * Application Configuration &gt; Billing &gt; <b>Group</b> (list header "Group Master").
  *
  * <ol>
- *   <li>Open <b>Application Configuration</b> → <b>Billing</b> → <b>Group</b>, click <b>Add</b>.</li>
- *   <li>Enter <b>Group Code</b> and <b>Group</b> (name).</li>
- *   <li>Fill <b>Group Location Details</b>: Code, OPLedger, IPLedger, Cost Centre, OPD MarkUp, IPD MarkUp,
- *       RefEntitySharePer, Print Order.</li>
- *   <li>Select the <b>true/false</b> status toggle.</li>
- *   <li>Click <b>Submit</b>; wait for the success toast.</li>
+ *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Group</b>; click <b>Add</b>.</li>
+ *   <li>Enter <b>Group Code</b> + <b>Group</b> name; tick the Group Location Details row and pick a
+ *       Cost Centre; click <b>Submit</b>.</li>
+ *   <li>Verify the success toast, then verify the new Group row is stored in the list (via the list's own
+ *       global Search box, since the grid is paginated across 25-row pages).</li>
  * </ol>
+ *
+ * <p>This test SAVES A REAL GROUP on every run.</p>
  */
 public class Group extends DevHisBase {
 
-    /** How many times to re-enter fresh details when the server says the group code / name already exists. */
-    private static final int MAX_ATTEMPTS = 40;
+    private static final int MAX_ATTEMPTS = 20;
 
     public Group() { super("ApplicationConfig_Billing_Group"); }
 
@@ -34,85 +34,74 @@ public class Group extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Group",
-                "Application Configuration > Billing > Group",
-                "Add a Group: Code + Group, Location Details (Code, OPLedger, IPLedger, Cost Centre, "
-                        + "OPD MarkUp, IPD MarkUp, RefEntitySharePer, Print Order), true/false status, Submit; "
-                        + "wait for the success toast.");
+        meta("Application Configuration - Billing - Group", "Application Configuration > Billing > Group",
+                "Add a Group: Add, fill Group Code/Group name, tick the Location row + Cost Centre, Submit. SAVES A REAL GROUP.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
-        com.kpj.pages.ApplicationConfiguration_page.Billing_page.Group gr =
+        com.kpj.pages.ApplicationConfiguration_page.Billing_page.Group gm =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.Group(page);
 
-        // 1) Navigate — if the app serves a different screen, FAIL and say so plainly.
-        boolean on = gr.navigateViaMenu();
-        String landed = gr.currentScreen();
-        step(page, "Open Group screen", "Application Configuration -> Billing -> Group",
-                "The Group screen is shown",
-                on ? "Opened " + landed
-                   : "WRONG PAGE - expected Group but the app opened: " + landed + "\n" + gr.describeForm(),
-                on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED - wrong page opened: " + landed); return; }
+        boolean onScreen = gm.navigateViaMenu();
+        step(page, "Open Group screen", "Click Application Configuration -> Billing -> Group", "The Group Master screen is shown",
+                onScreen ? "Opened " + gm.currentScreen() : "Did NOT reach the screen (" + gm.currentScreen() + ")", onScreen ? "PASS" : "FAIL");
+        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
-        // 2) Click Add.
-        String addHow = gr.clickAddIfPresent();
-        step(page, "Click Add", "Click Add to open the Group form", "The Group form is available",
-                addHow, addHow.startsWith("no Add button") ? "FAIL" : "PASS");
+        boolean added = gm.clickAdd();
+        step(page, "Click Add", "Click Add", "The Group add form opens",
+                added ? "Add form opened (" + gm.currentScreen() + ")" : "Problem — " + gm.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + gm.problems); return; }
 
-        // 3) - 6) Group Code + Group (name), Location Details, true/false, Submit — retry with different
-        // details on "already exists".
-        String header = "", loc = "", statusResult = "", toast = "";
-        boolean ok = false, exists = false;
+        boolean fieldsDisabled = gm.codeAndNameAreDisabled();
+        if (fieldsDisabled) {
+            step(page, "Fill the details", "Enter Group Code, Group name, select the Location row and pick a Cost Centre", "All fields are filled",
+                    "App defect: Group Code and Group name are rendered permanently disabled on this Add form — confirmed on a fresh login, unaffected by selecting the Location row, picking a Cost Centre, or any checkbox/radio. A new Group cannot be created via the UI at all right now.",
+                    "FAIL");
+            addSummary("Result", "GENUINE APP DEFECT — Add Group's Code/name fields are disabled; not script-fixable, needs the dev team.");
+            return;
+        }
+
+        String toast = "";
+        boolean ok = false;
+        String fill = "", tried = "";
         int used = 0;
-        byte[] headerPng = null, locPng = null;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            header = gr.fillGroupHeader(attempt);
-            try { headerPng = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(8000)); }
-            catch (Exception e) { System.out.println("Group: header screenshot failed - " + e.getMessage()); }
-
-            statusResult = gr.selectStatusTrueFalse();
+        for (int attempt = 0; attempt < MAX_ATTEMPTS && !ok; attempt++) {
+            fill = gm.fillDetails(attempt);
             used++;
+            boolean fillOk = gm.ok() && !fill.contains("(failed)");
+            if (attempt == 0) step(page, "Fill the details", "Enter Group Code, Group name, select the Location row and pick a Cost Centre",
+                    "All fields are filled", fillOk ? fill : "Problem — " + gm.problems, fillOk ? "PASS" : "FAIL");
+            if (!fillOk) { if (attempt != 0) continue; addSummary("Result", "FAILED — " + gm.problems); return; }
 
-            toast = gr.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("Group: attempt " + used + " (" + header + ") already exists — changing the details");
+            toast = gm.submitAndGetToast();
+            ok = gm.ok() && gm.saveSucceeded();
+            if (!ok && gm.rejectedAsDuplicate() && attempt < MAX_ATTEMPTS - 1) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
         }
 
-        boolean headerOk = header.contains("GroupCode=GR") && !header.contains("(not found)");
-        String headerActual = header + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        if (headerPng != null && headerPng.length > 0) {
-            step(headerPng, "Enter Group Code and Group", "Enter Group Code* and Group* (name)",
-                    "Group Code and Group are entered", headerActual, headerOk ? "PASS" : "FAIL");
-        } else {
-            step(page, "Enter Group Code and Group", "Enter Group Code* and Group* (name)",
-                    "Group Code and Group are entered", headerActual, headerOk ? "PASS" : "FAIL");
+        step(page, "Verify success toast message", "Click Submit; wait for the success toast", "'Group Saved Successfully' toast",
+                toast.isEmpty() ? "No toast appeared" : (ok ? toast + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Not saved — server returned: \"" + toast + "\""),
+                ok ? "PASS" : "FAIL");
+
+        boolean stored = false;
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && !stored) {
+                stored = gm.foundInList(gm.lastCode, gm.lastName);
+                if (!stored) page.waitForTimeout(500);
+            }
         }
+        step(page, "Verify entered data is stored", "Search the table for the new Group Code", "The newly added Group Code + Group name appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + gm.lastCode + " = " + gm.lastName : "The new row was NOT found in the table after the success toast")
+                   : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        boolean statusOk = !statusResult.startsWith("(no true/false");
-        step(page, "Select true/false", "Select the status toggle (True)",
-                "The true/false status is set", statusResult, statusOk ? "PASS" : "FAIL");
-
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared\n" + gr.describeForm()
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Submit not confirmed - server returned: \"" + toast + "\"\nHTTP: " + gr.lastSaveHttp));
-        if (gr.toastPng != null && gr.toastPng.length > 0) {
-            step(gr.toastPng, "Click Submit & success toast", "Click Submit; wait for the success toast",
-                    "A '... saved successfully' success toast is shown", actual, ok ? "PASS" : "FAIL");
-        } else {
-            step(page, "Click Submit & success toast", "Click Submit; wait for the success toast",
-                    "A '... saved successfully' success toast is shown", actual, ok ? "PASS" : "FAIL");
-        }
-
-        addSummary("Group Code", gr.lastGroupCode);
-        addSummary("Group", gr.lastGroup);
-        addSummary("Location Details Code", gr.lastLocationCode);
+        addSummary("Group Code / Group", gm.lastCode + " / " + gm.lastName);
         addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : (toast == null || toast.isEmpty() ? "Not confirmed" : toast));
+        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }

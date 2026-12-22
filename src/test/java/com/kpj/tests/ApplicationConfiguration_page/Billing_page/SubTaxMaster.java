@@ -3,21 +3,21 @@ package com.kpj.tests.ApplicationConfiguration_page.Billing_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named SubTaxMaster — referenced by its fully-qualified name.
 
 /**
  * Application Configuration &gt; Billing &gt; <b>SubTax Master</b>.
  *
  * <ol>
- *   <li>Open <b>Application Configuration</b> → <b>Billing</b> → <b>SubTax Master</b>; click <b>Add</b>.</li>
- *   <li>Enter Code, Remark, Base Tax, Percentage.</li>
- *   <li>Click <b>Save</b> ({@code fnIUDSubTaxMaster}); wait for the success toast.</li>
+ *   <li>Click Application Configuration -> Billing -> SubTax Master; click Add.</li>
+ *   <li>Enter Code, Description, Base tax, Percentage; click Save.</li>
+ *   <li>Verify the success toast message.</li>
+ *   <li>Verify entered data is stored, using the list's own Filter sub taxes box.</li>
  * </ol>
  */
 public class SubTaxMaster extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public SubTaxMaster() { super("ApplicationConfig_Billing_SubTaxMaster"); }
 
@@ -32,55 +32,45 @@ public class SubTaxMaster extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Billing - SubTax Master", "Application Configuration > Billing > SubTax Master",
-                "Add a SubTax Master: enter Code, Remark, Base Tax, Percentage, Save; wait for the success toast.");
+                "Add a Sub Tax: Add, fill Code/Description/Base tax/Percentage, Save, verify toast and storage.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Billing_page.SubTaxMaster st =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.SubTaxMaster(page);
 
-        st.navigateViaMenu();
-        step(page, "Open SubTax Master screen", "Application Configuration -> Billing -> SubTax Master",
-                "The SubTax Master screen is shown", st.onScreen() ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                st.onScreen() ? "PASS" : "FAIL");
-        if (!st.onScreen()) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean onScreen = st.navigateViaMenu();
+        step(page, "Open SubTax Master screen", "Click Application Configuration -> Billing -> SubTax Master", "The Sub Tax Master screen is shown",
+                onScreen ? "Opened " + st.currentScreen() : "Did NOT reach the screen (" + st.currentScreen() + ")", onScreen ? "PASS" : "FAIL");
+        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
         boolean added = st.clickAdd();
-        step(page, "Click Add", "Click Add -> #/add-SubTaxMaster",
-                "The add form is shown", added ? "Add form opened (" + page.url() + ")" : "Add form did not open",
-                added ? "PASS" : "FAIL");
+        step(page, "Click Add", "Click Add", "The New Sub Tax form opens",
+                added ? "Add form opened (" + st.currentScreen() + ")" : "Problem — " + st.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + st.problems); return; }
 
-        // Enter Code, Remark, Base Tax, Percentage; click Save — retry with different details on "already exists".
-        String fill = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = st.fillDetails(attempt);
-            used++;
-            toast = st.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("SubTaxMaster: attempt " + used + " (" + fill + ") already exists — changing the details");
-        }
+        String fill = st.fillDetails(0);
+        boolean fillOk = st.ok() && !fill.isEmpty();
+        step(page, "Enter Code, Description, Base tax, Percentage", "Fill all required fields and pick the Base tax", "All required fields are filled",
+                fillOk ? fill : "Problem — " + st.problems, fillOk ? "PASS" : "FAIL");
+        if (!fillOk) { addSummary("Result", "FAILED — " + st.problems); return; }
 
-        boolean fillOk = fill.contains("Code=STX") && !fill.contains("BaseTax=(n/a");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code, Remark, Base Tax, Percentage", "Fill the SubTax Master fields",
-                "The SubTax Master fields are filled", fillActual, fillOk ? "PASS" : "FAIL");
+        String toast = st.submitAndGetToast();
+        String tl = toast == null ? "" : toast.toLowerCase();
+        boolean ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
+        step(page, "Click Save & success toast", "Click Save; wait for the success toast", "A success toast appears",
+                ok ? toast : "Problem — toast was: \"" + toast + "\"", ok ? "PASS" : "FAIL");
+        if (!ok) { addSummary("Result", "FAILED — Save: " + toast); return; }
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save not confirmed — server returned: \"" + toast + "\""));
-        String stepActual = (used > 1 && ok ? "(saved on attempt " + used + ") " : "") + actual;
-        step(page, "Click Save & success toast", "Click Save (fnIUDSubTaxMaster); on 'already exists' change the details and Save again",
-                "'... saved successfully' toast", stepActual, ok ? "PASS" : "FAIL");
+        List<String> found = st.searchByCode(st.lastCode);
+        boolean stored = found.stream().anyMatch(r -> r.toLowerCase().contains(st.lastCode.toLowerCase())
+                && r.toLowerCase().contains(st.lastDescription.toLowerCase()));
+        step(page, "Verify entered data is stored", "Search the entered Code in the list's own Filter sub taxes box",
+                "The saved sub tax (" + st.lastCode + " / " + st.lastDescription + ") is found",
+                stored ? "Found: " + found : "NOT found in the filtered list: " + found, stored ? "PASS" : "FAIL");
 
-        addSummary("SubTax Code", st.lastCode);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
+        addSummary("Code / Description", st.lastCode + " / " + st.lastDescription);
+        addSummary("Result", stored ? "Saved and confirmed stored" : "Saved but NOT found in the list afterwards");
     }
 }

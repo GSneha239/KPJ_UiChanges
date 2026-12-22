@@ -6,21 +6,17 @@ import com.kpj.pages.LoginPage;
 // The page object is also named Payor — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>Payor</b> (Receivable Master).
+ * Application Configuration &gt; Billing &gt; <b>Payor</b> (list header "Receivable Master").
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Payor</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Payor Type</b>, <b>Payable Code</b>, <b>Payor</b>, <b>Primary Phone No</b>, <b>E-mail</b>,
- *       <b>Primary Contact Person</b>.</li>
- *   <li>Click <b>Submit</b> → success toast.</li>
- *   <li>Check the list table for the added row.</li>
+ *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Payor</b>; click <b>Add</b>.</li>
+ *   <li>Enter Payable Code, Payor name, Primary Phone No, Primary Contact Person, Email; select Payor Type
+ *       and Payor Status.</li>
+ *   <li>Click <b>Submit</b> → success toast → verify the new Payor is stored in the list (via its own
+ *       Code filter).</li>
  * </ol>
  */
 public class Payor extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / payor already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public Payor() { super("ApplicationConfig_Billing_Payor"); }
 
@@ -34,79 +30,61 @@ public class Payor extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Payor (Receivable Master)", "Application Configuration > Billing > Payor (Receivable Master)",
-                "Add a Payor: Add, enter Payor Type + Payable Code + Payor + Primary Phone No + E-mail + Primary Contact Person, Submit, then check the table.");
+        meta("Application Configuration - Billing - Payor", "Application Configuration > Billing > Payor",
+                "Add a Payor: Add, fill Payable Code/Payor name/phone/contact/email, pick Payor Type + Status, Submit.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Billing_page.Payor py =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.Payor(page);
 
-        // 1) Navigate
-        py.navigateViaMenu();
-        boolean onScreen = py.onScreen();
-        step(page, "Open Payor screen", "Click Application Configuration -> Billing -> Payor",
-                "The Payor (Receivable Master) screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
+        boolean onScreen = py.navigateViaMenu();
+        step(page, "Open Payor screen", "Click Application Configuration -> Billing -> Payor", "The Receivable Master screen is shown",
+                onScreen ? "Opened " + py.currentScreen() : "Did NOT reach the screen (" + py.currentScreen() + ")", onScreen ? "PASS" : "FAIL");
         if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
-        // 2) Add
         boolean added = py.clickAdd();
         step(page, "Click Add", "Click Add", "The Payor add form opens",
-                added ? "Add clicked (" + page.url() + ")" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+                added ? "Add form opened (" + py.currentScreen() + ")" : "Problem — " + py.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + py.problems); return; }
 
-        // 3) + 4) Enter fields, Submit — retry with different details on "already exists".
-        String fill = "", toast = "";
-        byte[] filledPng = null;   // the form with every field filled, shot just BEFORE Submit (after a save the screen has moved on to the list)
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = py.fillDetails(attempt);
-            used++;
-            try { filledPng = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(8000)); }
-            catch (Exception e) { System.out.println("Payor: could not shoot the filled form - " + String.valueOf(e.getMessage()).split("\n")[0]); }
-            toast = py.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("Payor: attempt " + used + " (" + fill + ") already exists — changing the details");
+        boolean disabled = py.typeAndStatusAreDisabled();
+        if (disabled) {
+            step(page, "Select Payor Type and Payor Status", "Select the required Payor Type and Payor Status dropdowns",
+                    "Both dropdowns are selectable",
+                    "App defect: Payor Type (#rc-type) and Payor Status (#rc-pstatus) are rendered permanently disabled on this Add form — confirmed on a fresh login. Their option lists ARE populated server-side, so the controls themselves are locked. A new Payor cannot be created via the UI at all right now.",
+                    "FAIL");
+            addSummary("Result", "GENUINE APP DEFECT — Add Payor's Payor Type/Payor Status dropdowns are disabled; not script-fixable, needs the dev team.");
+            return;
         }
 
-        boolean fillOk = fill != null && fill.contains("PayableCode=PY") && !fill.contains("PayorType=(no")
-                && !fill.contains("Payor=(no") && !fill.contains("Email=(no") && !fill.contains("PayorStatus=(no");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        String fillName = "Enter Payor Type, Payable Code, Payor, Phone, E-mail, Contact Person, Payor Status";
-        String fillDesc = "Enter Payor Type, Payable Code, Payor, Primary Phone No, E-mail, Primary Contact Person and select Payor Status";
-        if (filledPng != null && filledPng.length > 0)
-            step(filledPng, fillName, fillDesc, "All fields are entered", fillActual, fillOk ? "PASS" : "FAIL");
-        else
-            step(page, fillName, fillDesc, "All fields are entered", fillActual, fillOk ? "PASS" : "FAIL");
+        String fill = py.fillDetails(0);
+        boolean fillOk = py.ok() && !fill.isEmpty();
+        step(page, "Fill the details", "Enter Payable Code, Payor name, Primary Phone No, Primary Contact Person, Email",
+                "All required fields are filled", fillOk ? fill : "Problem — " + py.problems, fillOk ? "PASS" : "FAIL");
+        if (!fillOk) { addSummary("Result", "FAILED — " + py.problems); return; }
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save not confirmed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit (fnIUDReceivable); wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
+        String toast = py.submitAndGetToast();
+        String tl = toast == null ? "" : toast.toLowerCase();
+        boolean ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
+        step(page, "Verify success toast message", "Click Submit; wait for the success toast", "Success toast",
+                toast == null || toast.isEmpty() ? "No toast appeared" : toast, ok ? "PASS" : "FAIL");
 
-        // 5) Check the table
+        String listed = "";
         if (ok) {
-            String row = py.findAddedInList();
-            boolean found = row != null && !row.isEmpty();
-            step(page, "Check the list table for the added row",
-                    "Open the Payor list; find the row just added (by Payable Code)",
-                    "The newly added Payor row is shown in the table",
-                    found ? "Found in table: " + row : "Saved (toast confirmed) but the new row was not located — Payable Code=" + py.lastCode,
-                    found ? "PASS" : "FAIL");
-            addSummary("Added row", found ? row : "Not located in table");
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : py.searchByCode(py.lastCode)) if (r[0].equalsIgnoreCase(py.lastCode) && r[1].equalsIgnoreCase(py.lastName)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Payable Code in the table's own filter", "The newly added Code + Name appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        addSummary("Payable Code", py.lastCode);
-        addSummary("Payor", py.lastName);
-        addSummary("Attempts", String.valueOf(used));
+        addSummary("Payable Code / Payor", py.lastCode + " / " + py.lastName);
         addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }

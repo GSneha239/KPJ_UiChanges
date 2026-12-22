@@ -6,20 +6,19 @@ import com.kpj.pages.LoginPage;
 // The page object is also named PriceRevisionApplicability — referenced by its fully-qualified name.
 
 /**
- * Application Configuration &gt; Billing &gt; <b>Price Revision/ Applicability</b>.
+ * Application Configuration &gt; Billing &gt; <b>Price Revision/ Applicability</b> (list header "Service
+ * Applicable List").
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Price Revision/ Applicability</b>.</li>
- *   <li>Click <b>Add</b>.</li>
- *   <li>Enter <b>Code</b>, <b>Remark</b> (+ tick a mandatory Location).</li>
- *   <li>Click <b>Submit</b> → success toast.</li>
- *   <li>Check the list table for the added row.</li>
+ *   <li>Click <b>Application Configuration</b> → <b>Billing</b> → <b>Price Revision/ Applicability</b>;
+ *       click <b>Add</b>.</li>
+ *   <li>Enter Code + Description, tick a Location row; add one Discount/Mark-up Policy detail row — a save
+ *       with no detail row shows a success toast but does NOT persist, confirmed live; click <b>Submit</b>
+ *       → success toast.</li>
+ *   <li>Verify the new row is stored in the list (via its own Code filter).</li>
  * </ol>
  */
 public class PriceRevisionApplicability extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public PriceRevisionApplicability() { super("ApplicationConfig_Billing_PriceRevisionApplicability"); }
 
@@ -34,75 +33,60 @@ public class PriceRevisionApplicability extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Billing - Price Revision/ Applicability", "Application Configuration > Billing > Price Revision/ Applicability",
-                "Add a Price Revision/Applicability: Add, enter Code + Remark (+ mandatory Location), Submit, then check the table.");
+                "Add a Pricing Policy: Add, fill Code/Description, tick a Location row, Submit.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Billing_page.PriceRevisionApplicability pr =
                 new com.kpj.pages.ApplicationConfiguration_page.Billing_page.PriceRevisionApplicability(page);
 
-        // 1) Navigate
-        pr.navigateViaMenu();
-        boolean onScreen = pr.onScreen();
+        boolean onScreen = pr.navigateViaMenu();
         step(page, "Open Price Revision/ Applicability screen", "Click Application Configuration -> Billing -> Price Revision/ Applicability",
-                "The Price Revision/ Applicability screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
+                "The Service Applicable List screen is shown",
+                onScreen ? "Opened " + pr.currentScreen() : "Did NOT reach the screen (" + pr.currentScreen() + ")", onScreen ? "PASS" : "FAIL");
         if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
 
-        // 2) Add
         boolean added = pr.clickAdd();
-        step(page, "Click Add", "Click Add", "The Price Revision/ Applicability add form opens",
-                added ? "Add clicked (" + page.url() + ")" : "Add did NOT open", added ? "PASS" : "FAIL");
-        if (!added) return;
+        step(page, "Click Add", "Click Add", "The Add pricing policy form opens",
+                added ? "Add form opened (" + pr.currentScreen() + ")" : "Problem — " + pr.problems, added ? "PASS" : "FAIL");
+        if (!added) { addSummary("Result", "FAILED — Add: " + pr.problems); return; }
 
-        // 3) + 4) Enter fields, Submit — retry with different details on "already exists".
-        String fill = "", toast = "";
-        byte[] filledPng = null;   // the form with Code, Remark and Location filled, shot just BEFORE Submit (after a save the screen has moved on to the list)
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = pr.fillDetails(attempt);
-            used++;
-            try { filledPng = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(8000)); }
-            catch (Exception e) { System.out.println("PriceRevisionApplicability: could not shoot the filled form - " + String.valueOf(e.getMessage()).split("\n")[0]); }
-            toast = pr.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("PriceRevisionApplicability: attempt " + used + " (" + fill + ") already exists — changing the details");
-        }
+        String fill = pr.fillDetails(0);
+        boolean fillOk = pr.ok() && !fill.isEmpty();
+        step(page, "Fill the details", "Enter Code + Description and tick a Location row", "All required fields are filled",
+                fillOk ? fill : "Problem — " + pr.problems, fillOk ? "PASS" : "FAIL");
+        if (!fillOk) { addSummary("Result", "FAILED — " + pr.problems); return; }
 
-        boolean fillOk = fill != null && fill.contains("Code=PR");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        if (filledPng != null && filledPng.length > 0)
-            step(filledPng, "Enter Code, Remark", "Enter Code and Remark (+ tick a mandatory Location)", "Code and Remark are entered", fillActual, fillOk ? "PASS" : "FAIL");
-        else
-            step(page, "Enter Code, Remark", "Enter Code and Remark (+ tick a mandatory Location)", "Code and Remark are entered", fillActual, fillOk ? "PASS" : "FAIL");
+        String detail = pr.addDiscountMarkupRow();
+        boolean detailOk = pr.ok() && !detail.isEmpty();
+        step(page, "Add a Discount/Mark-up Policy detail row",
+                "Fill Tariff/Payor, Group, Type, Markup%, Hospital Rate; click the form's own Add",
+                "The detail row is appended — required for the save to actually persist",
+                detailOk ? detail : "Problem — " + pr.problems, detailOk ? "PASS" : "FAIL");
+        if (!detailOk) { addSummary("Result", "FAILED — " + pr.problems); return; }
 
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save not confirmed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit (fnIUDtariffDetails); wait for the success toast",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
+        String toast = pr.submitAndGetToast();
+        String tl = toast == null ? "" : toast.toLowerCase();
+        boolean ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
+        step(page, "Verify success toast message", "Click Submit; wait for the success toast", "'Tariff Details Saved Successfully' toast",
+                toast == null || toast.isEmpty() ? "No toast appeared" : toast, ok ? "PASS" : "FAIL");
 
-        // 5) Check the table
+        String listed = "";
         if (ok) {
-            String row = pr.findAddedInList();
-            boolean found = row != null && !row.isEmpty();
-            step(page, "Check the list table for the added row",
-                    "Open the Price Revision/ Applicability list; find the row just added (by Code)",
-                    "The newly added row is shown in the table",
-                    found ? "Found in table: " + row : "Saved (toast confirmed) but the new row was not located — Code=" + pr.lastCode,
-                    found ? "PASS" : "FAIL");
-            addSummary("Added row", found ? row : "Not located in table");
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String r : pr.searchByCode(pr.lastCode))
+                    if (r.toLowerCase().contains(pr.lastCode.toLowerCase()) && r.toLowerCase().contains(pr.lastName.toLowerCase())) listed = r;
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code Filter Input", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        addSummary("Code", pr.lastCode);
-        addSummary("Remark", pr.lastRemark);
-        addSummary("Attempts", String.valueOf(used));
+        addSummary("Code / Description", pr.lastCode + " / " + pr.lastName);
         addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
     }
 }

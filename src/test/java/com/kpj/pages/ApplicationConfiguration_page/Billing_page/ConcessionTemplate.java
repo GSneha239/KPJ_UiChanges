@@ -1,193 +1,213 @@
 package com.kpj.pages.ApplicationConfiguration_page.Billing_page;
 
 import com.kpj.pages.BasePage;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Application Configuration &gt; Billing &gt; <b>Concession Template</b> — configuration screen Page Object.
+ * Application Configuration &gt; Billing &gt; <b>Concession Template</b> — Page Object, rewritten against
+ * the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Flow: <b>Application Configuration</b> → <b>Billing</b> → <b>Concession Template</b> (route
- * {@code #/concessiontemplateMaster}) → <b>Add</b> ({@code #/add-concessiontemplate}) → enter <b>Code</b>,
- * <b>Remark</b>, <b>Group</b>, <b>Percentage</b> → click <b>Add</b> ({@code AddConcessionDetails}) to add the
- * detail line → <b>Save</b> ({@code fnIUDConcessiontemplate}) → toast → verify in the list table.</p>
- *
- * <p>Fields (discovered): {@code ConcessionTemplate.Code}, {@code .Description} (Remark),
- * {@code .groupid} (Group select, 43 opts), {@code .percentage}. Add-line button {@code AddConcessionDetails(CTDetailsList)},
- * Save button {@code fnIUDConcessiontemplate()}.</p>
+ * <p>Confirmed live: reached via the sidebar's own "Search menu" box for "Concession Template"
+ * ({@code /billing/concession-templates}) — note "Concession Manager List" and "Concession Reason" are
+ * DIFFERENT, separate screens that also match a loose search for "Concession". The Add form
+ * ({@code /billing/concession-templates/new}) has <b>Code</b> ({@code #ct-code}), <b>Description</b>
+ * ({@code #ct-desc}), then a Groups section: a Group PrimeNG {@code p-select} + <b>Percentage</b>
+ * ({@code #ct-pct}) and an inner "Add" button ({@code type="submit"}, confirmed live) that appends the row
+ * to a running list; the outer, final submit button is <b>"Save"</b> (confirmed live to be {@code
+ * type="button"}, NOT {@code type="submit"} — must be matched by text) and shows "Concession Template Saved
+ * Successfully". The list renders as an <b>ag-Grid</b> with columns Action, Code, Description, Status —
+ * confirmed live with a real save (CT111402 / "Test Concession 50891").</p>
  */
 public class ConcessionTemplate extends BasePage {
 
     public ConcessionTemplate(Page page) { super(page); }
 
-    public static String LIST_ROUTE = "#/concessiontemplateMaster";
-    public static String ADD_ROUTE = "#/add-concessiontemplate";
-    public String lastCode = "", lastGroup = "", lastRemark = "";
+    public final List<String> problems = new ArrayList<>();
+    public boolean ok() { return problems.isEmpty(); }
 
-    /** Realistic concession template names — a Remark reads as data a person would type, not "Auto <thing> <CODE>". */
-    private static final String[] REMARKS = {
-            "Staff Concession", "Senior Citizen Concession", "Corporate Discount Scheme",
-            "Loyalty Member Concession", "Charity Patient Concession", "Government Panel Concession",
-            "Referral Doctor Concession", "Long Stay Patient Concession"
+    public String lastCode = "", lastDescription = "", lastToast = "";
+
+    private static final String JS =
+            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
+          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+
+    private static boolean isPlaceholder(String text) {
+        return text == null || text.isEmpty() || text.trim().equalsIgnoreCase("No results found");
+    }
+
+    private static final String[] DESCRIPTIONS = {
+            "Test Staff Concession", "Test Senior Concession", "Test Corporate Concession",
+            "Test Loyalty Concession", "Test Promotional Concession", "Test Hardship Concession"
     };
 
-    // ---- navigation ------------------------------------------------------
+    // ---- navigation ------------------------------------------------------------------------------------------
+
+    private String searchMenuFor(String query) {
+        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
+        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
+                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
+        if (!searchVisible) {
+            try {
+                Locator toggle = page.locator("button[aria-label='Toggle menu']");
+                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
+            } catch (Exception ignore) { }
+            page.waitForTimeout(400);
+        }
+        try {
+            search.first().click(new Locator.ClickOptions().setTimeout(5000));
+            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
+        page.waitForTimeout(600);
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/concession-templates']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+        return href == null ? "" : href.toString().toLowerCase();
+    }
 
     public boolean navigateViaMenu() {
+        String href = searchMenuFor("Concession Template");
+        if (href.isEmpty()) { problems.add("menu search for \"Concession Template\" found no link"); return onScreen(); }
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('a')].some(a=>/application\\s*config/i.test((a.textContent||'')) && a.offsetParent!==null)",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(900);
-        // "Billing" is ALSO a top-level module in the sidebar, listed before Application Configuration: an unscoped lookup clicks
-        // that one, which collapses the Application Configuration menu again. Look only inside the Application Configuration entry.
-        page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const top=[...document.querySelectorAll('a')].find(x=>/application\\s*config/i.test(norm(x.textContent)) && x.offsetParent!==null); const scope=(top&&top.closest('li'))||document;"
-                + " const a=[...scope.querySelectorAll('a')].find(x=>/^\\s*billing\\s*$/i.test(norm(x.textContent)) && x.offsetParent!==null); if(a) a.click(); }");
-        waitForAngular(800);
-        Object href = page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                + " const a=[...document.querySelectorAll('a[href]')].find(x=>/concession\\s*template/i.test(norm(x.textContent)) || /concessiontemplate/i.test(x.getAttribute('href')||'')); if(!a) return ''; a.id='__ctMenu'; return a.getAttribute('href')||'link'; }");
-        if (href != null && !href.toString().isEmpty()) {
-            try { page.locator("#__ctMenu").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-            catch (Exception e) { System.out.println("ConcessionTemplate.nav: click failed - " + e.getMessage()); }
-            waitForAngular(1500);
-        }
-        if (!onScreen()) {
-            System.out.println("ConcessionTemplate.nav: direct route " + LIST_ROUTE);
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-            waitForAngular(1600);
-        }
-        return true;
+            page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Concession Template menu link could not be clicked"); }
+        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
+        return onScreen();
     }
 
-    public boolean onScreen() {
-        return page.url().toLowerCase().contains("concessiontemplate");
+    public boolean onScreen() { return page.url().toLowerCase().matches(".*/billing/concession-templates/?(\\?.*)?$"); }
+
+    public boolean onForm() { return page.url().toLowerCase().contains("/billing/concession-templates/new") && page.locator("#ct-code").count() > 0; }
+
+    public String currentScreen() { return page.url(); }
+
+    // ---- the list (ag-Grid) --------------------------------------------------------------------------------
+
+    public List<String[]> existing() {
+        Object r = page.evaluate("() => {" + JS + " const rows=[...document.querySelectorAll('.ag-row')];"
+                + " return rows.map(row => { const tds=[...row.querySelectorAll('.ag-cell')].map(td=>norm(td.textContent)); return [tds[1]||'', tds[2]||'']; }); }");
+        List<String[]> out = new ArrayList<>();
+        if (r instanceof List) for (Object row : (List<?>) r) { List<?> c = (List<?>) row; out.add(new String[]{String.valueOf(c.get(0)), String.valueOf(c.get(1))}); }
+        return out;
     }
 
-    // ---- actions ---------------------------------------------------------
+    /** Types {@code code} into the list's own "Filter Code" column-filter box (confirmed live:
+     *  {@code input[aria-label='Filter Code']}) and returns the matching rows — more reliable than scanning
+     *  every page for a just-saved row. */
+    public List<String[]> searchByCode(String code) {
+        try {
+            Locator filter = page.locator("input[aria-label='Filter Code']");
+            filter.first().click(new Locator.ClickOptions().setTimeout(5000));
+            filter.first().fill(code, new Locator.FillOptions().setTimeout(5000));
+        } catch (Exception e) { return new ArrayList<>(); }
+        page.waitForTimeout(1200);
+        return existing();
+    }
 
-    /** Real-click the <b>Add</b> button (polls). Lands on {@code #/add-concessiontemplate}. */
+    // ---- Add ---------------------------------------------------------------------------------------------
+
     public boolean clickAdd() {
-        boolean tagged = false;
-        for (int i = 0; i < 15 && !tagged; i++) {
-            tagged = Boolean.TRUE.equals(page.evaluate("() => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-                    + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/^\\s*add\\s*$/i.test(norm(x.textContent||x.value)) && x.offsetParent!==null); if(!b) return false; b.id='__ctAdd'; return true; }"));
-            if (!tagged) page.waitForTimeout(500);
-        }
-        if (!tagged) { System.out.println("ConcessionTemplate.clickAdd: Add button not found"); return false; }
-        try { page.locator("#__ctAdd").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("ConcessionTemplate.clickAdd: click failed - " + e.getMessage()); }
+        problems.clear();
         try {
-            page.waitForFunction("() => [...document.querySelectorAll('input,select')].some(e=>e.offsetParent!==null && (e.getAttribute('ng-model')||'')==='ConcessionTemplate.Code')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception ignore) { System.out.println("ConcessionTemplate.clickAdd: add form not ready"); }
-        waitForAngular(800);
+            page.locator("a:has-text('Add'), button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Add button could not be clicked"); return false; }
+        for (int i = 0; i < 80 && !onForm(); i++) page.waitForTimeout(250);
+        if (!onForm()) problems.add("the Concession Template form did not open (" + page.url() + ")");
+        return ok();
+    }
+
+    // ---- fill ----------------------------------------------------------------------------------------------
+
+    private boolean type(String id, String value, String what) {
+        Locator in = page.locator("#" + id);
+        try {
+            in.scrollIntoViewIfNeeded();
+            in.click(new Locator.ClickOptions().setTimeout(5000));
+            in.fill("", new Locator.FillOptions().setTimeout(5000));
+            in.pressSequentially(value, new Locator.PressSequentiallyOptions().setDelay(30));
+        } catch (Exception e) { problems.add("the " + what + " could not be typed"); return false; }
+        page.waitForTimeout(300);
         return true;
     }
 
-    /** Enter Code, Remark (Description), Group (real selectOption first real), Percentage. {@code attempt} shifts
-     *  Code and Remark so a retry after an "already exists" toast submits genuinely different details.
-     *  Returns a summary. */
+    /** Fill Code + Description, then pick the first real Group option ("Bed", confirmed live, if present),
+     *  type a Percentage and click the inner Add to append the group/percentage row. {@code attempt} shifts
+     *  Code/Description so a retry after "already exists" submits genuinely different details. */
     public String fillDetails(int attempt) {
+        problems.clear();
         String code = "CT" + String.format("%06d", Math.abs((System.nanoTime() + attempt * 7919L) % 1000000));
         lastCode = code;
-        // The Remark (Description) must be unique and the shared environment keeps every saved template for good: a fixed pool of 8 names + a counter was down to
-        // "… 5" (34 attempts) — stamp each Remark with the Code's own digits instead, so it still reads like a real name but is never used up.
-        lastRemark = REMARKS[attempt % REMARKS.length] + " " + code.substring(2);
-        page.evaluate("(a) => { const A=window.angular; const set=(ng,v)=>{ const e=[...document.querySelectorAll(\"[ng-model='\"+ng+\"']\")].find(x=>x.offsetParent!==null); if(!e) return; const c=A.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); };"
-                + " set('ConcessionTemplate.Code',a.code); set('ConcessionTemplate.Description',a.remark); set('ConcessionTemplate.percentage','10'); }",
-                java.util.Map.of("code", code, "remark", lastRemark));
-        waitForAngular(300);
-        lastGroup = realSelectFirst("ConcessionTemplate.groupid");
-        // re-assert percentage after the group change (guards any digest reset)
-        page.evaluate("() => { const A=window.angular; const e=[...document.querySelectorAll(\"[ng-model='ConcessionTemplate.percentage']\")].find(x=>x.offsetParent!==null); if(e && !(''+e.value).trim()){ const c=A.element(e).controller('ngModel'); e.value='10'; if(c){c.$setViewValue('10');c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); } }");
-        waitForAngular(300);
-        return "Code=" + code + " | Remark=" + lastRemark + " | Group=" + lastGroup + " | Percentage=10";
-    }
+        lastDescription = DESCRIPTIONS[attempt % DESCRIPTIONS.length] + " " + ((System.currentTimeMillis() + attempt) % 100000);
 
-    private String realSelectFirst(String selNg) {
-        String sel = "select[ng-model='" + selNg + "']";
-        try {
-            page.waitForFunction("(s) => { const e=document.querySelector(s); return e && [...e.options].some(o=>o.value && !/^-*\\s*select/i.test((o.textContent||'').trim())); }",
-                    sel, new Page.WaitForFunctionOptions().setTimeout(12000));
-        } catch (Exception e) { System.out.println("realSelectFirst: no option for " + selNg); return "(no-opt)"; }
-        Object idx = page.evaluate("(s) => { const e=document.querySelector(s); return [...e.options].findIndex(o=>o.value && !/^-*\\s*select/i.test((o.textContent||'').trim())); }", sel);
-        int i = idx instanceof Number ? ((Number) idx).intValue() : 1;
-        String chosen = "(no)";
-        try {
-            page.locator(sel).selectOption(new com.microsoft.playwright.options.SelectOption().setIndex(i));
-            chosen = String.valueOf(page.evaluate("(s) => { const e=document.querySelector(s); return (e.options[e.selectedIndex]||{}).textContent||''; }", sel)).trim();
-        } catch (Exception e) { System.out.println("realSelectFirst: selectOption failed for " + selNg + " - " + e.getMessage()); }
-        waitForAngular(500);
-        return chosen;
-    }
+        boolean okCode = type("ct-code", code, "Code");
+        boolean okDesc = type("ct-desc", lastDescription, "Description");
 
-    /** Click <b>Add</b> ({@code AddConcessionDetails}) to add the Group+Percentage detail line. Returns the toast, or
-     *  "(detail row added)" if a grid row appeared, else "". */
-    public String addDetailLine() {
-        int before = ((Number) page.evaluate("() => document.querySelectorAll('.ui-grid-row, table tbody tr').length")).intValue();
-        page.evaluate("() => { window.__ctToasts=[]; if(window.__ctObs) window.__ctObs.disconnect();"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__ctToasts.includes(t)) window.__ctToasts.push(t); }); };"
-                + " window.__ctObs=new MutationObserver(grab); window.__ctObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=button]')].find(x=>/AddConcessionDetails/.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null); if(b) b.click(); }");
-        waitForAngular(1200);
-        Object toast = page.evaluate("() => { const a=window.__ctToasts||[]; return a.find(x=>/detail|added|success|please|select|enter|required|percentage|group/i.test(x)) || a[0] || ''; }");
-        String t = toast == null ? "" : toast.toString().trim();
-        int after = ((Number) page.evaluate("() => document.querySelectorAll('.ui-grid-row, table tbody tr').length")).intValue();
-        if ((t.isEmpty() || t.toLowerCase().contains("added")) && after > before) t = t.isEmpty() ? "(detail row added)" : t;
-        return t;
-    }
-
-    /** Click <b>Save</b> ({@code fnIUDConcessiontemplate}) and return the success toast (toastr cleared first). */
-    public String saveAndGetToast() {
-        Object tagged = page.evaluate("() => { window.__ctToasts=[]; if(window.__ctObs) window.__ctObs.disconnect();"
-                + " try{ if(window.toastr) toastr.clear(); }catch(e){} document.querySelectorAll('#toast-container .toast, .toast-message').forEach(t=>t.remove());"
-                + " const grab=()=>{ document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !window.__ctToasts.includes(t)) window.__ctToasts.push(t); }); };"
-                + " window.__ctObs=new MutationObserver(grab); window.__ctObs.observe(document.body,{childList:true,subtree:true}); grab();"
-                + " const b=[...document.querySelectorAll('button,a,input[type=submit]')].find(x=>/fnIUDConcessiontemplate/.test(x.getAttribute('ng-click')||'') && x.offsetParent!==null)"
-                + " || [...document.querySelectorAll('button,input[type=submit]')].find(x=>/^\\s*save\\s*$/i.test((x.textContent||x.value||'').trim()) && x.offsetParent!==null); if(!b) return false; b.id='__ctSave'; return true; }");
-        if (!Boolean.TRUE.equals(tagged)) { System.out.println("saveAndGetToast: Save button not found"); return ""; }
-        try { page.locator("#__ctSave").click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
-        catch (Exception e) { System.out.println("saveAndGetToast: Save click failed - " + e.getMessage()); }
+        String group = "";
         try {
-            page.waitForFunction("() => (window.__ctToasts||[]).some(a=>/concession|template|saved|success|added|updated|please|select|enter|required|exist|error/i.test(a))",
-                    null, new Page.WaitForFunctionOptions().setTimeout(20000));
-        } catch (Exception ignore) {
-            page.waitForTimeout(2500);
-            page.evaluate("() => { document.querySelectorAll('.toast-message,.toast,[id^=toast]').forEach(el=>{ const t=(el.textContent||'').replace(/\\s+/g,' ').trim(); if(t && !(window.__ctToasts||[]).includes(t)) (window.__ctToasts=window.__ctToasts||[]).push(t); }); }");
+            Locator trigger = page.locator("main .p-select-dropdown").first();
+            trigger.click(new Locator.ClickOptions().setTimeout(6000));
+            Locator options = page.locator("li[role=option]");
+            int count = 0;
+            for (int i = 0; i < 30 && count == 0; i++) { count = options.count(); if (count == 0) page.waitForTimeout(300); }
+            String bed = null;
+            for (int i = 0; i < count; i++) {
+                String t = options.nth(i).textContent();
+                if (t != null && t.trim().equals("Bed")) { bed = t.trim(); options.nth(i).click(new Locator.ClickOptions().setTimeout(5000)); break; }
+            }
+            if (bed == null) {
+                for (int i = 0; i < count; i++) {
+                    String t = options.nth(i).textContent();
+                    if (!isPlaceholder(t)) { group = t.trim(); options.nth(i).click(new Locator.ClickOptions().setTimeout(5000)); break; }
+                }
+            } else group = bed;
+        } catch (Exception e) { problems.add("the Group dropdown could not be used"); }
+        page.waitForTimeout(500);
+
+        boolean okPct = type("ct-pct", "5", "Percentage");
+
+        boolean okAdd = false;
+        if (!group.isEmpty() && okPct) {
+            try {
+                page.locator("button:has-text('Add')").first().click(new Locator.ClickOptions().setTimeout(6000));
+                page.waitForTimeout(600);
+                okAdd = true;
+            } catch (Exception e) { problems.add("the inner Add button could not be clicked"); }
         }
-        Object r = page.evaluate("() => { const a=window.__ctToasts||[]; return a.find(x=>/saved|added|success/i.test(x)) || a.find(x=>x) || ''; }");
-        waitForAngular(400);
-        return r == null ? "" : r.toString().trim();
+
+        return "Code=" + (okCode ? code : "(failed)") + " | Description=" + (okDesc ? lastDescription : "(failed)")
+                + " | Group=" + (group.isEmpty() ? "(failed)" : group) + " | Percentage=" + (okPct ? "5" : "(failed)")
+                + " | Row added=" + (okAdd ? "yes" : "(failed)");
     }
 
-    /** After Save, open the list ({@code #/concessiontemplateMaster}) and confirm a grid row matches the saved Code.
-     *  Returns the matched row text, or "". */
-    public String findAddedInList() {
-        if (!onScreen() || page.url().toLowerCase().contains("add-")) {
-            try { page.evaluate("(h) => { window.location.hash = h; }", LIST_ROUTE); } catch (Exception ignore) { }
-        }
+    // ---- submit ------------------------------------------------------------------------------------------------
+
+    /** This screen's final submit is confirmed live to be {@code type="button"} and labeled "Save" (not
+     *  "Submit"). */
+    public String submitAndGetToast() {
+        lastToast = "";
         try {
-            page.waitForFunction("() => { const g=document.querySelector('[ui-grid]'); if(!g) return false; try{ return (angular.element(g).scope().$eval(g.getAttribute('ui-grid')+'.data')||[]).length>0; }catch(e){ return false; } }",
-                    null, new Page.WaitForFunctionOptions().setTimeout(15000));
-        } catch (Exception ignore) { }
-        waitForAngular(1000);
-        // The list holds ALL templates in the grid's data and pages them 25 at a time on the client, so a new row is on a later page: the DOM only holds the page on show.
-        // Read the grid's DATA (exact Code), then page to the row so the screenshot shows it.
-        Object r = page.evaluate("(code) => { const up=s=>(s||'').replace(/\\s+/g,' ').trim().toUpperCase(); const g=document.querySelector('[ui-grid]'); if(!g) return '';"
-                + " let d=[]; try{ d=angular.element(g).scope().$eval(g.getAttribute('ui-grid')+'.data')||[]; }catch(e){}"
-                + " const i=d.findIndex(x=>up(x.Code)===up(code)); if(i<0) return ''; return 'row '+(i+1)+' of '+d.length+': '+d[i].Code+' | '+d[i].Description; }", lastCode);
-        String found = r == null ? "" : r.toString().trim();
-        if (found.isEmpty()) return "";
-        for (int p = 0; p < 40; p++) {
-            Object shown = page.evaluate("(code) => { const vis=e=>e.offsetWidth||e.offsetHeight||e.getClientRects().length;"
-                    + " return [...document.querySelectorAll(\"[id$='-grid-container']\")].filter(vis).some(g=>(g.textContent||'').toUpperCase().indexOf(code.toUpperCase())>=0); }", lastCode);
-            if (Boolean.TRUE.equals(shown)) return found + " (shown on page " + (p + 1) + " of the list)";
-            Object moved = page.evaluate("() => { const b=document.querySelector(\"[ng-click^='pageNextPageClick']\"); if(!b||b.disabled) return false; b.click(); return true; }");
-            if (!Boolean.TRUE.equals(moved)) break;
-            waitForAngular(700);
+            page.locator("button:has-text('Save')").first().click(new Locator.ClickOptions().setTimeout(6000));
+        } catch (Exception e) { problems.add("the Save button could not be clicked"); return ""; }
+        for (int i = 0; i < 60 && lastToast.isEmpty(); i++) {
+            lastToast = readToast();
+            if (lastToast.isEmpty()) page.waitForTimeout(250);
         }
-        return found;
+        return lastToast;
+    }
+
+    private String readToast() {
+        Object r = page.evaluate("() => {" + JS + " const t=[...document.querySelectorAll('.toast')].filter(vis)[0]; return t? norm(t.textContent) : ''; }");
+        return r == null ? "" : r.toString();
+    }
+
+    public boolean rejectedAsDuplicate() {
+        String t = lastToast.toLowerCase();
+        return t.contains("already") || t.contains("exist") || t.contains("duplicate");
+    }
+
+    public boolean saveSucceeded() {
+        String t = lastToast.toLowerCase();
+        return (t.contains("success") || t.contains("saved")) && !rejectedAsDuplicate();
     }
 }

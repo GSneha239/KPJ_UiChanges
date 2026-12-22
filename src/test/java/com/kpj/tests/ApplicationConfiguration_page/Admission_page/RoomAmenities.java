@@ -3,22 +3,26 @@ package com.kpj.tests.ApplicationConfiguration_page.Admission_page;
 import com.kpj.core.DevHisBase;
 import com.kpj.pages.LoginPage;
 
+import java.util.List;
+
 // The page object is also named RoomAmenities — referenced by its fully-qualified name.
 
 /**
  * Application Configuration &gt; Admission &gt; <b>Room Amenities</b>.
  *
  * <ol>
- *   <li>Click <b>Application Configuration</b> → <b>Room Amenities</b>.</li>
- *   <li>Enter <b>Code</b> + <b>Remark</b>.</li>
- *   <li>Click <b>Submit</b>; wait for the success toast. If the toast says the code/remark already exists,
- *       change the details and Submit again.</li>
+ *   <li>Open the screen; read the existing Code/Description rows.</li>
+ *   <li>Enter a new, unique <b>Code</b> + <b>Description</b> directly on the list page (there is no
+ *       separate Add form on this redesigned screen).</li>
+ *   <li>Click <b>Submit</b>; verify the success toast and that the row now appears in the list.</li>
  * </ol>
+ *
+ * <p>If the server rejects the pair as a duplicate, the next unused description is tried, up to three times.</p>
+ *
+ * <p>This test SAVES A REAL ROOM AMENITY into the master on every run; it stays (it can only be made
+ * inactive, which this test does not do).</p>
  */
 public class RoomAmenities extends DevHisBase {
-
-    /** How many times to re-enter fresh details when the server says the code / remark already exists. */
-    private static final int MAX_ATTEMPTS = 40;
 
     public RoomAmenities() { super("ApplicationConfig_Admission_RoomAmenities"); }
 
@@ -33,53 +37,67 @@ public class RoomAmenities extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Admission - Room Amenities", "Application Configuration > Admission > Room Amenities",
-                "Add a Room Amenity: enter Code + Remark, Submit.");
+                "Read the existing room amenities; enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL ROOM AMENITY.");
 
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
+        new LoginPage(page).login(BASE, USER, PASS);
         step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
 
         com.kpj.pages.ApplicationConfiguration_page.Admission_page.RoomAmenities ra =
                 new com.kpj.pages.ApplicationConfiguration_page.Admission_page.RoomAmenities(page);
 
-        // 1) Navigate
-        ra.navigateViaMenu();
-        boolean onScreen = ra.onScreen();
-        step(page, "Open Room Amenities screen", "Click Application Configuration -> Room Amenities",
-                "The Room Amenities screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        boolean on = ra.navigateViaMenu();
+        step(page, "Open Room Amenities screen", "Click Application Configuration -> Room Amenities", "The Room Amenities screen is shown",
+                on ? "Opened " + ra.currentScreen() : "Did NOT reach the screen (" + ra.currentScreen() + ")", on ? "PASS" : "FAIL");
+        if (!on) { addSummary("Result", "FAILED — Room Amenities not reached"); return; }
 
-        // 2) + 3) Enter Code + Remark, Submit — retry with different details on "already exists".
-        String fill = "", toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            fill = ra.fillCodeAndRemark(attempt);
-            used++;
+        List<String[]> rows = ra.awaitExisting();
+        boolean haveList = !rows.isEmpty();
+        step(page, "Read the amenities already in the table", "Read the Room Amenities table", "The existing codes and descriptions are known",
+                haveList ? rows.size() + " amenity(ies) exist" : "The table listed no rows", haveList ? "PASS" : "FAIL");
+        if (!haveList) { addSummary("Result", "FAILED — the existing amenities could not be read"); return; }
+
+        String toast = "";
+        boolean ok = false;
+        String fill = "", tried = "";
+        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+            fill = ra.fillCodeAndDescription(rows, attempt);
+            if (attempt == 0) step(page, "Enter Code + Description", "Enter a unique Code and Description", "Both fields are accepted",
+                    ra.ok() ? fill : "Problem — " + ra.problems, ra.ok() ? "PASS" : "FAIL");
+            if (!ra.ok()) { if (attempt != 0) step(page, "Enter Code + Description (retry)", "Enter the Code + Description", "Both fields are accepted", "Problem — " + ra.problems, "FAIL"); addSummary("Result", "FAILED — " + ra.problems); return; }
+
             toast = ra.submitAndGetToast();
-            String tl = toast == null ? "" : toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
-            System.out.println("RoomAmenities: attempt " + used + " (" + fill + ") already exists — changing the details");
+            ok = ra.ok() && ra.saveSucceeded();
+            if (!ok && ra.rejectedAsDuplicate() && attempt < 2) {
+                tried += (tried.isEmpty() ? "" : "; ") + fill + " was rejected (\"" + toast + "\")";
+                continue;
+            }
+            if (!ok) break;
+        }
+        step(page, "Click Submit", "Click Submit", "The amenity is submitted", ra.problems.isEmpty() ? "Submit clicked" + (tried.isEmpty() ? "" : " — earlier attempt(s): " + tried) : "Problem — " + ra.problems,
+                ra.problems.isEmpty() ? "PASS" : "FAIL");
+
+        step(page, "Verify success toast message", "Read the toast shown after Submit", "A success toast appears",
+                ok ? "PASSES because the toast is a success message: \"" + toast + "\""
+                   : toast.isEmpty() ? "FAILS because no toast appeared" : "FAILS because the toast is not a success message: \"" + toast + "\"",
+                ok ? "PASS" : "FAIL");
+
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : ra.searchByCode(ra.lastCode)) if (r[0].equalsIgnoreCase(ra.lastCode) && r[1].equalsIgnoreCase(ra.lastDescription)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
         }
 
-        boolean fillOk = fill != null && fill.contains("Code=RA") && !fill.contains("Remark=(no") && !fill.contains("Remark=null");
-        String fillActual = fill + (used > 1 ? "  [details changed " + (used - 1) + "x after 'already exists']" : "");
-        step(page, "Enter Code + Remark", "Enter the Code and Remark", "Code and Remark are entered",
-                fillActual, fillOk ? "PASS" : "FAIL");
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Description appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
 
-        // Submit -> success toast. A non-success toast (e.g. a server "Error!") FAILs the test.
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (ok ? toast : (exists ? "Still 'already exists' after " + used + " attempt(s) with different details: \"" + toast + "\""
-                                         : "Save failed — server returned: \"" + toast + "\""));
-        step(page, "Click Submit & success toast", "Click Submit; on 'already exists' change the details and Submit again",
-                "'... saved successfully.' toast", actual, ok ? "PASS" : "FAIL");
-
-        addSummary("Room Amenity Code", ra.lastCode);
-        addSummary("Remark", ra.lastRemark);
-        addSummary("Attempts", String.valueOf(used));
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        addSummary("Existing amenities before", String.valueOf(rows.size()));
+        addSummary("Code / Description added", ra.lastCode + " / " + ra.lastDescription);
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
+        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
     }
 }

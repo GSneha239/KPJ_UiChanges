@@ -18,6 +18,12 @@ import com.kpj.pages.LoginPage;
  *
  * <p>Note: this is a master-configuration screen — there is no "patient" to select; the Add button opens a fresh
  * add form directly.</p>
+ *
+ * <p><b>Known app defect, not script-fixable</b>: {@code POST /api/ipd/masters/bed/save} returns HTTP 500 for
+ * every submission — confirmed live, reproduced manually with a fresh Code/Bed Number and the same
+ * Ward/Room Type/Room/Bed Class combination the script uses. The toast shows only the generic text "Error",
+ * so the script's "already exists" retry logic correctly does not retry (this is not a duplicate-key
+ * collision). Same class of defect as {@link Ward} and TherapyType.</p>
  */
 public class Bed extends DevHisBase {
 
@@ -106,9 +112,23 @@ public class Bed extends DevHisBase {
         step(page, "Click Submit & success toast", "Click Save; wait for the success toast",
                 "A success toast appears", stepActual, ok ? "PASS" : "FAIL");
 
+        String listed = "";
+        if (ok) {
+            long end = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < end && listed.isEmpty()) {
+                for (String[] r : bed.searchByCode(bed.lastCode)) if (r[0].equalsIgnoreCase(bed.lastCode) && r[1].equalsIgnoreCase(bed.lastBedNumber)) listed = r[0] + " = " + r[1];
+                if (listed.isEmpty()) page.waitForTimeout(500);
+            }
+        }
+        boolean stored = ok && !listed.isEmpty();
+        step(page, "Verify entered data is stored", "Search the entered Code in the table's own Code filter", "The newly added Code + Bed Number appears as a row",
+                ok ? (stored ? "Confirmed in the table: " + listed : "The new row was NOT found in the table after the success toast") : "Skipped — the save itself did not succeed",
+                ok ? (stored ? "PASS" : "FAIL") : "SKIP");
+
         addSummary("Bed Code", bed.lastCode);
         addSummary("Bed Number", bed.lastBedNumber);
         addSummary("Attempts", String.valueOf(used));
+        addSummary("In the list afterwards", listed.isEmpty() ? "(not found)" : listed);
         addSummary("Result", ok ? toast : "Not confirmed");
     }
 }
