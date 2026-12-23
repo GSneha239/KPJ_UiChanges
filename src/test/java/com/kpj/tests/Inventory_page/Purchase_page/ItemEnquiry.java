@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is also named ItemEnquiry — referenced by its fully-qualified name.
 
@@ -65,8 +64,8 @@ public class ItemEnquiry extends DevHisBase {
         String qty = System.getProperty("qty", "10");
         String remarks = System.getProperty("remarks", "Automated item enquiry " + stamp);
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.Purchase_page.ItemEnquiry ie =
@@ -263,5 +262,9 @@ public class ItemEnquiry extends DevHisBase {
         addSummary("Terms and Condition", ie.lastTermsCondition);
         addSummary("Quantity / Remarks", ie.lastQtyRemarks);
         addSummary("Result", success ? toast : "Not confirmed (\"" + toast + "\")");
+        // every other tab and button of this screen
+        new com.kpj.pages.newui.PurchaseChecks(page, (xShown, xName, xAction, xExpected, xActual, xStatus) ->
+                step(xShown, xName, xAction, xExpected, xActual, xStatus)).itemEnquiry();
+
     }
 }

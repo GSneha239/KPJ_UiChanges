@@ -13,7 +13,7 @@ import java.util.Map;
 
 /**
  * Inventory &gt; <b>Pharmacy Dashboard</b> in the new nHIS UI — Page Object ({@code /inventory/pharmacy-dashboard}).
- * READ-ONLY: the only clicks are the menu link, each widget's Next/Previous page and its expand/collapse button.
+ * The only clicks are the menu link, each widget's Next/Previous page and its expand/collapse button.
  *
  * <p>Five widgets ({@code section.card.widget#pd-*}), each with a title and count, a paged table (50 rows a page) and
  * an Expand/Collapse button that widens the widget. One call feeds them all:

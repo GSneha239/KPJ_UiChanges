@@ -1,45 +1,19 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.PdfReport;
+import com.kpj.pages.newui.PurchaseUi;
 
-// The page object is also named SupplierReturnNoteApproval — referenced by its fully-qualified name.
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 
 /**
- * Inventory &gt; Purchase &gt; <b>Supplier Return Note Approval</b>.
- *
- * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists).</li>
- *   <li>Open <b>Inventory</b> → <b>Purchase</b> → <b>Supplier Return Note Approval</b>.</li>
- *   <li>Enter the <b>From Date</b> and <b>To Date</b>.</li>
- *   <li>Click <b>Search</b>.</li>
- *   <li>Open <b>Print</b>.</li>
- *   <li>In <b>List of GRN Return</b>, click on a row at the tick symbol to choose it.</li>
- *   <li>In <b>Return Item Details</b>, verify the selected row's data is displayed.</li>
- *   <li>Click <b>Print</b> → verify report generation.</li>
- * </ol>
- *
- * <p>This screen has not been inspected live except for its search form and the <b>List of GRN
- * Return</b> grid layout (confirmed via a screenshot): a leading tick-icon column on every row, separate
- * from that row's own <b>Approved</b>/<b>Cancel</b> checkbox columns further right. "Add a new tab -
- * Print" is handled the same defensive way as every other "add a [new/another] tab" step in this module
- * ({@link com.kpj.pages.Inventory_page.Purchase_page.PurchaseRequestApproval},
- * {@link com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrderApproval}) — none of those turned out
- * to be a real tab, only the same action button used later, and clicking it early misfired the action on
- * sibling screens; so this never clicks anything that could be the real Print button before the row is
- * selected. See {@link com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNoteApproval} for the
- * fuzzy-matching approach and the "verify report generation" check (mirrors
- * {@link com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrderApproval} and
- * {@link com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote}).
- * {@code describeControls()} is dumped into the report at each stage so anything still fuzzy can be
- * pinned exactly once this has run against the live screen.</p>
- *
- * <p>Pin values with {@code -Dfrom=}, {@code -Dto=}.</p>
+ * Inventory &gt; Purchase &gt; Supplier Return Note Approval (Approved Goods Return Note List in the new UI): make a Loan In, find it here,
+ * print, modify and approve it. Creates and approves a REAL record of its own; no other record is touched.
  */
 public class SupplierReturnNoteApproval extends DevHisBase {
 
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     public SupplierReturnNoteApproval() { super("Inventory_Purchase_SupplierReturnNoteApproval"); }
 
@@ -51,101 +25,131 @@ public class SupplierReturnNoteApproval extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
+    private boolean check(String name, String action, String expected, boolean ok, String actual) {
+        step(page, name, action, expected, actual == null || actual.isEmpty() ? "Nothing was shown" : actual, ok ? "PASS" : "FAIL");
+        return ok;
+    }
+
+    /** Judges the report tab opened by the last click and closes it. */
+    private void report(String name, String action, int tabsBefore, PurchaseUi ui) {
+        PdfReport.Result r = PdfReport.capture(page, tabsBefore, 20000);
+        String expected = "The report opens in a new tab and carries content";
+        if (r.png != null && r.png.length > 0) step(r.png, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        else step(page, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        ui.closeOtherTabs();
+    }
+
     @Override
     protected void body() {
-        meta("Inventory - Purchase - Supplier Return Note Approval", "Inventory > Purchase > Supplier Return Note Approval",
-                "Search by date range, open Print, select a GRN Return row, verify its item details "
-                        + "show, click Print, verify report generation.");
+        meta("Supplier Return Note Approval", "Inventory > Purchase > Approved Goods Return Note List",
+                "&#9888; Creates a REAL Loan In, then prints, modifies and approves that same record.");
+        String supplier = System.getProperty("supplier", "Vendor 1");
+        String store = System.getProperty("store", "Pharmacy Main Store");
+        LocalDate today = LocalDate.now();
+        String stamp = String.valueOf(System.currentTimeMillis()).substring(6);
 
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2020");
-        String to = System.getProperty("to", "31/12/2026");
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
-
-        com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNoteApproval srna =
+        com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNoteApproval ap =
                 new com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNoteApproval(page);
+        PurchaseUi ui = ap.ui;
 
-        // 1) Navigate
-        boolean rendered = srna.navigateViaMenu(BASE);
-        if (!rendered) addSummary("Inventory menu offered", srna.lastMenu);
-        step(page, "Open Supplier Return Note Approval screen",
-                "Click Inventory -> Purchase -> Supplier Return Note Approval",
-                "The Supplier Return Note Approval screen is shown",
-                rendered ? "Opened " + page.url()
-                           + (srna.lastRoute.isEmpty() ? "" : " (menu route " + srna.lastRoute + ")")
-                         : "Did NOT reach the screen (" + page.url() + ") — see the Inventory menu dump",
-                rendered ? "PASS" : "FAIL");
-        if (!rendered) { addSummary("Result", "FAILED — screen not reached"); return; }
+        // ---- a record of our own to approve
+        if (!check("[Prepare] Open Loan GRN - New", "Inventory -> Purchase -> Loan GRN, New", "The Loan In form opens", ap.openNewLoanIn(), page.url())) return;
+        String header = ap.fillLoanInHeader(store, supplier, "AUTOLI" + stamp, today.format(DAY));
+        check("[Prepare] Store, Supplier, Invoice", "Select Store and Supplier, enter the invoice", "All are entered", !header.isEmpty() && !header.contains("not picked"), header);
+        String line = ap.addLoanInItem("Panadol", "PH10000000", "AUTOLB" + stamp, "31/12/2030", "5");
+        if (!check("[Prepare] Add an item", "Panadol, batch AUTOLB" + stamp + ", expiry 31/12/2030, quantity 5, Enter", "The line is added", !line.isEmpty(), line)) return;
+        int tabs = page.context().pages().size();
+        String saved = ap.saveLoanIn();
+        String number = numberOf(saved);
+        if (!check("[Prepare] Save the Loan In", "Click Save", "The Loan In is saved with its number", PurchaseUi.isSuccess(saved) && !number.isEmpty(),
+                saved + " [" + ui.lastHttp + "]")) return;
+        report("[Prepare] Verify the Loan In report", "Look for the report after Save", tabs, ui);
+        addSummary("Record", number);
 
-        addSummary("Screen controls", srna.describeControls());
+        // ---- the screen
+        if (!check("Open Supplier Return Note Approval screen", "Click Inventory -> Purchase -> Approved Goods Return Note List", "The list is shown",
+                ap.navigateViaMenu(), page.url())) return;
+        String none = ui.act(ui.button("Print"), 5000);
+        check("Print without selecting", "Click Print with no record selected", "A message asks to select a record", none.toLowerCase().contains("select"), none);
 
-        // 2) Date range
-        String dates = srna.enterDateRange(from, to);
-        boolean datesOk = srna.datesEntered(from, to);
-        step(page, "Enter from date and to date",
-                "Enter the From Date " + from + " and the To Date " + to,
-                "Both dates are entered",
-                datesOk ? "PASSES: " + dates : "FAILS: " + dates,
-                datesOk ? "PASS" : "FAIL");
-
-        // 3) Search
-        String search = srna.clickSearch();
-        boolean rowsOk = srna.rowsFound();
-        step(page, "Click Search", "Click Search",
-                "Results appear in List of GRN Return",
-                rowsOk ? "PASSES: " + search : "FAILS: " + search,
-                rowsOk ? "PASS" : "FAIL");
-        if (!rowsOk) { addSummary("Result", "FAILED — no GRN Return to select"); return; }
-
-        addSummary("Results", srna.describeRows());
-
-        // 4) "Add a new tab - Print" — reported plainly; not assumed to be a real tab.
-        String printTab = srna.clickPrintTab();
-        addSummary("\"Add a new tab - Print\"", printTab);
-
-        // 5) In List of GRN Return, click on the row at the tick symbol
-        String rowClick = srna.clickFirstRowTick();
-        boolean rowClickOk = srna.rowTickClicked();
-        step(page, "In List of GRN Return, click on the row at the tick symbol",
-                "Click on the row at the tick symbol to choose one of the items",
-                "The row is selected",
-                rowClickOk ? "PASSES: " + rowClick : "FAILS: " + rowClick,
-                rowClickOk ? "PASS" : "FAIL");
-        if (!rowClickOk) { addSummary("Result", "FAILED — no row could be selected"); return; }
-
-        addSummary("Controls after selecting the row", srna.describeControls());
-
-        // 6) Verify Return Item Details shows the selected row's data
-        boolean detailsShown = srna.returnItemDetailsShown();
-        step(page, "In Return Item Details, verify selected row data is displayed",
-                "Observe Return Item Details after selecting the row",
-                "The selected row's item data appears in Return Item Details",
-                detailsShown ? "PASSES: item data is shown" : "FAILS: Return Item Details is still empty",
-                detailsShown ? "PASS" : "FAIL");
-
-        // 7) Click Print; verify report generation
-        String reportResult = srna.clickPrintAndVerifyReportGeneration();
-        boolean printClickedOk = srna.printClicked();
-        // Judge the report itself, not just "a tab opened": its PDF is fetched and rendered, so the report shows in this
-        // step (Chrome's PDF viewer screenshots blank).
-        com.kpj.pages.PdfReport.Result pdf = printClickedOk ? com.kpj.pages.PdfReport.capture(page, srna.pagesBeforePrint, 10000) : null;
-        boolean tabOpened = pdf != null && !pdf.url.isEmpty();
-        boolean reportOk = printClickedOk && (!tabOpened || !pdf.blank);
-        String reportActual = (reportOk ? "PASSES: " : "FAILS: ") + reportResult
-                + (tabOpened ? "  ||  " + pdf.diagnostics
-                        + (pdf.png != null ? " The screenshot is the PDF's first page rendered from the file itself." : "") : "");
-        if (pdf != null && pdf.png != null && pdf.png.length > 0) {
-            step(pdf.png, "Click Print; verify report generation", "Click Print",
-                    "The Print action fires and a report is generated", reportActual, reportOk ? "PASS" : "FAIL");
-        } else {
-            step(page, "Click Print; verify report generation", "Click Print",
-                    "The Print action fires and a report is generated", reportActual, reportOk ? "PASS" : "FAIL");
+        String dates = ui.pickDate("ag-from", today.minusMonths(2).format(DAY)) + " to " + ui.pickDate("ag-to", today.plusDays(1).format(DAY));
+        check("Pick From Date and To Date", "Pick both dates from the calendar", "Both are entered", !dates.contains("not picked"), dates);
+        for (String type : new String[]{"Loan Out", "Return Loan In", "Return Loan Out", "GRN", "Consignment", "Direct Return", "Loan In"}) {
+            ui.button(type).click();
+            int rows = ap.search();
+            check("[Type] " + type, "Click " + type + " and Search", "The list answers", ui.searchStatus == 200, rows + " row(s), server answered " + ui.searchStatus);
         }
+        if (!check("Find the record", "Type Loan In, Search", number + " is listed", ap.listed(number),
+                ap.listed(number) ? PurchaseUi.clean(ap.row(number).innerText()) : "Not listed")) return;
+        String lines = ap.openLines(number);
+        check("Select the record in the list", "Click the row", "Its item is shown below", lines.contains("AUTOLB" + stamp), lines);
 
-        addSummary("Row selected", srna.lastRowClick);
-        addSummary("Result", printClickedOk ? reportResult : "FAILED — the Print button was not found");
+        tabs = page.context().pages().size();
+        ui.button("Print").click();
+        report("Click Print; verify report generation", "Click Print", tabs, ui);
+        String exported = ui.reaction(ui.button("Export"));
+        check("[Button] Export", "Click Export", "A file is downloaded", exported.contains("file"), exported);
+
+        ui.choose("ag-store", 0, store);
+        ui.choose("ag-sup", 0, supplier);
+        ap.search();
+        String url = ui.searchUrl.toLowerCase();
+        check("[Filter] Store", "Set Store " + store + " and Search", "The search is sent with the store and the record stays listed",
+                url.contains("store") && ap.listed(number), url.replaceFirst("^https?://[^/]+", ""));
+        check("[Filter] Supplier", "Set Supplier " + supplier + " and Search", "The search is sent with the supplier and the record stays listed",
+                url.contains("supplier") && ap.listed(number), url.replaceFirst("^https?://[^/]+", ""));
+
+        status(ap, "Pending", number, true);
+        status(ap, "Approved", number, false);
+        status(ap, "All", number, true);
+
+        boolean edit = ap.openModify(number);
+        if (check("Click Modify", "Click Modify on the record", "The record opens for editing", edit, page.url())) {
+            String qty = ap.changeQuantity("6");
+            String modified = ap.saveModify();
+            check("Change the quantity and save", "Quantity 6, click Modify", "The change is saved", PurchaseUi.isSuccess(modified), "Quantity " + qty + "; " + modified);
+        }
+        reopen(ap, today);
+        String after = ap.listed(number) ? ap.openLines(number) : "Not listed";
+        check("Verify the changed quantity", "Search again and click the row", "The line shows quantity 6", after.matches(".*\\b6\\b.*"), after);
+
+        String approved = ap.approve(number);
+        check("Approve the record", "Tick Approve on " + number, "It is approved", PurchaseUi.isSuccess(approved), approved + " [" + ui.lastHttp + "]");
+        reopen(ap, today);
+        String by = ap.listed(number) ? ui.cell(ap.row(number), "Approved by") : "";
+        check("Verify it is approved", "Search again", "Approved by and date are filled and Approve is locked",
+                !by.isEmpty() && ap.rowControl(number, "Approve").isDisabled(), "Approved by \"" + by + "\" on " + (by.isEmpty() ? "" : ui.cell(ap.row(number), "Approved date time")));
+        status(ap, "Approved", number, true);
+        status(ap, "Pending", number, false);
+        status(ap, "Cancel", number, false);
+
+        boolean cancel = ap.listed(number) && ap.rowControl(number, "Cancel").isEnabled();
+        step(page, "[Button] Cancel in the row", "Look at Cancel on a Loan In", "Cancel can be used",
+                cancel ? "Enabled" : "The app keeps Cancel disabled for a Loan In, before and after approval", cancel ? "PASS" : "SKIPPED");
+        addSummary("Result", approved);
+    }
+
+    private static String numberOf(String toast) {
+        return com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote.number(toast);
+    }
+
+    private void status(com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNoteApproval ap, String status, String number, boolean wanted) {
+        ap.ui.button(status).click();
+        int rows = ap.search();
+        boolean listed = ap.listed(number);
+        check("[List] Status " + status + (wanted ? " shows " : " hides ") + "the record", "Click " + status + " and Search",
+                number + (wanted ? " is listed" : " is not listed"), ap.ui.searchStatus == 200 && listed == wanted,
+                rows + " row(s), " + number + (listed ? " is listed" : " is not listed"));
+    }
+
+    private void reopen(com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNoteApproval ap, LocalDate today) {
+        ap.navigateViaMenu();
+        ap.ui.pickDate("ag-from", today.minusDays(1).format(DAY));
+        ap.ui.pickDate("ag-to", today.plusDays(1).format(DAY));
+        ap.ui.button("Loan In").click();
+        ap.search();
     }
 }

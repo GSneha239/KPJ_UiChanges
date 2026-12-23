@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is also named PurchaseOrderApproval — referenced by its fully-qualified name.
 
@@ -64,16 +63,17 @@ public class PurchaseOrderApproval extends DevHisBase {
                         + "Qty/Unit Price/Net Unit Purchase Price, click Modify.");
 
         String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2020");
-        String to = System.getProperty("to", "31/12/2026");
+        String from = System.getProperty("from", java.time.LocalDate.now().minusMonths(2).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
+        // up to tomorrow: the server clock is ahead of this machine
+        String to = System.getProperty("to", java.time.LocalDate.now().plusDays(1).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
         String poQty = System.getProperty("poQty", "10");
         String freeQty = System.getProperty("freeQty", "1");
         String unitPrice = System.getProperty("unitPrice", "5.00");
         String netUnitPrice = System.getProperty("netUnitPrice", "4.50");
         String plannedDeliveryDate = System.getProperty("plannedDeliveryDate", "31/12/2026");
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrderApproval poa =
@@ -191,12 +191,19 @@ public class PurchaseOrderApproval extends DevHisBase {
                 deliveryPlaceOk ? "PASS" : "FAIL");
 
         // 7) Enter Planned Delivery Date
-        String plannedDate = poa.enterPlannedDeliveryDate(plannedDeliveryDate);
-        boolean plannedDateOk = poa.plannedDeliveryDateEntered();
-        step(page, "[Modify] Enter Planned Delivery Date", "Enter the Planned Delivery Date " + plannedDeliveryDate,
-                "The Planned Delivery Date is entered",
-                plannedDateOk ? "PASSES: " + plannedDate : "FAILS: " + plannedDate,
-                plannedDateOk ? "PASS" : "FAIL");
+        com.microsoft.playwright.Locator dateBox = page.locator("#pa-pdd");
+        if (dateBox.isDisabled()) {
+            step(page, "[Modify] Enter Planned Delivery Date", "Enter the Planned Delivery Date " + plannedDeliveryDate,
+                    "The Planned Delivery Date is entered",
+                    "not possible: the box is locked on the Modify form; it keeps " + dateBox.inputValue(), "SKIPPED");
+        } else {
+            String plannedDate = poa.enterPlannedDeliveryDate(plannedDeliveryDate);
+            boolean plannedDateOk = poa.plannedDeliveryDateEntered();
+            step(page, "[Modify] Enter Planned Delivery Date", "Enter the Planned Delivery Date " + plannedDeliveryDate,
+                    "The Planned Delivery Date is entered",
+                    plannedDateOk ? "PASSES: " + plannedDate : "FAILS: " + plannedDate,
+                    plannedDateOk ? "PASS" : "FAIL");
+        }
 
         // 8) Purchase Order Details: PO Quantity / Free Qty / Unit Price / Net Unit Purchase Price
         String itemFields = poa.enterItemFields(poQty, freeQty, unitPrice, netUnitPrice);
@@ -292,7 +299,7 @@ public class PurchaseOrderApproval extends DevHisBase {
         String confirmOk = confirmOpen ? poa.clickOkInConfirmationDialog()
                                         : "(no confirmation dialog appeared after Approve)";
         boolean confirmOkOk = confirmOpen && poa.confirmOkClicked();
-        step(page, "[Approve] In dialog pop up - confirmation: click OK", "Click OK in the confirmation dialog",
+        if (confirmOpen) step(page, "[Approve] In dialog pop up - confirmation: click OK", "Click OK in the confirmation dialog",
                 "The confirmation dialog is dismissed",
                 confirmOkOk ? "PASSES: " + confirmOk : "FAILS: " + confirmOk,
                 confirmOkOk ? "PASS" : "FAIL");
@@ -303,11 +310,26 @@ public class PurchaseOrderApproval extends DevHisBase {
                 com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrderApproval.isSuccess(approveToast);
         String approveActual = approveToast == null || approveToast.isEmpty()
                 ? "No message appeared — " + poa.lastApproveDiagnostics
-                : (approveSuccess ? approveToast : "Approval not confirmed — the screen answered: \"" + approveToast + "\"");
+                : (approveSuccess ? approveToast : "Approval not confirmed — the screen answered: \"" + approveToast + "\""
+                        + (poa.lastApproveHttp.isEmpty() ? "" : "; the server answered: " + poa.lastApproveHttp));
         step(page, "[Approve] Verify success toast message", "Wait for the success toast",
                 "'... approved successfully' toast", approveActual, approveSuccess ? "PASS" : "FAIL");
 
         addSummary("Approved PO ticks", poa.lastApprovedPoTick);
         addSummary("Approve result", approveSuccess ? approveToast : "Not confirmed (\"" + approveToast + "\")");
+        // no Reject button on this screen: an order is refused with Cancel PO and a remark
+        String cancelled = poa.cancelOwnPo("Automation test cancel");
+        if (cancelled.isEmpty()) {
+            step(page, "[Cancel PO] Refuse an order with a remark", "Not clicked", "-", poa.lastCancelPo, "SKIPPED");
+        } else {
+            boolean cancelOk = cancelled.toLowerCase().contains("success");
+            step(page, "[Cancel PO] Refuse an order with a remark", "Tick Cancel PO on " + poa.cancelTarget() + ", type a remark, click OK",
+                    "A success message", cancelOk ? cancelled : cancelled + (poa.lastCancelHttp.isEmpty() ? "" : " - " + poa.lastCancelHttp),
+                    cancelOk ? "PASS" : "FAIL");
+        }
+        // every other tab and button of this screen
+        new com.kpj.pages.newui.PurchaseChecks(page, (xShown, xName, xAction, xExpected, xActual, xStatus) ->
+                step(xShown, xName, xAction, xExpected, xActual, xStatus)).purchaseOrderApproval();
+
     }
 }

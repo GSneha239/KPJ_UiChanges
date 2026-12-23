@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is also named Quotation — referenced by its fully-qualified name.
 
@@ -81,8 +80,8 @@ public class Quotation extends DevHisBase {
         String excise = System.getProperty("excise", "0");
         String taxPercent = System.getProperty("taxPercent", "6");
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.Purchase_page.Quotation qt =
@@ -212,13 +211,8 @@ public class Quotation extends DevHisBase {
             // Mirrors Item Enquiry's identical picker: a blank search returns nothing on this shared
             // dialog, so a single letter is tried as a broad "contains" search.
             if (pickerRows == 0) {
-                page.evaluate("() => { const e=document.querySelector(\"[ng-model='ItemSearch.ItemName']\");"
-                        + " if(e){ e.focus(); e.value='a';"
-                        + "   try{ const c=angular.element(e).controller('ngModel');"
-                        + "        if(c){ c.$setViewValue('a'); c.$render(); } }catch(err){}"
-                        + "   e.dispatchEvent(new Event('input',{bubbles:true}));"
-                        + "   e.dispatchEvent(new Event('change',{bubbles:true})); } }");
-                pickerSearch = qt.clickSearchInPicker();
+                qt.enterItemName("a");
+                    pickerSearch = qt.clickSearchInPicker();
                 pickerRows = qt.pickerRowCount();
             }
             step(page, "[Get Items] Click Search", "Click Search",
@@ -297,6 +291,10 @@ public class Quotation extends DevHisBase {
         addSummary("Payment Terms", qt.lastPaymentTerms);
         addSummary("Terms and Condition", qt.lastTermsCondition);
         addSummary("Result", success ? toast : "Not confirmed (\"" + toast + "\")");
+        // every other tab and button of this screen
+        new com.kpj.pages.newui.PurchaseChecks(page, (xShown, xName, xAction, xExpected, xActual, xStatus) ->
+                step(xShown, xName, xAction, xExpected, xActual, xStatus)).quotation();
+
     }
 
     /**

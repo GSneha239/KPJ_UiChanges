@@ -15,20 +15,16 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Inventory &gt; <b>Pharmacy Dashboard</b> ({@code /inventory/pharmacy-dashboard}, new nHIS UI) — READ-ONLY validation of the five widgets
+ * Inventory &gt; <b>Pharmacy Dashboard</b> ({@code /inventory/pharmacy-dashboard}, new nHIS UI) — functional test of the five widgets
  * (Pending Refill Date, Pending Indents, Re Order Items, Near Expiry Items, Expired Items), their expand/collapse
  * behaviour and the responsive layout, with detection of the 14 defects found in the manual run.
  *
- * <h3>Safety</h3>
+ * <h3>Real data</h3>
  * <ul>
- *   <li>Nothing is added, edited, approved, saved or deleted. The only clicks are the sidebar menu links and the widgets'
- *       expand/collapse buttons (client-side layout only).</li>
- *   <li>A network guard aborts any non-GET {@code /api/} request that is not a read call (Fetch/Get/Load/Search/List…)
- *       while the dashboard is under test, and reports it — a belt-and-braces stop on accidental writes.</li>
- *   <li>Credentials come ONLY from {@code DEVHIS_USER} / {@code DEVHIS_PASS} (or {@code -Ddevhis.user/-Ddevhis.pass});
- *       the test stops before logging in when they are missing, so {@code DevHisBase}'s built-in default account and
- *       {@code LoginPage}'s fallback accounts are never used. The user name/password are never written to the report or
- *       the console, and no screenshot is taken while the login form is filled.</li>
+ *   <li>Creates one REAL opening balance (10 units, a new batch that expires in two months) and one REAL store indent (1 unit),
+ *       then checks that the batch shows in Near Expiry Items and the indent in Pending Indents with the values entered.</li>
+ *   <li>Credentials come ONLY from {@code DEVHIS_USER} / {@code DEVHIS_PASS} (or {@code -Ddevhis.user/-Ddevhis.pass}) and are
+ *       never written to the report or the console.</li>
  * </ul>
  *
  * <h3>Data</h3>
@@ -62,7 +58,6 @@ public class PharmacyDashboardTest extends DevHisBase {
     private final List<String> consoleErrors = new ArrayList<>();
     private final List<String> apiFailures = new ArrayList<>();
     private final List<String> resourceFailures = new ArrayList<>();
-    private final List<String> blockedWrites = new ArrayList<>();
     private final List<Response> fetchResponses = new ArrayList<>();
     private final Map<String, Set<String>> dateFormats = new LinkedHashMap<>();
     private PharmacyDashboard dash;
@@ -72,16 +67,13 @@ public class PharmacyDashboardTest extends DevHisBase {
     private static final Pattern NON_PHARMACY_STORE = Pattern.compile(System.getProperty("pharmacy.nonPharmacyStoreRegex",
             "information\\s*technology|\\bI\\.?T\\.?\\b|finance|account|human\\s*resource|\\bHR\\b|admin|housekeeping|maintenance"
                     + "|kitchen|laundry|security|marketing|purchasing\\s*office"), Pattern.CASE_INSENSITIVE);
-    /** Last path segment of a read-only API call (anything else that is not a GET is blocked while testing). */
-    private static final Pattern READ_CALL = Pattern.compile("/(fetch|get|load|search|list|view|find|check|validate|header|dropdown|count|session|notification)[^/]*$",
-            Pattern.CASE_INSENSITIVE);
 
     @Override
     protected void body() {
         meta("Pharmacy - Pharmacy Dashboard", "Pharmacy > Pharmacy Dashboard",
-                "<b>Read-only</b> validation of the Pharmacy Dashboard: navigation, the five widgets' data (checked against the live "
+                "&#9888; Saves a REAL near-expiry stock batch and a REAL store indent and checks that the dashboard shows both; then navigation, the five widgets' data (checked against the live "
                         + "<code>/api/inventory/pharmacy-dashboard/widgets</code> response), expand/collapse and responsive layout. A FAIL named "
-                        + "<b>DEFECT-nn</b> means a known defect was reproduced on this run. No record is added, edited or saved.");
+                        + "<b>DEFECT-nn</b> means a known defect was reproduced on this run.");
 
         // ---------------- A. Credentials, login, navigation ------------------------------------------------------
         if (!credentialsFromEnvironment()) return;
@@ -90,12 +82,15 @@ public class PharmacyDashboardTest extends DevHisBase {
         new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);   // env-driven, single account, no fallback
         step("A1 Login", "Log in with the DEVHIS_USER / DEVHIS_PASS account (values not shown)",
                 "Authenticated; application shell loaded", "Logged in — " + page.url().replaceAll("[?].*$", ""), "PASS");
-        installReadOnlyGuard();
 
         dash = new PharmacyDashboard(page);
+        section("R. Save stock that expires soon", this::createNearExpiryStock);
+        section("R. Save a store indent", this::createStoreIndent);
+        apiFailures.clear();        // from here on only the dashboard's own calls count
         try {
             section("A. Login and Navigation", this::navigationAndOverview);
             if (!dash.onRoute()) { addSummary("Result", "FAILED — the Pharmacy Dashboard could not be opened"); return; }
+            section("R. The new records are shown", this::newRecordsAreShown);
             section("B. Pending Refill Date", this::pendingRefill);
             section("C. Pending Indents", this::pendingIndents);
             section("D. Re Order Items", this::reorderItems);
@@ -107,7 +102,6 @@ public class PharmacyDashboardTest extends DevHisBase {
             section("Direct dashboard URL after login", this::directUrlAfterLogin);
             section("Console and API health", this::consoleAndApiHealth);
         } finally {
-            try { page.unroute("**/api/**"); } catch (Exception ignore) { }
             writeSummary();
         }
     }
@@ -195,6 +189,130 @@ public class PharmacyDashboardTest extends DevHisBase {
                 apiNote + (mismatch.isEmpty() ? (apiOk ? " — row counts match the tables" : "") : " — MISMATCH: " + String.join("; ", mismatch)),
                 apiOk && mismatch.isEmpty() ? "PASS" : "FAIL");
         addSummary("API row counts", apiCounts.toString());
+    }
+
+    // =================================================================================================================
+    // R. Real data: a near-expiry batch and a store indent, then the dashboard must show both
+    // =================================================================================================================
+
+    private static final String BATCH_QTY = "10";
+    private static final String REQUESTING = System.getProperty("pharmacy.requesting", "Pharmacy Main Store");
+    private static final String ISSUING = System.getProperty("pharmacy.issuing", "Pharmacy (Central)");
+
+    private String newBatch = "", newBatchItem = "", newIndent = "";
+    private java.time.YearMonth newBatchExpiry;
+
+    /** Inventory > Opening Balance: saves 10 units of an item in a new batch that expires in two months. */
+    private void createNearExpiryStock() {
+        com.kpj.pages.Inventory_page.OpeningBalance ob = new com.kpj.pages.Inventory_page.OpeningBalance(page);
+        String batch = "NX" + String.format("%05d", Math.abs(System.nanoTime() % 100000));
+        java.time.YearMonth expiry = java.time.YearMonth.from(today.plusMonths(2));
+        String problem = "";
+        String details = "", toast = "", item = "";
+        if (!ob.navigateViaMenu(BASE)) problem = "the Opening Balance screen did not open";
+        if (problem.isEmpty()) { String r = ob.clickNew(); if (!ob.newClicked()) problem = r; }
+        if (problem.isEmpty()) { String r = ob.clickGetItems(); if (!ob.itemPickerOpen()) problem = r; }
+        if (problem.isEmpty()) {
+            ob.selectPickerStore();
+            ob.clickSearch();
+            if (ob.rowCount() == 0) { ob.enterItemCodeAndName("", "a"); ob.clickSearch(); }
+            if (ob.rowCount() == 0) problem = "the item search listed nothing";
+        }
+        if (problem.isEmpty()) { item = ob.tickFirstItem(); if (!ob.itemTicked()) problem = "no item could be ticked: " + item; }
+        if (problem.isEmpty()) { String r = ob.clickOk(); if (!ob.okClicked()) problem = r; }
+        if (problem.isEmpty()) {
+            details = ob.enterItemDetails("BC" + batch.substring(2), batch, expiry.format(DateTimeFormatter.ofPattern("MM/yy")), BATCH_QTY, "5.00", "8.00");
+            if (!ob.detailsEntered()) problem = "a line field was not entered: " + details;
+        }
+        if (problem.isEmpty()) {
+            toast = ob.saveAndGetToast();
+            if (!com.kpj.pages.Inventory_page.OpeningBalance.isSuccess(toast)) problem = "not saved: " + (toast.isEmpty() ? "no message" : toast) + " " + ob.lastSaveHttp;
+        }
+        boolean ok = problem.isEmpty();
+        if (ok) { newBatch = batch; newBatchItem = item; newBatchExpiry = expiry; }
+        check("R1 Save stock that expires in two months", "Inventory > Opening Balance > New > Get items > one item, batch " + batch + ", expiry "
+                        + expiry.format(DateTimeFormatter.ofPattern("MM/yy")) + ", quantity " + BATCH_QTY + " > Save",
+                "The stock is saved", ok ? toast + " (" + item + "; " + details + ")" : problem, ok);
+    }
+
+    /** Store Indent > Manual indent: saves an indent of 1 unit from the requesting to the issuing store. */
+    private void createStoreIndent() {
+        com.kpj.pages.newui.NewUi ui = new com.kpj.pages.newui.NewUi(page);
+        String problem = "", seen = "";
+        ui.openMenu("OT", "/inventory/store-indent/ot");
+        page.locator("main button:text-is('Manual indent')").first().click();
+        page.waitForTimeout(4000);
+        ui.select("se-req", REQUESTING);
+        ui.select("se-iss", ISSUING);
+        page.locator("main button:text-is('Get items')").first().click();
+        com.microsoft.playwright.Locator dialog = page.locator("[role=dialog]:visible").last();
+        dialog.locator("button:text-is('Search')").first().click();
+        com.microsoft.playwright.Locator boxes = page.locator("[role=dialog]:visible tbody tr input[type=checkbox]");
+        for (int i = 0; i < 30 && boxes.count() == 0; i++) page.waitForTimeout(1000);
+        if (boxes.count() == 0) problem = "the item search listed nothing";
+        else {
+            boxes.first().click();
+            page.waitForTimeout(500);
+            com.microsoft.playwright.Locator ok = page.locator("[role=dialog]:visible").last().locator("button:text-is('OK')").first();
+            try { ok.click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(5000)); }
+            catch (Exception e) { ok.evaluate("e => e.click()"); }      // OK can sit below the visible part of the dialog
+            page.waitForTimeout(2500);
+            if (ui.popups().toLowerCase().contains("reorder level")) { ui.press("Yes"); page.waitForTimeout(1500); }
+            com.microsoft.playwright.Locator quantity = page.locator("main input[aria-label^='Indent quantity of']").first();
+            if (quantity.count() == 0) problem = "the item was not added";
+            else {
+                quantity.fill("1");
+                quantity.press("Tab");
+                page.locator("#se-rmk").fill("Automation test - dashboard");
+                page.waitForTimeout(800);
+                page.locator("main button:text-is('Save')").first().click();
+                for (int i = 0; i < 50 && newIndent.isEmpty(); i++) {
+                    page.waitForTimeout(400);
+                    String t = ui.popups();
+                    if (t.toLowerCase().contains("continue?")) { ui.press("Yes"); page.waitForTimeout(600); continue; }
+                    if (!t.isBlank()) seen = t;
+                    Matcher m = Pattern.compile("Indent number (\\S+)").matcher(t);
+                    if (m.find()) newIndent = m.group(1);
+                }
+                ui.press("OK");
+                page.waitForTimeout(1000);
+                if (newIndent.isEmpty()) problem = "no indent number was shown: " + (seen.isEmpty() ? "no message" : seen);
+            }
+        }
+        check("R2 Save a store indent", "Store Indent > Manual indent > " + REQUESTING + " to " + ISSUING + ", one item, quantity 1 > Save",
+                "The indent is saved and gets a number", problem.isEmpty() ? "Indent " + newIndent + " saved" : problem, problem.isEmpty());
+    }
+
+    /** The two records saved by this run must be on the dashboard, with the values that were entered. */
+    private void newRecordsAreShown() {
+        dash.scrollTo(Widget.NEAR_EXPIRY);
+        if (newBatch.isEmpty()) {
+            step(page, "R3 The new batch is in Near Expiry Items", "Find the batch saved in R1", "It is listed", "R1 saved no batch", "SKIPPED");
+        } else {
+            List<String> row = null;
+            for (List<String> r : dataRows(Widget.NEAR_EXPIRY, 6)) if (r.get(2).equalsIgnoreCase(newBatch)) row = r;
+            LocalDate shown = row == null ? null : parse(row.get(3));
+            Double stock = row == null ? null : num(row.get(5));
+            boolean ok = shown != null && java.time.YearMonth.from(shown).equals(newBatchExpiry) && stock != null && stock == Double.parseDouble(BATCH_QTY);
+            check("R3 The new batch is in Near Expiry Items", "Find batch " + newBatch + " in the widget",
+                    "Listed with expiry " + newBatchExpiry + " and stock " + BATCH_QTY,
+                    row == null ? "Batch " + newBatch + " (" + newBatchItem + ") is not listed" : String.join(" | ", row), ok);
+        }
+        dash.scrollTo(Widget.PENDING_INDENTS);
+        if (newIndent.isEmpty()) {
+            step(page, "R4 The new indent is in Pending Indents", "Find the indent saved in R2", "It is listed", "R2 saved no indent", "SKIPPED");
+        } else {
+            Map<String, Object> row = null;
+            for (Map<String, Object> d : dash.scopeData(Widget.PENDING_INDENTS, "identno", "date", "fromstore", "tostore", "pendingquantity", "pendingquantitystatus"))
+                if (s(d.get("identno")).equalsIgnoreCase(newIndent)) row = d;
+            Double quantity = row == null ? null : num(s(row.get("pendingquantity")));
+            // which of the two stores the screen calls "From" is not stated, so both must be there in either order
+            boolean stores = row != null && (s(row.get("fromstore")) + "|" + s(row.get("tostore"))).toLowerCase().contains(REQUESTING.toLowerCase())
+                    && (s(row.get("fromstore")) + "|" + s(row.get("tostore"))).toLowerCase().contains(ISSUING.toLowerCase());
+            check("R4 The new indent is in Pending Indents", "Find indent " + newIndent + " in the widget",
+                    "Listed with both stores and pending quantity 1", row == null ? "Indent " + newIndent + " is not listed" : row.values().toString(),
+                    stores && quantity != null && quantity == 1);
+        }
     }
 
     // =================================================================================================================
@@ -736,9 +854,6 @@ public class PharmacyDashboardTest extends DevHisBase {
                 onDash.isEmpty());
         check("API failures", "Failed (HTTP ≥ 400 / network) /api/ calls while the dashboard was under test",
                 "No failed API calls", apiFailures.isEmpty() ? "None" : apiFailures.size() + ": " + head(apiFailures, 10), apiFailures.isEmpty());
-        check("Read-only guard", "Write calls (non-GET, non-read /api/ requests) stopped by the guard",
-                "The dashboard issues no write call", blockedWrites.isEmpty() ? "None attempted" : blockedWrites.size() + " blocked: " + head(blockedWrites, 10),
-                blockedWrites.isEmpty());
     }
 
     // =================================================================================================================
@@ -810,7 +925,8 @@ public class PharmacyDashboardTest extends DevHisBase {
         addSummary("Console errors", consoleErrors.isEmpty() ? "None" : consoleErrors.size() + " — " + head(consoleErrors, 10));
         addSummary("API failures", apiFailures.isEmpty() ? "None" : apiFailures.size() + " — " + head(apiFailures, 10));
         addSummary("Failed page resources (HTTP ≥ 400)", resourceFailures.isEmpty() ? "None" : resourceFailures.size() + " — " + head(resourceFailures, 10));
-        addSummary("Write calls blocked (read-only guard)", blockedWrites.isEmpty() ? "None" : head(blockedWrites, 10));
+        addSummary("Batch saved", newBatch.isEmpty() ? "None" : newBatch + " (" + newBatchItem + ")");
+        addSummary("Store indent saved", newIndent.isEmpty() ? "None" : newIndent);
     }
 
     // ---- monitors / guard ------------------------------------------------------------------------------------------
@@ -840,18 +956,6 @@ public class PharmacyDashboardTest extends DevHisBase {
     /** The app route the page was on when an event happened, e.g. "[/inventory/pharmacy-dashboard]". */
     private String route() {
         try { return "[" + path(page.url()) + "]"; } catch (Exception e) { return "[?]"; }
-    }
-
-    /** Abort any write-style /api/ call (non-GET whose last segment is not a read verb) while the dashboard is tested. */
-    private void installReadOnlyGuard() {
-        page.route("**/api/**", route -> {
-            String m = route.request().method(), u = route.request().url();
-            if (!"GET".equalsIgnoreCase(m) && !"OPTIONS".equalsIgnoreCase(m) && !READ_CALL.matcher(path(u)).find()) {
-                blockedWrites.add(m + " " + path(u));
-                System.out.println("[Pharmacy_Dashboard] read-only guard blocked " + m + " " + path(u));
-                route.abort();
-            } else route.resume();
-        });
     }
 
     // ---- small utilities -------------------------------------------------------------------------------------------

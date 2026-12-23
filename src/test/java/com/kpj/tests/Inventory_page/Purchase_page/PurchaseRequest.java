@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is also named PurchaseRequest — referenced by its fully-qualified name.
 
@@ -64,8 +63,8 @@ public class PurchaseRequest extends DevHisBase {
         String amount = System.getProperty("amount", "50.00");
         String leadTime = System.getProperty("leadTime", "7");
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.Purchase_page.PurchaseRequest pr =
@@ -213,5 +212,9 @@ public class PurchaseRequest extends DevHisBase {
         addSummary("Delivery Lead Time", pr.lastLeadTime);
         addSummary("Delivery Place", pr.lastDeliveryPlace);
         addSummary("Result", success ? toast : "Not confirmed (\"" + toast + "\")");
+        // every other tab and button of this screen
+        new com.kpj.pages.newui.PurchaseChecks(page, (xShown, xName, xAction, xExpected, xActual, xStatus) ->
+                step(xShown, xName, xAction, xExpected, xActual, xStatus)).purchaseRequest();
+
     }
 }
