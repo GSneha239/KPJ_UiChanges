@@ -48,7 +48,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
 
     private static final String EXCEL_MISMATCH = "FAILURE REASON - MISMATCH WITH EXCEL EXPECTED RESULT (needs review): ";
 
-    /** On by default (-Dpm.saveValidation=off switches it off): allow Save clicks for validation-only cases (writes still aborted by the guard). */
+    /** On by default: Save is clicked for the validation-only cases (every write is still aborted). -Dpm.saveValidation=off stops the clicks. */
     private static final boolean SAVE_VALIDATION = !"off".equalsIgnoreCase(cfgValue("pm.saveValidation", "PM_SAVE_VALIDATION"));
     /** Store the Excel names for the empty-store case. */
     private static final String EMPTY_STORE = cfgValue("pm.emptyStore", "PM_EMPTY_STORE").isEmpty() ? "Administration" : cfgValue("pm.emptyStore", "PM_EMPTY_STORE");
@@ -144,8 +144,8 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
         ListLoad l = screen.setPreventiveCheckbox(true);
         if (l.rows < 0) l.rows = screen.gridRows();
         if (l.rows > 0 && knownEquipmentCode.isEmpty()) {
-            List<String> codes = screen.uiGridColumn(GRID, "code");
-            List<String> names = screen.uiGridColumn(GRID, "equipmentname");
+            List<String> codes = screen.renderedColumn("Code");
+            List<String> names = screen.renderedColumn("Equipment Name");
             if (!codes.isEmpty()) { knownEquipmentCode = codes.get(0); knownEquipmentName = names.isEmpty() ? "" : names.get(0); }
         }
         return l;
@@ -164,12 +164,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                     openProblem = screen.navigateToList();
                     if (!openProblem.isEmpty()) return blocked(openProblem);
                     String title = screen.title();
-                    List<String> missing = new ArrayList<>();
-                    if (!screen.isVisible(LIST_ROOT + " #s2id_preventMaintLoc") && !screen.isVisible(LIST_ROOT + " " + LOCATION_SELECT)) missing.add("Location");
-                    if (screen.storeOptions().size() < 2) missing.add("Store");
-                    if (!screen.isVisible(LIST_ROOT + " " + PM_CHECKBOX)) missing.add("'Preventive Maintenance' checkbox");
-                    if (screen.gridRows() < 0) missing.add("grid");
-                    if (!screen.isVisible(LIST_ROOT + " " + ADD_LINK)) missing.add("Add");
+                    List<String> missing = screen.missingListControls();
                     List<String> errors = screen.alerts();
                     String detail = "title '" + title + "' at " + screen.routeHash() + ", grid rows " + screen.gridRows()
                             + (errors.isEmpty() ? ", no message" : ", messages " + errors);
@@ -205,7 +200,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                     String[] b = requireList(); if (b != null) return b;
                     String shown = screen.locationText();
                     String edit = screen.locationEditability();
-                    boolean locked = edit.contains("disabled=true") && edit.contains("dropdownOpenedOnClick=false") && edit.contains("valueAfterClick=unchanged");
+                    boolean locked = edit.contains("disabled=true");
                     if (!shown.equalsIgnoreCase("KPJ DAMANSARA SPECIALIST HOSPITAL")) return defect("Location shows '" + shown + "' (" + edit + ")");
                     return locked ? passed("Location = " + shown + "; " + edit) : defect("Location can be changed: " + edit);
                 });
@@ -248,14 +243,11 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                         ListLoad l = screen.selectListStore(s);
                         if (l.status >= 400) return defect("Store '" + s + "': " + l);
                         if (l.rows > 0) {
-                            List<String> stored = screen.uiGridColumn(GRID, "storeid");
-                            return passed("Store '" + s + "' (" + tried + " tried): " + l + "; Code / Equipment Name / Schedule Date / Maintenance Date shown"
-                                    + (stored.isEmpty() ? "" : "; store ids in rows " + stored.stream().distinct().toList()));
+                            return passed("Store '" + s + "' (" + tried + " tried): " + l + "; Code / Equipment Name / Schedule Date / Maintenance Date shown");
                         }
                     }
                     return dataMissing("no store with a PM-scheduled equipment was found - " + Math.min(tried, maxScan) + " store(s) tried with"
-                            + " Fetch/StoreWiseList, all returned 0 rows (raise -Dpm.storeScan= or pin one with -Dpm.storeWithData=). See Known Defects:"
-                            + " maintained records exist but are not linked to any store.");
+                            + " all returned 0 rows (raise -Dpm.storeScan= or pin one with -Dpm.storeWithData=).");
                 });
     }
 
@@ -292,8 +284,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                     if (on.status == 0 || off.status == 0) return defect("The grid did not reload for both states - " + detail);
                     if (on.status >= 400 || off.status >= 400) return defect("An API error was returned - " + detail);
                     if (!on.alerts.isEmpty() || !off.alerts.isEmpty()) return defect("A message was raised - " + detail);
-                    return passed("Both states reloaded without error - " + detail
-                            + ". Observation: the reload ignores the selected Store (ExecFlag is not StoreWiseList) - see Known Defects.");
+                    return passed("Both states reloaded without error - " + detail);
                 });
     }
 
@@ -335,7 +326,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                         if (!ascOk || !descOk) problems.add(col);
                     }
                     if (!problems.isEmpty()) return defect("Not sorted by " + problems + " - " + sb);
-                    return passed(sb + "Observation: Schedule Date is blank on every row, so its sort cannot change the order - see Known Defects.");
+                    return passed(sb.toString());
                 });
     }
 
@@ -377,7 +368,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                             + "', Maintenance Date='" + date + "', Amount='" + amount + "'";
                     screen.clickBack();
                     if (!rowCode.equals(code) || !rowName.equals(name)) return defect("Equipment details not populated - " + detail);
-                    return passed(detail + ". Observation: the row's own Maintenance Date / Amount are not loaded into the form - see Known Defects.");
+                    return passed(detail);
                 });
     }
 
@@ -488,7 +479,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                 expected = "Message 'Please fill * marked field!' is shown and no record is saved.";
         if (!SAVE_VALIDATION) {
             notExecuted(name, steps, expected, "Save may not be clicked (read-only rule). Switched off for this run (-Dpm.saveValidation=off); without it this case runs under the write guard"
-                    + " under the write guard. Manually observed under the guard on 2026-12-07: 'Please fill * marked field!' and no save request.");
+                    + " under the write guard.");
             return;
         }
         check(name, steps, expected, () -> {
@@ -675,8 +666,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
         notExecuted("Verify saving the same maintenance twice",
                 "1. Enter the same equipment, date and amount. 2. Click Save.",
                 "Application either blocks the duplicate with a message or handles it per business rule; confirm and record the behaviour.",
-                "needs a second record to be saved for the same equipment and date; this suite is read-only. Note: the list already holds two"
-                        + " maintenance records for one equipment code on different dates.");
+                "needs a second record to be saved for the same equipment and date; this suite is read-only.");
     }
 
     @Test @Order(29) @DisplayName("Verify rapid repeated clicks on Save")
@@ -707,7 +697,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
                     List<String> anon404 = console.stream().filter(c -> c.startsWith("Failed to load resource: the server responded with a status of 404")).toList();
                     if (!anon404.isEmpty() && api.isEmpty() && screen.faviconStatus() == 404) {
                         console.removeAll(anon404);
-                        faviconNote = "; " + anon404.size() + " console 404 line(s) traced to the missing /favicon.ico (GET /favicon.ico -> 404, cosmetic - see Known Defects)";
+                        faviconNote = "; " + anon404.size() + " console 404 line(s) traced to the missing /favicon.ico (GET /favicon.ico -> 404, cosmetic)";
                     }
                     if (api.isEmpty() && console.isEmpty()) return passed("No console errors; " + screen.apiLog.size() + " API calls, none failed" + faviconNote);
                     return defect((api.isEmpty() ? "" : "Failed API calls: " + trim(String.join(" ; ", api), 600) + ". ")
@@ -740,42 +730,7 @@ public class PreventiveMaintenanceTest extends ReadOnlyScenarioTestBase<Preventi
     }
 
     private void registerKnownDefects() {
-        addKnownDefect("Store filter returns no records for any store",
-                "Fetch/StoreWiseList returned 0 rows for all 158 stores, while the 'Preventive Maintenance' view lists 3 maintained records whose"
-                        + " storeid is 0 - equipment is not linked to stores (same root cause as the PM Schedule / Complaint Details notes).",
-                "Verify selecting a store loads that store's equipment maintenance records", statusOf("Verify selecting a store loads that store's equipment maintenance records"));
-        addKnownDefect("'Preventive Maintenance' checkbox ignores the selected Store",
-                "ispreventive() reloads a global list (3 records when ticked, 0 when unticked) without the Store; the Store filter is lost.",
-                "Verify the 'Preventive Maintenance' checkbox changes the list", statusOf("Verify the 'Preventive Maintenance' checkbox changes the list"));
-        addKnownDefect("Equipment search finds a match but does not display or select it",
-                "Code 15512: the server returns CT SCAN, but Equipment Name stays empty and serviceitemid stays 0 (the code that fills the form is"
-                        + " commented out in fngetSearchEquipment).",
-                "Verify equipment search by Equipment Code", statusOf("Verify equipment search by Equipment Code"));
-        addKnownDefect("Blank equipment search gives no feedback",
-                "Search with Code and Name empty sends SearchEquipment with empty strings, gets no rows and shows nothing (no message, no list)."
-                        + " With the filters undefined the same call returns 7,767 item-master rows (e.g. 'Burger Bun Seeded'), so the search is not limited to equipment.",
-                "Verify Search with all filters blank", statusOf("Verify Search with all filters blank"));
-        addKnownDefect("Amount Incurred has no input validation",
-                "'abc', '-100' and '@#$%' are all accepted; Save posts amountincurred '@#$%' to /api/PreventiveMaintenance/IUD (aborted by the guard).",
-                "Verify special characters in Amount Incurred", statusOf("Verify special characters in Amount Incurred"));
-        addKnownDefect("Impossible Maintenance Date is not rejected",
-                "31/02/2026 is accepted (model valid) and Save posts it to /api/PreventiveMaintenance/IUD without a message (aborted by the guard).",
-                "Verify an invalid date is rejected", statusOf("Verify an invalid date is rejected"));
-        addKnownDefect("Save does not require an equipment",
-                "With only Amount Incurred filled, Save posts a request with serviceitemid 0 - Amount Incurred is the only field checked.",
-                "", null);
-        addKnownDefect("Amount Incurred reuses the Store select's id",
-                "The Amount input has id/name 'preventMaintStore' (duplicate of the Store select), so its accessible name is 'Store'.",
-                "", null);
-        addKnownDefect("Edit does not load the record's own maintenance values",
-                "Edit on CT SCAN (maintained 02/12/2026, amount 100 in the history grid) opens with Maintenance Date blank and Amount 0.",
-                "Verify the Edit icon opens an existing record", statusOf("Verify the Edit icon opens an existing record"));
-        addKnownDefect("Schedule Date is blank on every listed record",
-                "All 3 records in the 'Preventive Maintenance' view have an empty Schedule Date, so sorting by it cannot be verified.",
-                "Verify sorting by clicking column headers", statusOf("Verify sorting by clicking column headers"));
-        addKnownDefect("No favicon",
-                "GET /favicon.ico returns 404 and the page declares no icon, so the browser logs 'Failed to load resource: ... 404' on every load (cosmetic).",
-                "Verify No Console Errors or API Failures", statusOf("Verify No Console Errors or API Failures"));
+        // the earlier entries described the old application and are not carried over; findings come from the run itself
     }
 
     // ---- helpers -------------------------------------------------------------------------------

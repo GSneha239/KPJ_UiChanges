@@ -12,7 +12,7 @@ rem Values saved with setx are picked up here even before the console is restart
 rem Post-run self-healing is off (FAIL rows are application findings).
 cd /d "%~dp0"
 if not exist test-output mkdir test-output
-if "%DEVHIS_URL%"=="" set "DEVHIS_URL=https://devhis.sancyberhad.com"
+if "%DEVHIS_URL%"=="" set "DEVHIS_URL=https://nhistestl2.sancyberhad.com"
 if "%DEVHIS_USER%"=="" for /f "skip=2 tokens=2,*" %%a in ('reg query HKCU\Environment /v DEVHIS_USER 2^>nul') do set "DEVHIS_USER=%%b"
 if "%DEVHIS_PASS%"=="" for /f "skip=2 tokens=2,*" %%a in ('reg query HKCU\Environment /v DEVHIS_PASS 2^>nul') do set "DEVHIS_PASS=%%b"
 if "%DEVHIS_USER%"=="" goto :nocreds

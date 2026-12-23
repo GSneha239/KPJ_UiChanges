@@ -1,55 +1,30 @@
 package com.kpj.pages.AncillaryServices_page.CSSD_page;
 
-import com.kpj.pages.Inventory_page.InventoryScreen;
-import com.microsoft.playwright.ConsoleMessage;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
-import com.microsoft.playwright.Response;
+import com.microsoft.playwright.options.AriaRole;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Ancillary Services &gt; CSSD &gt; <b>CSSD INDENT APPROVAL</b> — READ-ONLY Page Object (ui-router state {@code StoreIndentList2}, route {@code #/StoreIndentList2}).
- *
- * <p>Confirmed live on devhis (build v2026.11.30.572, 30/11/2026):</p>
- * <ul>
- *   <li>The CSSD menu link {@code a[href='#/StoreIndentList2']} "CSSD INDENT APPROVAL" opens the shared Store Indent Approval screen (the same route as
- *       Inventory &gt; Transfer &gt; Store Indent Approval). Browser title "CSSD INDENT APPROVAL", page header (h1) "STORE INDENT APPROVAL".</li>
- *   <li>Status is chosen with RADIOS, not tabs ({@code StoreIndent.Criteria}): Approved = 2, Pending For Approval = 1 (default), Overdue = 9, Cancelled = 6.
- *       Choosing one does not search; <b>Search</b> ({@code OnSearchBtnClick(true)}) does: {@code POST /api/StoreIndent/Fetch {ExecFlag GetStoreIndentList, StoreID,
- *       tostoreid, categoryid, Criteria, FromDate, ToDate, indentnumber, PageIndex}}. An empty Pending result says "No verified indents pending for approval in the selected
- *       dates. Please verify the indent first.", any other empty result "No records found".</li>
- *   <li>Filters: Requesting Store {@code StoreIndent.SearchStoreID}, <b>Issuing Store</b> {@code StoreIndent.ToStore} (select2, 150 stores), From / To Date
- *       ({@code StoreIndent.FromDate/ToDate}, dd/MM/yyyy, default today; a future date is refused), Indent Category {@code StoreIndent.ToCategory}, Indent No.
- *       {@code StoreIndent.IndentNo}.</li>
- *   <li><b>Indent List</b> (rows {@code tr[ng-repeat='PO in StoreIndentList']}, 5 per page): Indent Date-Time | Indent No. | Indent Status | Location | Indent Type |
- *       Requesting Store | Issuing Store | Indent By | ... A row is selected by clicking one of its plain cells ({@code GetItemList(PO)}: highlights it with
- *       {@code indent-row-selected} and loads <b>Indent Details</b> through {@code GetSIItemListBySIID}). The row also holds Verify / Approve / Cancelled / Force Close
- *       checkboxes, Modify and View Deleted Indent — this class NEVER touches them; it clicks only the Indent No. cell.</li>
- *   <li>Paging: <b>Total Indent</b> ({@code IndentCount}), <b>&lt;&lt;</b> ({@code PreviousBtn()}), <b>&gt;&gt;</b> ({@code NextBtn()}: only when the page holds 5 rows;
- *       PageIndex += 5 and searches again), <b>Page No.</b> ({@code Pageno} = ceil((PageIndex+1)/5)).</li>
- *   <li>Buttons never clicked here: Approve ({@code ApproveStoreIndent()}), Print ({@code printReport()}), Export To Excel.</li>
- * </ul>
+ * Ancillary Services &gt; CSSD &gt; <b>CSSD Indent Approval</b> in the redesigned application: menu entry "Store Indent List 2",
+ * {@code /inventory/store-indent/cssd-approval}. READ-ONLY: Approve, Print, Export to Excel, Modify and the row check boxes are never clicked.
  */
-public class CSSDIndentApproval extends InventoryScreen {
+public class CSSDIndentApproval extends CssdIndentList {
 
-    public static final String STATE = "StoreIndentList2";
-    public static final String MENU_HREF = "#/StoreIndentList2";
+    public static final String ROUTE = "/inventory/store-indent/cssd-approval";
+    /** The name the original expected result requires for the screen. */
     public static final String MENU_TEXT = "CSSD INDENT APPROVAL";
-    public static final String CRITERIA = "StoreIndent.Criteria";
-    public static final String REQUESTING = "StoreIndent.SearchStoreID";
-    public static final String ISSUING = "StoreIndent.ToStore";
-    public static final String FROM_DATE = "StoreIndent.FromDate";
-    public static final String TO_DATE = "StoreIndent.ToDate";
-    public static final String LIST_FLAG = "GetStoreIndentList";
-    public static final String DETAIL_FLAG = "GetSIItemListBySIID";
     public static final int PAGE_SIZE = 5;
-    /** Status radios: label -> Criteria value. */
     public static final Map<String, String> STATUS = new LinkedHashMap<>();
     static {
         STATUS.put("Approved", "2");
@@ -60,291 +35,160 @@ public class CSSDIndentApproval extends InventoryScreen {
     public static final List<String> LIST_HEADERS = List.of("Indent Date-Time", "Indent No.", "Indent Status", "Location", "Indent Type", "Requesting Store", "Issuing Store", "Indent By");
     public static final List<String> DETAIL_HEADERS = List.of("Sr.No.", "Item Code", "Item Name", "UOM", "Unit Qty", "Avl Qty", "Indent Qty", "Pending Qty", "Amount");
 
-    private static final String SEARCH_BTN = "button[ng-click^='OnSearchBtnClick']";
-    private static final String NEXT_BTN = "button[ng-click^='NextBtn']";
-    private static final String PREV_BTN = "button[ng-click^='PreviousBtn']";
-    private static final String ROWS = "tr[ng-repeat='PO in StoreIndentList']";
-    /** The screen's controller scope (the Search button sits in it). */
-    private static final String SCOPE = "const sc=(()=>{ const b=document.querySelector(\"" + SEARCH_BTN.replace("'", "\\'") + "\"); return b ? angular.element(b).scope() : null; })();";
+    private String listJson = "";
 
-    private final List<String> consoleErrors = Collections.synchronizedList(new ArrayList<>());
-    private final List<String> pageErrors = Collections.synchronizedList(new ArrayList<>());
+    public CSSDIndentApproval(Page page) { super(page); }
 
-    public CSSDIndentApproval(Page page) {
-        super(page);
-        page.onConsoleMessage((ConsoleMessage m) -> { if ("error".equals(m.type())) consoleErrors.add(route() + " " + oneLine(m.text())); });
-        page.onPageError(e -> pageErrors.add(route() + " " + oneLine(e)));
-    }
+    @Override
+    protected String routePath() { return ROUTE; }
 
-    // ================================================================ script / console errors
+    // ---------------------------------------------------------------- open
 
-    public int[] errorMark() { return new int[]{consoleErrors.size(), pageErrors.size()}; }
-
-    public List<String> errorsSince(int[] mark) {
-        List<String> out = new ArrayList<>();
-        List<String> c = new ArrayList<>(consoleErrors), p = new ArrayList<>(pageErrors);
-        for (String s : c.subList(Math.min(mark[0], c.size()), c.size())) out.add("console: " + s);
-        for (String s : p.subList(Math.min(mark[1], p.size()), p.size())) out.add("page error: " + s);
-        return out;
-    }
-
-    // ================================================================ navigation + load time
-
-    /** Outcome of opening the screen from the menu. */
     public static final class Load {
-        public String error = "";
-        public long readyMs = -1;          // menu click -> screen usable (state active, Issuing Store list filled, Search shown, no loader)
-        public long templateMs = -1;       // the screen's HTML template download (Inventory/Load/StoreIndentList2), from the browser's resource timing
-        public boolean stuckLoading;       // a loading indicator was still showing when the wait ended
+        public long readyMs = -1;
+        public boolean stuckLoading;
+        public String error = "not opened";
         public boolean ok() { return error.isEmpty(); }
         public static String fmt(long ms) { return ms < 0 ? "n/a" : ms + " ms (" + String.format(java.util.Locale.ROOT, "%.2f", ms / 1000.0) + " s)"; }
     }
 
-    /** Ancillary Services &gt; CSSD &gt; CSSD INDENT APPROVAL through the sidebar, timing the click until the screen is usable (up to {@code timeoutMs}). */
+    /** Opens the screen through the sidebar and times it until the filters and the list are drawn. */
     public Load open(int timeoutMs) {
         Load l = new Load();
-        try {
-            page.waitForFunction("() => window.angular && [...document.querySelectorAll('a')].some(x=>(x.textContent||'').replace(/\\s+/g,' ').trim()==='Ancillary Services')",
-                    null, new Page.WaitForFunctionOptions().setTimeout(45000));
-        } catch (Exception e) { l.error = "the sidebar entry \"Ancillary Services\" did not appear (" + firstLine(e) + ")"; return l; }
-        for (int attempt = 1; attempt <= 3; attempt++) {
-            if (!expandMenuEntry(null, "^Ancillary Services$")) { l.error = "the sidebar entry \"Ancillary Services\" did not expand"; continue; }
-            if (!expandMenuEntry("^Ancillary Services$", "^CSSD$")) { l.error = "the menu group \"CSSD\" did not expand"; continue; }
-            Object tagged = page.evaluate("([h, t]) => {" + NORM + " const top=[...document.querySelectorAll('a')].find(x=>norm(x.textContent)==='Ancillary Services');"
-                    + " const tli=top && top.closest('li'); if(!tli) return false;"
-                    + " const g=[...tli.querySelectorAll('a')].find(x=>x!==top && norm(x.textContent)==='CSSD'); const gli=g && g.closest('li'); if(!gli) return false;"
-                    + " const a=[...gli.querySelectorAll('a')].find(x=>x.getAttribute('href')===h && norm(x.textContent)===t); if(!a) return false; a.id='__ciaLink'; return true; }",
-                    Arrays.asList(MENU_HREF, MENU_TEXT));
-            if (!Boolean.TRUE.equals(tagged)) { l.error = "no link \"" + MENU_TEXT + "\" (" + MENU_HREF + ") under Ancillary Services > CSSD for this user"; continue; }
-            long t0 = System.nanoTime();
-            try {
-                page.locator("#__ciaLink").click(new Locator.ClickOptions().setTimeout(8000));
-            } catch (Exception e) {
-                page.evaluate("() => { const a=document.getElementById('__ciaLink'); if(a) a.click(); }");   // flyout closed between expand and click
-            } finally {
-                page.evaluate("() => { const e=document.getElementById('__ciaLink'); if(e) e.removeAttribute('id'); }");
-            }
-            boolean ready = waitReady(timeoutMs);
-            l.readyMs = (System.nanoTime() - t0) / 1_000_000L;
-            l.templateMs = intOf(page.evaluate("() => { const e=performance.getEntriesByType('resource').filter(x=>/Load\\/StoreIndentList2/i.test(x.name)).pop();"
-                    + " return e ? Math.round(e.duration) : -1; }"));
+        long t0 = System.nanoTime();
+        l.error = open();
+        if (l.ok()) {
+            l.readyMs = Math.max(0, (System.nanoTime() - t0) / 1_000_000L - 800);   // open() settles for 800 ms after the list appears
             l.stuckLoading = loaderShowing();
-            if (ready) { l.error = ""; return l; }
-            l.error = "the screen was not usable " + Load.fmt(l.readyMs) + " after the click (state \"" + currentState() + "\", " + page.url() + ")";
         }
         return l;
     }
 
-    private boolean waitReady(int timeoutMs) {
-        try {
-            page.waitForFunction("([st, m]) => { try { if (angular.element(document.body).injector().get('$state').current.name !== st) return false; } catch(e) { return false; }"
-                    + " const s=document.querySelector(\"select[ng-model='\"+m+\"']\"); const b=document.querySelector(\"" + SEARCH_BTN.replace("'", "\\'") + "\");"
-                    + " return !!(s && s.options.length>1 && b && b.offsetParent); }", Arrays.asList(STATE, ISSUING),
-                    new Page.WaitForFunctionOptions().setTimeout(timeoutMs).setPollingInterval(100));
-            return true;
-        } catch (Exception e) { return false; }
-    }
-
-    /** A visible loading indicator (spinner / overlay) on the page. */
     public boolean loaderShowing() {
-        return Boolean.TRUE.equals(page.evaluate("() => [...document.querySelectorAll('.loader,.spinner,.loading,#loading,.page-loader,.blockUI,[class*=\"loading-\"]')]"
-                + ".some(e=>e.offsetParent!==null && e.getBoundingClientRect().width>0 && getComputedStyle(e).visibility!=='hidden')"));
+        return Boolean.TRUE.equals(page.evaluate("() => [...document.querySelectorAll('.p-progress-spinner,.p-datatable-loading-overlay,.spinner-border,[aria-busy=true]')]"
+                + ".some(e=>e.getClientRects().length>0)"));
     }
 
-    public boolean onScreen() { return STATE.equals(currentState()); }
+    public boolean onScreen() { return onList(); }
 
-    // ================================================================ page title + UI elements
+    // ---------------------------------------------------------------- title + UI elements
 
-    public String browserTitle() { try { return page.title().trim(); } catch (Exception e) { return ""; } }
+    public String browserTitle() { return title(); }
 
     public String header() {
-        Object r = page.evaluate("() => {" + NORM + VIS + " const h=[...document.querySelectorAll('h1')].filter(vis)[0]; return h ? norm(h.textContent) : ''; }");
-        return r == null ? "" : r.toString();
+        Locator h = main().getByRole(AriaRole.HEADING).first();
+        return h.count() == 0 ? "" : h.innerText().replaceAll("\\s+", " ").trim();
     }
 
-    /** The status radios as shown: label -> Criteria value, in screen order. */
+    /** The four status radios: label -> Criteria value. */
     public Map<String, String> statusRadios() {
-        Object r = page.evaluate("(m) => {" + NORM + VIS + " return [...document.querySelectorAll(\"input[type=radio][ng-model='\"+m+\"']\")].filter(vis)"
-                + ".map(x=>{ const l=x.closest('label'); let t=l ? norm(l.textContent) : ''; if(!t){ let n=x.nextSibling; while(n && !norm(n.textContent)) n=n.nextSibling; t=n ? norm(n.textContent) : ''; } return [t, x.value]; }); }", CRITERIA);
-        Map<String, String> out = new LinkedHashMap<>();
-        if (r instanceof List) for (Object o : (List<?>) r) { List<?> p = (List<?>) o; out.put(String.valueOf(p.get(0)), String.valueOf(p.get(1))); }
-        return out;
+        Object r = page.evaluate("() => [...document.querySelectorAll('main input[type=radio]')].map(x=>[((x.labels&&x.labels[0]&&x.labels[0].textContent)||x.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim(), x.value])");
+        Map<String, String> shown = new LinkedHashMap<>();
+        for (Object o : (List<?>) r) {
+            String label = String.valueOf(((List<?>) o).get(0));
+            String known = STATUS.keySet().stream().filter(k -> k.equalsIgnoreCase(label)).findFirst().orElse(label);
+            shown.put(known, String.valueOf(((List<?>) o).get(1)));
+        }
+        return shown;
     }
 
-    /** Which named elements are present and visible. */
+    private boolean labelled(String label) {
+        return page.locator("main label").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*" + label + "\\s*\\*?\\s*$", Pattern.CASE_INSENSITIVE))).first().isVisible();
+    }
+
+    private boolean heading(String start) {
+        return main().getByRole(AriaRole.HEADING, new Locator.GetByRoleOptions().setName(Pattern.compile("^\\s*" + start, Pattern.CASE_INSENSITIVE))).first().isVisible();
+    }
+
     public Map<String, Boolean> elements() {
         Map<String, Boolean> m = new LinkedHashMap<>();
-        m.put("Requesting Store", visible("[ng-model='" + REQUESTING + "']", true));
-        m.put("Issuing Store", visible("[ng-model='" + ISSUING + "']", true));
-        m.put("From Date", visible("input[ng-model='" + FROM_DATE + "']", false));
-        m.put("To Date", visible("input[ng-model='" + TO_DATE + "']", false));
-        m.put("Indent Category", visible("[ng-model='StoreIndent.ToCategory']", true));
-        m.put("Indent No.", visible("input[ng-model='StoreIndent.IndentNo']", false));
-        m.put("Search", visible(SEARCH_BTN, false));
-        m.put("Total Indent", visible("input[ng-model='IndentCount']", false));
-        m.put("<< (previous page)", visible(PREV_BTN, false));
-        m.put(">> (next page)", visible(NEXT_BTN, false));
-        m.put("Page No.", visible("input[ng-model='Pageno']", false));
-        m.put("Indent List panel", panel("Indent List"));
-        m.put("Indent Details panel", panel("Indent Details"));
+        for (String[] f : new String[][]{{"Requesting Store", "Requesting store"}, {"Issuing Store", "Issuing store"}, {"From Date", "From date"}, {"To Date", "To date"},
+                {"Indent Category", "Indent category"}, {"Indent No.", "Indent number"}}) m.put(f[0], labelled(f[1]));
+        m.put("Search", button(main(), "Search").isVisible());
+        m.put("Total Indent", counters()[0] >= 0);
+        m.put("<< (previous page)", pageButton("Previous page").isVisible());
+        m.put(">> (next page)", pageButton("Next page").isVisible());
+        m.put("Page No.", counters()[1] >= 0);
+        m.put("Indent List panel", heading("Indent list"));
+        m.put("Indent Details panel", heading("Indent details"));
         return m;
     }
 
-    /** A select2 select is hidden behind its widget: then the widget (previous sibling) must be visible. */
-    private boolean visible(String css, boolean select2) {
-        return Boolean.TRUE.equals(page.evaluate("([s, s2]) => { const e=document.querySelector(s); if(!e) return false; const v=x=>!!(x && x.offsetParent && x.getBoundingClientRect().width>0);"
-                + " if(v(e)) return true; return s2 && v(e.previousElementSibling); }", Arrays.asList(css, select2)));
-    }
-
-    private boolean panel(String title) {
-        return Boolean.TRUE.equals(page.evaluate("(t) => {" + NORM + VIS + " return [...document.querySelectorAll('.panel-heading,.box-title,legend,h3,h4,div')]"
-                + ".some(e=>vis(e) && e.children.length<3 && norm(e.textContent)===t); }", title));
-    }
-
-    /** Header cells of the table whose header row contains {@code firstHeader}. */
-    public List<String> tableHeaders(String firstHeader) {
-        return strings(page.evaluate("(h) => {" + NORM + VIS + " const t=[...document.querySelectorAll('table')].filter(vis).find(x=>[...x.querySelectorAll('thead th')].some(th=>norm(th.textContent)===h));"
-                + " return t ? [...t.querySelectorAll('thead th')].map(th=>norm(th.textContent)).filter(x=>x) : []; }", firstHeader));
-    }
-
-    /** Visible button texts -> disabled state, inside the screen. */
     public Map<String, Boolean> buttonStates() {
-        Object r = page.evaluate("() => {" + NORM + VIS + ROOT + " return [...root.querySelectorAll('button')].filter(vis).filter(b=>!b.closest('tr'))"
-                + ".map(b=>[norm(b.textContent)||b.getAttribute('ng-click'), b.disabled]); }");
+        Object r = page.evaluate("() => [...document.querySelectorAll('main button')].filter(b=>b.getClientRects().length && !b.closest('table'))"
+                + ".map(b=>[(b.textContent.trim()||b.getAttribute('aria-label')||'').replace(/\\s+/g,' '), b.disabled]).filter(x=>x[0])");
         Map<String, Boolean> out = new LinkedHashMap<>();
-        if (r instanceof List) for (Object o : (List<?>) r) { List<?> p = (List<?>) o; out.putIfAbsent(String.valueOf(p.get(0)), Boolean.TRUE.equals(p.get(1))); }
+        for (Object o : (List<?>) r) out.putIfAbsent(String.valueOf(((List<?>) o).get(0)), Boolean.TRUE.equals(((List<?>) o).get(1)));
         return out;
     }
 
-    /** Labels / headers whose text is cut off by their box (scrollWidth &gt; clientWidth), outside the wide scrolling tables. */
     public List<String> clippedTexts() {
-        return strings(page.evaluate("() => {" + NORM + VIS + ROOT + " return [...root.querySelectorAll('label,h1,.panel-heading,button')].filter(vis)"
-                + ".filter(e=>!e.closest('table') && e.scrollWidth>e.clientWidth+1 && getComputedStyle(e).overflow!=='visible').map(e=>norm(e.textContent)).filter(t=>t); }"));
+        return strings(page.evaluate("() => [...document.querySelectorAll('main label,main h1,main h2,main h3,main button')].filter(e=>e.getClientRects().length && !e.closest('table')"
+                + " && e.scrollWidth>e.clientWidth+1 && getComputedStyle(e).overflow!=='visible').map(e=>e.textContent.replace(/\\s+/g,' ').trim()).filter(t=>t)"));
     }
 
-    // ================================================================ status radios, filters, search
+    // ---------------------------------------------------------------- filters, search, paging
 
-    /** Ticks the status radio (a view filter; it does not search). @return the Criteria value the screen's model then holds */
-    public String chooseStatus(String label) {
-        String v = STATUS.get(label);
-        page.locator("input[type=radio][ng-model='" + CRITERIA + "'][value='" + v + "']").first().click(new Locator.ClickOptions().setTimeout(8000));
-        page.waitForTimeout(200);
-        return model(CRITERIA);
-    }
+    public String chooseStatus(String label) { return chooseRadio(label); }
 
-    public boolean statusChecked(String label) {
-        return Boolean.TRUE.equals(page.evaluate("([m, v]) => { const e=document.querySelector(\"input[type=radio][ng-model='\"+m+\"'][value='\"+v+\"']\"); return !!(e && e.checked); }",
-                Arrays.asList(CRITERIA, STATUS.get(label))));
-    }
+    public boolean statusChecked(String label) { return radioChecked(label); }
 
-    /** Sets From / To Date. @return {fromHeld, toHeld} */
-    public String[] dates(String from, String to) { return new String[]{setDate(FROM_DATE, from), setDate(TO_DATE, to)}; }
+    public String issuing(String name) { return pick("Issuing store", name); }
 
-    /** Picks an Issuing Store by name ("" = back to -Select-). @return "" on success */
-    public String issuing(String name) { return name == null || name.isEmpty() ? reset(ISSUING) : choose(ISSUING, name); }
+    public List<String> issuingOptions() { return dropdownOptions("Issuing store"); }
 
-    /** Issuing Store options (without -Select-). */
-    public List<String> issuingOptions() { return options(ISSUING); }
-
-    /** Search; waits for the list call and for the list to show what it returned. */
+    @Override
     public Call search(int timeoutMs) {
-        Call c = awaitFlag(LIST_FLAG, timeoutMs, () -> page.locator(SEARCH_BTN).first().click(new Locator.ClickOptions().setTimeout(10000)));
-        settleList(c);
+        Call c = super.search(timeoutMs);
+        if (c.response != null) listJson = c.response;
         return c;
     }
 
-    /** &gt;&gt; ; {@code c.fired()} is false when the screen sent no request (it only pages on when the page holds 5 rows). */
-    public Call next(int timeoutMs) {
-        Call c = awaitFlag(LIST_FLAG, timeoutMs, () -> page.locator(NEXT_BTN).first().click(new Locator.ClickOptions().setTimeout(8000)));
-        settleList(c);
-        return c;
+    public Call next(int timeoutMs) { return turn("Next page", timeoutMs); }
+
+    public Call previous(int timeoutMs) { return turn("Previous page", timeoutMs); }
+
+    /** A value of a request: the status filter ("Criteria"), the issuing store ("tostoreid") or the indent id in the path ("CommonID"). */
+    public static String param(String url, String key) {
+        if ("Criteria".equals(key)) return query(url, ".*(criteria|status).*");
+        if ("tostoreid".equals(key)) return query(url, ".*(tostore|issu).*");
+        Matcher m = Pattern.compile("/indents/(\\d+)/items").matcher(String.valueOf(url));
+        return m.find() ? m.group(1) : "";
     }
 
-    /** &lt;&lt; ; no request when already on the first page. */
-    public Call previous(int timeoutMs) {
-        Call c = awaitFlag(LIST_FLAG, timeoutMs, () -> page.locator(PREV_BTN).first().click(new Locator.ClickOptions().setTimeout(8000)));
-        settleList(c);
-        return c;
+    /** The messages shown, including the list's own "No records found". */
+    @Override
+    public List<String> messages(int settleMs) {
+        List<String> out = new ArrayList<>(super.messages(settleMs));
+        String empty = emptyText();
+        if (!empty.isEmpty()) out.add(empty);
+        return out;
     }
 
-    private void settleList(Call c) {
-        if (!c.fired()) { page.waitForTimeout(300); return; }
-        int n = Math.max(c.rows, 0);
-        try {
-            page.waitForFunction("([n, rows]) => {" + SCOPE + " if(!sc) return false; return (sc.StoreIndentList||[]).length === n && document.querySelectorAll(rows).length === n; }",
-                    Arrays.asList(n, ROWS), new Page.WaitForFunctionOptions().setTimeout(15000).setPollingInterval(150));
-        } catch (Exception ignore) { }
-        page.waitForTimeout(250);
-    }
+    // ---------------------------------------------------------------- rows and details
 
-    /** Waits for the {@code /api/StoreIndent} call whose body carries {@code ExecFlag = flag}. */
-    public Call awaitFlag(String flag, int timeoutMs, Runnable action) {
-        Call c = new Call();
-        try {
-            Response r = page.waitForResponse(x -> x.url().contains("/api/StoreIndent") && String.valueOf(x.request().postData()).contains("\"" + flag + "\""),
-                    new Page.WaitForResponseOptions().setTimeout(timeoutMs), action);
-            c.status = r.status();
-            c.url = r.url().replaceFirst("^https?://[^/]+", "");
-            c.request = r.request().postData() == null ? "" : r.request().postData();
-            try { c.response = r.text(); } catch (Exception e) { c.response = ""; }
-            c.rows = countRows(c.response);
-        } catch (Exception e) {
-            c.error = firstLine(e);
-        }
-        return c;
-    }
-
-    /** The JSON value of {@code key} in a request body ("" when absent). */
-    public static String param(String requestJson, String key) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"" + java.util.regex.Pattern.quote(key) + "\"\\s*:\\s*(\"([^\"]*)\"|([^,}\\s]+))").matcher(String.valueOf(requestJson));
-        if (!m.find()) return "";
-        return m.group(2) != null ? m.group(2) : m.group(3);
-    }
-
-    // ================================================================ the Indent List
-
-    /** One displayed indent row (cell texts) plus the id the screen holds for it. */
     public static final class Indent {
-        public final int index; public final String siid, date, number, status, location, type, requesting, issuing, by;
-        Indent(int index, List<?> c) {
+        public final int index; public final String date, number, status, location, type, requesting, issuing, by;
+        public String siid = "?";
+        Indent(int index, Map<String, String> c) {
             this.index = index;
-            this.siid = s(c, 0); this.date = s(c, 1); this.number = s(c, 2); this.status = s(c, 3); this.location = s(c, 4);
-            this.type = s(c, 5); this.requesting = s(c, 6); this.issuing = s(c, 7); this.by = s(c, 8);
+            date = s(c, "indentdatetime"); number = s(c, "indentnumber"); status = s(c, "indentstatus"); location = s(c, "location");
+            type = s(c, "indenttype"); requesting = s(c, "requestingstore"); issuing = s(c, "issuingstore"); by = s(c, "indentby");
         }
-        private static String s(List<?> l, int i) { return i < l.size() && l.get(i) != null ? String.valueOf(l.get(i)).trim() : ""; }
+        private static String s(Map<String, String> m, String k) { return m.getOrDefault(k, ""); }
         @Override public String toString() { return number + " (" + status + ", " + requesting + " -> " + issuing + ", " + date + ")"; }
     }
 
-    /** The rows the Indent List shows now. */
     public List<Indent> rows() {
-        Object r = page.evaluate("(rows) => {" + NORM + SCOPE + " const L=(sc && sc.StoreIndentList) || [];"
-                + " return [...document.querySelectorAll(rows)].map((tr,i)=>{ const td=[...tr.children].map(x=>norm(x.innerText));"
-                + " let id=''; try { id=String(angular.element(tr).scope().PO.SIID); } catch(e) { id = L[i] ? String(L[i].SIID) : ''; }"
-                + " return [id, td[0], td[1], td[2], td[3], td[4], td[5], td[6], td[7]]; }); }", ROWS);
         List<Indent> out = new ArrayList<>();
-        if (r instanceof List) { int i = 0; for (Object o : (List<?>) r) out.add(new Indent(i++, (List<?>) o)); }
+        int i = 0;
+        for (Map<String, String> m : tableRows("indentnumber")) out.add(new Indent(i++, m));
         return out;
     }
 
-    /** Total Indent and Page No. as the screen shows them ({total, page}; -1 = unreadable). */
-    public int[] counters() {
-        Object r = page.evaluate("() => { const v=m=>{ const e=document.querySelector(\"input[ng-model='\"+m+\"']\"); const n=parseInt(e ? e.value : '', 10); return isNaN(n) ? -1 : n; };"
-                + " return [v('IndentCount'), v('Pageno')]; }");
-        if (r instanceof List && ((List<?>) r).size() == 2) return new int[]{intOf(((List<?>) r).get(0)), intOf(((List<?>) r).get(1))};
-        return new int[]{-1, -1};
-    }
+    /** {Next page disabled, Previous page disabled}. */
+    public boolean[] pagerDisabled() { return new boolean[]{!pageButton("Next page").isEnabled(), !pageButton("Previous page").isEnabled()}; }
 
-    /** Whether &gt;&gt; / &lt;&lt; are disabled ({next, previous}). */
-    public boolean[] pagerDisabled() {
-        Object r = page.evaluate("([n, p]) => { const a=document.querySelector(n), b=document.querySelector(p); return [!!(a && a.disabled), !!(b && b.disabled)]; }",
-                Arrays.asList(NEXT_BTN, PREV_BTN));
-        List<?> l = r instanceof List ? (List<?>) r : List.of(false, false);
-        return new boolean[]{Boolean.TRUE.equals(l.get(0)), Boolean.TRUE.equals(l.get(1))};
-    }
-
-    // ================================================================ Indent Details (view only)
-
-    /** What selecting a row showed. */
     public static final class Details {
         public Call call = new Call();
         public boolean highlighted;
@@ -354,38 +198,51 @@ public class CSSDIndentApproval extends InventoryScreen {
         public int modelItems = -1;
     }
 
-    /**
-     * Selects the indent the way a user does — clicks its <b>Indent No.</b> cell (a plain cell; never a checkbox or button of the row) — and reads Indent Details.
-     */
+    private List<String> rowClasses() {
+        return strings(table("indentnumber").evaluate("t => [...t.querySelectorAll('tbody tr')].map(r=>' '+r.className+(r.getAttribute('aria-selected')==='true'?' aria-selected':''))"));
+    }
+
+    /** The numeric id fields of the record of the last list response that carries {@code number}. */
+    private Set<String> idsOf(String number) {
+        Set<String> ids = new HashSet<>();
+        try { collect(JsonParser.parseString(listJson), number, ids); } catch (Exception ignore) { }
+        return ids;
+    }
+
+    private static void collect(JsonElement e, String number, Set<String> ids) {
+        if (e.isJsonArray()) { for (JsonElement x : e.getAsJsonArray()) collect(x, number, ids); return; }
+        if (!e.isJsonObject()) return;
+        Map<String, JsonElement> o = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> x : e.getAsJsonObject().entrySet()) o.put(x.getKey(), x.getValue());
+        if (o.values().stream().anyMatch(v -> v.isJsonPrimitive() && v.getAsString().equals(number))) {
+            o.forEach((k, v) -> { if (k.toLowerCase().endsWith("id") && v.isJsonPrimitive()) ids.add(v.getAsString()); });
+        }
+        o.values().forEach(v -> collect(v, number, ids));
+    }
+
+    /** Selects the indent by clicking its Indent number cell (never a check box or button of the row) and reads Indent details. */
     public Details select(Indent indent) {
         Details d = new Details();
-        Object tagged = page.evaluate("([rows, i]) => { document.querySelectorAll('#__ciaCell').forEach(x=>x.removeAttribute('id'));"
-                + " const tr=document.querySelectorAll(rows)[i]; const td=tr && tr.children[1]; if(!td || td.querySelector('input,button')) return false;"
-                + " td.scrollIntoView({block:'center'}); td.id='__ciaCell'; return true; }", Arrays.asList(ROWS, indent.index));
-        if (!Boolean.TRUE.equals(tagged)) { d.error = "the Indent No. cell of " + indent + " is not on screen"; return d; }
-        d.call = awaitFlag(DETAIL_FLAG, 30000, () -> page.locator("#__ciaCell").click(new Locator.ClickOptions().setTimeout(8000)));
-        page.evaluate("() => { const e=document.getElementById('__ciaCell'); if(e) e.removeAttribute('id'); }");
-        int n = Math.max(d.call.rows, 0);
-        try {
-            page.waitForFunction("(n) => {" + SCOPE + " return !!sc && (sc.SIItemList||[]).length === n; }", n,
-                    new Page.WaitForFunctionOptions().setTimeout(10000).setPollingInterval(150));
-        } catch (Exception ignore) { }
-        page.waitForTimeout(300);
-        d.highlighted = Boolean.TRUE.equals(page.evaluate("([rows, i]) => { const tr=document.querySelectorAll(rows)[i]; return !!(tr && tr.classList.contains('indent-row-selected'))"
-                + " && document.querySelectorAll(rows + '.indent-row-selected').length===1; }", Arrays.asList(ROWS, indent.index)));
-        d.headers.addAll(tableHeaders("Item Code"));
-        d.items.addAll(strings(page.evaluate("() => {" + NORM + VIS + " const t=[...document.querySelectorAll('table')].filter(vis).find(x=>[...x.querySelectorAll('thead th')].some(th=>norm(th.textContent)==='Item Code'));"
-                + " return t ? [...t.querySelectorAll('tbody tr')].filter(r=>vis(r) && norm(r.textContent)).map(r=>[...r.children].map(c=>norm(c.innerText)).join(' | ')) : []; }")));
-        d.modelItems = intOf(page.evaluate("() => {" + SCOPE + " return sc ? (sc.SIItemList||[]).length : -1; }"));
+        Locator cell = table("indentnumber").getByText(indent.number, new Locator.GetByTextOptions().setExact(true)).first();
+        if (cell.count() == 0) { d.error = "the Indent number cell of " + indent + " is not on screen"; return d; }
+        List<String> before = rowClasses();
+        d.call = await("/inventory/store-indent/indents/\\d+/items", () -> cell.click(click()));
+        page.waitForTimeout(1000);
+        List<String> after = rowClasses();
+        List<Integer> gained = new ArrayList<>();
+        for (int i = 0; i < after.size() && i < before.size(); i++) {
+            Set<String> had = new HashSet<>(List.of(before.get(i).trim().split("\\s+")));
+            for (String cls : after.get(i).trim().split("\\s+")) if (!cls.isEmpty() && !had.contains(cls)) { gained.add(i); break; }
+        }
+        d.highlighted = gained.equals(List.of(indent.index));
+        String id = param(d.call.request, "CommonID");
+        if (idsOf(indent.number).contains(id)) indent.siid = id;
+        d.headers.addAll(tableHeaders("itemcode"));
+        for (Map<String, String> m : tableRows("itemcode")) d.items.add(String.join(" | ", m.values()));
+        d.modelItems = d.items.size();
         return d;
     }
 
-    /** Whether the Approve button is enabled now (read only — it is never clicked). */
-    public boolean approveEnabled() {
-        return Boolean.TRUE.equals(page.evaluate("() => { const b=document.querySelector(\"button[ng-click^='ApproveStoreIndent']\"); return !!(b && b.offsetParent && !b.disabled); }"));
-    }
-
-    // ================================================================ helpers
-
-    private static String oneLine(String s) { s = String.valueOf(s).replaceAll("\\s+", " ").trim(); return s.length() > 300 ? s.substring(0, 300) + "…" : s; }
+    /** Whether Approve is enabled now (read only - it is never clicked). */
+    public boolean approveEnabled() { return button(main(), "Approve").isEnabled(); }
 }
