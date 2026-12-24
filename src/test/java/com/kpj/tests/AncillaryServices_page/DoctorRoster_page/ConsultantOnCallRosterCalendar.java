@@ -65,7 +65,7 @@ public class ConsultantOnCallRosterCalendar extends DevHisBase {
 
         // 2) Roster Calendar
         boolean onCal = roster.clickRosterCalendar();
-        step(page, "Click Roster Calendar", "Click Roster Calendar (fnGoToCalendar)",
+        step(page, "Click Roster Calendar", "Click Roster Calendar ",
                 "The roster calendar is shown",
                 onCal ? "Calendar opened (" + page.url() + ")" : "Calendar did NOT open (" + page.url() + ")",
                 onCal ? "PASS" : "FAIL");
@@ -101,10 +101,12 @@ public class ConsultantOnCallRosterCalendar extends DevHisBase {
         // 5) Cancel
         String cancelled = roster.cancelPrintPopup();
         boolean cancelOk = cancelled != null && !cancelled.isEmpty();
+        boolean nothingToCancel = !cancelOk && popup != null && popup.startsWith("browser print");
         step(page, "Click cancel", "Dismiss the print popup via Cancel",
                 "The popup is dismissed",
-                cancelOk ? "Cancelled -> " + cancelled : "No Cancel control found",
-                cancelOk ? "PASS" : "FAIL");
+                cancelOk ? "Cancelled -> " + cancelled
+                        : nothingToCancel ? "NOT RUN - the browser's print dialog cannot be operated by the script" : "No Cancel control found",
+                cancelOk ? "PASS" : nothingToCancel ? "SKIPPED" : "FAIL");
 
         // 6) Verify it closed
         boolean closed = roster.printPopupClosed();
@@ -115,7 +117,7 @@ public class ConsultantOnCallRosterCalendar extends DevHisBase {
 
         // 7) Back
         boolean back = roster.clickBack();
-        step(page, "Click Back", "Click Back (fnBack) to leave the calendar",
+        step(page, "Click Back", "Click Back  to leave the calendar",
                 "The calendar is left",
                 back ? "Back clicked -> " + page.url() : "Still on the calendar (" + page.url() + ")",
                 back ? "PASS" : "FAIL");

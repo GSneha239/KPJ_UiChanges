@@ -199,7 +199,7 @@ public class MicroLearning extends ReadOnlyScenarioTestBase<com.kpj.pages.Ancill
                     String header = screen.headerText();
                     Map<String, Map<String, Number>> r = screen.hostRects();
                     String src = screen.hostIframeSrc();
-                    boolean titleOk = header.toUpperCase(Locale.ROOT).contains("MICROLEARNING");
+                    boolean titleOk = header.replace(" ", "").toUpperCase(Locale.ROOT).contains("MICROLEARNING");
                     boolean framed = screen.hostIframeVisible() && src.startsWith("https://www.sancy101.com") && screen.sancyFrameUrl().contains("sancy101.com");
                     double ratio = num(r, "iframe", "w") / num(r, "main", "w");
                     boolean btn = screen.openInNewTabVisible() && screen.openInNewTabText().equalsIgnoreCase("Open in New Tab");
@@ -778,7 +778,7 @@ public class MicroLearning extends ReadOnlyScenarioTestBase<com.kpj.pages.Ancill
 
                     List<String> newConsole = new ArrayList<>(screen.consoleErrors.subList(Math.min(console, screen.consoleErrors.size()), screen.consoleErrors.size()));
                     String error = hostError();
-                    boolean sessionAlive = !page.url().toLowerCase(Locale.ROOT).contains("login") && screen.headerText().toUpperCase(Locale.ROOT).contains("MICROLEARNING")
+                    boolean sessionAlive = !page.url().toLowerCase(Locale.ROOT).contains("login") && screen.headerText().replace(" ", "").toUpperCase(Locale.ROOT).contains("MICROLEARNING")
                             && screen.hostMarkerIntact(marker);
                     trail.add("console errors " + newConsole + ", nHIS error '" + error + "', session active " + sessionAlive);
                     if (!newConsole.isEmpty()) wrong.add("console errors were raised");
@@ -806,7 +806,7 @@ public class MicroLearning extends ReadOnlyScenarioTestBase<com.kpj.pages.Ancill
                         screen.blockSancy101();
                         boolean opened = screen.reopen();
                         page.waitForTimeout(3000);
-                        boolean headerOk = screen.headerText().toUpperCase(Locale.ROOT).contains("MICROLEARNING");
+                        boolean headerOk = screen.headerText().replace(" ", "").toUpperCase(Locale.ROOT).contains("MICROLEARNING");
                         boolean hostFrame = screen.hostIframeVisible(), button = screen.openInNewTabVisible();
                         boolean emptyFrame = screen.frameIsEmptyOrError();
                         boolean nhisOk = hostOf(page.url()).equals(hostOf(BASE));

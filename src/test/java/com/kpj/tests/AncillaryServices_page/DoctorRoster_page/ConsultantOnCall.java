@@ -60,6 +60,8 @@ public class ConsultantOnCall extends DevHisBase {
         new LoginPage(page).login(BASE, USER, PASS, counter);
         step("Login", USER + " login (counter " + counter + ")",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
+        boolean write = com.kpj.pages.AncillaryServices_page.MaintenanceScreen.allowWrites();
+        if (!write) com.kpj.pages.AncillaryServices_page.CSSD_page.CssdScreen.installReadOnlyGuard(ctx, a -> { });
 
         com.kpj.pages.AncillaryServices_page.DoctorRoster_page.ConsultantOnCall roster =
                 new com.kpj.pages.AncillaryServices_page.DoctorRoster_page.ConsultantOnCall(page);
@@ -75,7 +77,7 @@ public class ConsultantOnCall extends DevHisBase {
 
         // 2) New Roster
         boolean formOpen = roster.clickNewRoster();
-        step(page, "Click New Roster", "Click New Roster (fnGoToNewRoster)",
+        step(page, "Click New Roster", "Click New Roster ",
                 "The new roster form opens",
                 formOpen ? "Roster form opened (" + page.url() + ")" : "Form did NOT open (" + page.url() + ")",
                 formOpen ? "PASS" : "FAIL");
@@ -100,13 +102,19 @@ public class ConsultantOnCall extends DevHisBase {
         // 5) Add the row
         String added = roster.clickAdd();
         boolean addOk = added != null && added.startsWith("rowsAdded=") && !added.startsWith("rowsAdded=0");
-        step(page, "Click Add", "Click Add (fnAddRow) to add the roster line",
+        step(page, "Click Add", "Click Add  to add the roster line",
                 "A roster row is added to the grid", added, addOk ? "PASS" : "FAIL");
 
         // 6) Save -> popup + toast
+        if (!write || !addOk) {
+            String status = !write ? "SKIPPED" : "BLOCKED";
+            step(page, "Click Save", "Click Save", "A success message is shown",
+                    !write ? "NOT RUN - read-only run, nothing is saved" : "No row was added, so nothing was saved", status);
+            addSummary("Result", status);
+            return;
+        }
         String toast = roster.saveAndGetToast();
-        String tl = toast == null ? "" : toast.toLowerCase();
-        boolean ok = tl.contains("success") || tl.contains("saved") || tl.contains("added") || tl.contains("updated");
+        boolean ok = com.kpj.pages.AncillaryServices_page.MaintenanceScreen.saved(toast);
         String popup = roster.lastPopup;
         String actual = (popup == null || popup.isEmpty() ? "No popup captured" : "Popup: \"" + popup + "\"")
                 + " -> " + (toast == null || toast.isEmpty() ? "No toast appeared" : toast);
@@ -115,13 +123,13 @@ public class ConsultantOnCall extends DevHisBase {
                 : (roster.popupPng != null && roster.popupPng.length > 0 ? roster.popupPng : null);
         if (savePng != null) {
             step(savePng, "Click Save & verify popup + success toast",
-                    "Click Save (fnSaveRoster); confirm the popup; wait for the success toast",
+                    "Click Save ; confirm the popup; wait for the success toast",
                     "A confirmation popup is shown and a '... saved successfully' toast follows",
                     ok ? actual : "Save not confirmed — " + actual,
                     ok ? "PASS" : "FAIL");
         } else {
             step(page, "Click Save & verify popup + success toast",
-                    "Click Save (fnSaveRoster); confirm the popup; wait for the success toast",
+                    "Click Save ; confirm the popup; wait for the success toast",
                     "A confirmation popup is shown and a '... saved successfully' toast follows",
                     ok ? actual : "Save not confirmed — " + actual,
                     ok ? "PASS" : "FAIL");

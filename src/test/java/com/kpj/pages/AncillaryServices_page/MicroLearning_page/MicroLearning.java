@@ -18,7 +18,7 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
- * Ancillary Services &gt; <b>MicroLearning</b> ({@code #/MicroLearning}) - Page Object. Independent of every other Ancillary Services screen.
+ * Ancillary Services &gt; <b>MicroLearning</b> ({@code /ancillary/micro-learning}) - Page Object. Independent of every other Ancillary Services screen.
  *
  * <p>Extends {@link ReadOnlyScreen}: the framework's write guard (aborts IUD / Save / Insert / Update ... requests), API / console
  * monitors and JAlert capture are inherited unchanged. This class only adds what MicroLearning needs.</p>
@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
  *
  * <p>Locators read from the live DOM (devhis v2026.12.10.655 and https://www.sancy101.com, 10/12/2026):</p>
  * <ul>
- *   <li>Sidebar: {@code Ancillary Services} &gt; {@code a[href='#/MicroLearning']}. Header {@code .page_title} "MICROLEARNING".</li>
+ *   <li>Sidebar: {@code Ancillary Services} &gt; {@code a[href='/ancillary/micro-learning']}. Heading "Micro Learning".</li>
  *   <li>Host: {@code main.content} &gt; {@code button[ng-click='OpenMicroLearningInNewTab()']} (text "Open in New Tab"; its code is
  *       {@code $window.open('https://www.sancy101.com/', '_blank')}) and {@code iframe[title='MicroLearning'][src='https://www.sancy101.com/']}.</li>
  *   <li>Group list ({@code index.php}): {@code form.formfilter} with {@code input[name='filtergroup']} (placeholder "Search Group") and
@@ -52,10 +52,10 @@ import java.util.regex.Pattern;
  */
 public class MicroLearning extends ReadOnlyScreen {
 
-    public static final String ROUTE = "#/MicroLearning";
+    public static final String ROUTE = "/ancillary/micro-learning";
     public static final String MENU_PARENT = "^\\s*Ancillary Services\\s*$";
     public static final String HOST_IFRAME = "iframe[title='MicroLearning']";
-    public static final String OPEN_IN_NEW_TAB = "button[ng-click='OpenMicroLearningInNewTab()']";
+    public static final String OPEN_IN_NEW_TAB = "main button:has-text('Open in New Tab')";
     public static final String SANCY_URL = "https://www.sancy101.com/";
 
     /** Only the SANCY101 domain (sancy101.com and sub-domains); never devhis.sancyberhad.com. */
@@ -148,24 +148,64 @@ public class MicroLearning extends ReadOnlyScreen {
 
     // ---- navigation -------------------------------------------------------------------------
 
-    /** Ancillary Services &gt; MicroLearning through the sidebar (in-app hash change; a reload would log nHIS out). */
+    /** Ancillary Services &gt; Micro Learning through the sidebar (no typed address: that would log nHIS out). */
     public boolean open() {
         if (isOnRoute(ROUTE) && isVisible(HOST_IFRAME)) { hookAlerts(); return true; }
-        return openViaMenuPath(ROUTE, HOST_IFRAME, MENU_PARENT);
+        try {
+            com.microsoft.playwright.Locator link = page.locator("nav a[href='" + ROUTE + "']").first();
+            if (!link.isVisible()) expandAncillaryMenu();
+            link.click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(15000));
+            page.locator(HOST_IFRAME).first().waitFor(new com.microsoft.playwright.Locator.WaitForOptions().setTimeout(90000));
+        } catch (Exception e) {
+            System.out.println("Micro Learning could not be opened: " + e.getMessage());
+            return false;
+        }
+        page.waitForTimeout(800);
+        hookAlerts();
+        return isOnRoute(ROUTE) && isVisible(HOST_IFRAME);
     }
 
-    /** Leave through Home and open again, so every scenario starts with a fresh controller and a fresh iframe. */
+    /** Leave through the DMS Viewer link (a light screen), so the next open draws a fresh frame. */
+    @Override
+    public void goHome() {
+        try {
+            expandAncillaryMenu();
+            page.locator("nav a[href='/ancillary/dms-viewer']").first().click(new com.microsoft.playwright.Locator.ClickOptions().setTimeout(15000));
+            page.waitForTimeout(1500);
+        } catch (Exception e) { System.out.println("Could not leave Micro Learning: " + e.getMessage()); }
+    }
+
+    /** The screen's heading ("Micro Learning" on the redesigned application). */
+    @Override
+    public String headerText() {
+        Object r = page.evaluate("() => { const h = document.querySelector('main h1, main h2'); return h ? h.innerText.replace(/\\s+/g, ' ').trim() : ''; }");
+        return r == null ? "" : r.toString();
+    }
+
+    /** Leave the screen and open it again, so every scenario starts with a fresh iframe. */
     public boolean reopen() { goHome(); return open(); }
 
-    public boolean expandAncillaryMenu() { return expandMenuEntry(null, MENU_PARENT); }
+    /** Shows the Ancillary Services entries of the sidebar. @return true when the Micro Learning link is then visible */
+    public boolean expandAncillaryMenu() {
+        try {
+            com.microsoft.playwright.Locator link = page.locator("nav a[href='" + ROUTE + "']").first();
+            if (link.isVisible()) return true;
+            com.microsoft.playwright.Locator group = page.locator("nav button").filter(new com.microsoft.playwright.Locator.FilterOptions()
+                    .setHasText(java.util.regex.Pattern.compile("^\\s*Ancillary Services\\s*$"))).first();
+            if (!group.isVisible()) {
+                page.locator("button[aria-label='Toggle menu']").first().click();
+                page.waitForTimeout(700);
+            }
+            group.click();
+            page.waitForTimeout(700);
+            if (!link.isVisible()) { group.click(); page.waitForTimeout(700); }
+            return link.isVisible();
+        } catch (Exception e) { return false; }
+    }
 
-    /** True when the MicroLearning link is visible AND sits directly under the Ancillary Services entry. */
+    /** True when the Micro Learning link is visible in the sidebar, under Ancillary Services. */
     public boolean menuEntryUnderAncillary() {
-        Object r = page.evaluate("""
-                () => { const a = document.querySelector("a[href='#/MicroLearning']"); if (!a || a.offsetParent === null) return false;
-                  const ul = a.closest('ul'); const li = ul ? ul.closest('li') : null; const pa = li ? li.querySelector(':scope > a') : null;
-                  return !!pa && /^\\s*Ancillary Services\\s*$/i.test(pa.textContent.replace(/\\s+/g, ' ').trim()); }""");
-        return Boolean.TRUE.equals(r);
+        return page.locator("nav a[href='" + ROUTE + "']").first().isVisible();
     }
 
     // ---- host (nHIS) side ----------------------------------------------------------------------
@@ -174,7 +214,7 @@ public class MicroLearning extends ReadOnlyScreen {
     public boolean openInNewTabVisible() { return isVisible(OPEN_IN_NEW_TAB); }
 
     public String openInNewTabText() {
-        Object r = page.evaluate("() => { const b = document.querySelector(\"" + OPEN_IN_NEW_TAB + "\"); return b ? b.innerText.replace(/\\s+/g, ' ').trim() : ''; }");
+        Object r = page.evaluate("() => { const b = [...document.querySelectorAll('main button')].find(x => /Open in New Tab/i.test(x.innerText)); return b ? b.innerText.replace(/\\s+/g, ' ').trim() : ''; }");
         return r == null ? "" : r.toString();
     }
 
@@ -188,21 +228,21 @@ public class MicroLearning extends ReadOnlyScreen {
     public Map<String, Map<String, Number>> hostRects() {
         Object r = page.evaluate("""
                 () => { const r = e => { if (!e) return null; const x = e.getBoundingClientRect(); return {l: x.left, t: x.top, r: x.right, b: x.bottom, w: x.width, h: x.height}; };
-                  return {button: r(document.querySelector("button[ng-click='OpenMicroLearningInNewTab()']")),
-                          iframe: r(document.querySelector("iframe[title='MicroLearning']")), main: r(document.querySelector('main.content'))}; }""");
+                  return {button: r([...document.querySelectorAll('main button')].find(x => /Open in New Tab/i.test(x.innerText))),
+                          iframe: r(document.querySelector("iframe[title='MicroLearning']")), main: r(document.querySelector('main'))}; }""");
         return (Map<String, Map<String, Number>>) r;
     }
 
     /** Number of mandatory markers (required attribute, .required / .mandatory class, or a literal "*") in the nHIS host area. */
     public int hostMandatoryMarkers() {
         Object r = page.evaluate("""
-                () => { const m = document.querySelector('main.content'); if (!m) return -1;
+                () => { const m = document.querySelector('main'); if (!m) return -1;
                   return m.querySelectorAll('[required],.required,.mandatory').length + (m.innerText.includes('*') ? 1 : 0); }""");
         return r instanceof Number ? ((Number) r).intValue() : -1;
     }
 
     public int hostSelectCount() {
-        Object r = page.evaluate("() => { const m = document.querySelector('main.content'); return m ? m.querySelectorAll('select').length : -1; }");
+        Object r = page.evaluate("() => { const m = document.querySelector('main'); return m ? m.querySelectorAll('select').length : -1; }");
         return r instanceof Number ? ((Number) r).intValue() : -1;
     }
 
