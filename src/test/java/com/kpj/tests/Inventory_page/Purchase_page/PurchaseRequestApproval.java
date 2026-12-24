@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is also named PurchaseRequestApproval — referenced by its fully-qualified name.
 
@@ -65,11 +64,11 @@ public class PurchaseRequestApproval extends DevHisBase {
                         + "[Reject PR] tick Reject for another item and Reject PR.");
 
         String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2026");
-        String to = System.getProperty("to", "31/12/2026");
+        String from = System.getProperty("from", java.time.LocalDate.now().minusMonths(2).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
+        String to = System.getProperty("to", java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.Purchase_page.PurchaseRequestApproval pra =
@@ -101,9 +100,9 @@ public class PurchaseRequestApproval extends DevHisBase {
         // 2b) The three search filters: Requesting Store, Supplier, PR Approval Level.
         String filters = pra.selectSearchFilters();
         boolean filtersOk = pra.searchFiltersSelected();
-        step(page, "Select Requesting Store and Supplier (PR Approval Level ignored)",
-                "Select a Requesting Store and a Supplier; the PR Approval Level is optional and ignored",
-                "Requesting Store and Supplier are selected",
+        step(page, "Select Requesting Store and PR Approval Level",
+                "Select a Requesting Store and the PR Approval Level",
+                "Requesting Store and PR Approval Level are selected",
                 filtersOk ? "PASSES: " + filters : "FAILS: " + filters,
                 filtersOk ? "PASS" : "FAIL");
 
@@ -277,5 +276,9 @@ public class PurchaseRequestApproval extends DevHisBase {
         addSummary("Reject checkbox ticks", pra.lastRejectTick);
         addSummary("Reject PR result",
                 (rejectClicked && rejectSuccess) ? rejectToast : "Not confirmed (\"" + rejectToast + "\")");
+        // every other tab and button of this screen
+        new com.kpj.pages.newui.PurchaseChecks(page, (xShown, xName, xAction, xExpected, xActual, xStatus) ->
+                step(xShown, xName, xAction, xExpected, xActual, xStatus)).purchaseRequestApproval((rejectClicked && rejectSuccess) ? pra.lastRejectTick : "");
+
     }
 }

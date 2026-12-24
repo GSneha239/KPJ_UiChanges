@@ -79,6 +79,8 @@ public class MORoster extends DevHisBase {
         new LoginPage(page).login(BASE, USER, PASS, counter);
         step("Login", USER + " login (counter " + counter + ")",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
+        boolean write = com.kpj.pages.AncillaryServices_page.MaintenanceScreen.allowWrites();
+        if (!write) com.kpj.pages.AncillaryServices_page.CSSD_page.CssdScreen.installReadOnlyGuard(ctx, a -> { });
 
         com.kpj.pages.AncillaryServices_page.DoctorRoster_page.MORoster roster =
                 new com.kpj.pages.AncillaryServices_page.DoctorRoster_page.MORoster(page);
@@ -94,7 +96,7 @@ public class MORoster extends DevHisBase {
 
         // 2) New Roster
         boolean formOpen = roster.clickNewRoster();
-        step(page, "Click New Roster", "Click New Roster (fnGoToNewRoster)",
+        step(page, "Click New Roster", "Click New Roster ",
                 "The new roster form opens",
                 formOpen ? "Roster form opened (" + page.url() + ")" : "Form did NOT open (" + page.url() + ")",
                 formOpen ? "PASS" : "FAIL");
@@ -115,28 +117,36 @@ public class MORoster extends DevHisBase {
                 System.getProperty("department"), System.getProperty("shift"));
         boolean dsoOk = roster.departmentShiftOfficerSelected();
         step(page, "Select Department, Shift and Medical Officer",
-                "Select a Department, a Shift and a Medical Officer (ui-select)",
+                "Select a Department, a Shift and a Medical Officer ",
                 "Department, Shift and Medical Officer are all selected", dso, dsoOk ? "PASS" : "FAIL");
 
         // 5) Add the row, then 6) Save -> success toast, retrying on a "already exists" duplicate
         // rejection (a wide future date window still collides after enough automated runs default to
         // the same Department/Shift/Officer — see the class javadoc's 2026-09-08 update).
+        if (!write) {
+            String added = roster.clickAdd();
+            step(page, "Click Add", "Click Add to add the roster line", "A roster row is added to the grid", added,
+                    added.startsWith("rowsAdded=") && !added.startsWith("rowsAdded=0") ? "PASS" : "FAIL");
+            step(page, "Click Save & success toast", "Click Save", "A success message is shown",
+                    "NOT RUN - read-only run, nothing is saved", "SKIPPED");
+            addSummary("Result", "Save NOT RUN (read-only)");
+            return;
+        }
         int maxAttempts = Integer.getInteger("attempts", 5);
         String toast = roster.addAndSaveWithDuplicateRetry(
                 System.getProperty("department"), System.getProperty("shift"), maxAttempts);
         String added = roster.lastAddResult;
         boolean addOk = added != null && added.startsWith("rowsAdded=") && !added.startsWith("rowsAdded=0");
-        step(page, "Click Add", "Click Add (fnAddRow) to add the roster line"
+        step(page, "Click Add", "Click Add  to add the roster line"
                         + (roster.attemptsTried > 1 ? " (attempt " + roster.attemptsTried + ")" : ""),
                 "A roster row is added to the grid", added, addOk ? "PASS" : "FAIL");
 
-        String tl = toast == null ? "" : toast.toLowerCase();
-        boolean ok = tl.contains("success") || tl.contains("saved") || tl.contains("added") || tl.contains("updated");
+        boolean ok = com.kpj.pages.AncillaryServices_page.MaintenanceScreen.saved(toast);
         String actual = toast == null || toast.isEmpty() ? "No toast appeared"
                 : (ok ? toast + (roster.attemptsTried > 1 ? "  (attempt " + roster.attemptsTried + " of "
                                                               + maxAttempts + ", after earlier duplicate rejections)" : "")
                       : "Save not confirmed after " + roster.attemptsTried + " attempt(s) — server returned: \"" + toast + "\"");
-        step(page, "Click Save & success toast", "Click Save (fnSaveRoster); wait for the success toast",
+        step(page, "Click Save & success toast", "Click Save ; wait for the success toast",
                 "'... saved successfully' toast", actual, ok ? "PASS" : "FAIL");
 
         addSummary("From Date / To Date", fromDate + " -> " + toDate);

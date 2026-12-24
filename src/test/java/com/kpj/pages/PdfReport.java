@@ -98,6 +98,32 @@ public final class PdfReport {
         return r;
     }
 
+    /** The new nHIS UI draws its reports as a web page under /print/, so judge what that page shows. */
+    private static void judgeRendered(Page tab, Result r) {
+        String text = "";
+        int parts = 0;
+        boolean login = false;
+        long end = System.currentTimeMillis() + 25000;
+        while (System.currentTimeMillis() < end) {
+            tab.waitForTimeout(1000);
+            java.util.Map<?, ?> m = (java.util.Map<?, ?>) tab.evaluate("() => { const vis=e=>e.getClientRects().length>0; return {"
+                    + " text:(document.body.innerText||'').replace(/\\s+/g,' ').trim(),"
+                    + " parts:[...document.querySelectorAll('iframe,embed,object,canvas,table')].filter(vis).length,"
+                    + " login:!!document.querySelector('input[type=password]'),"
+                    + " busy:[...document.querySelectorAll('.p-progressspinner,[role=progressbar]')].some(vis)}; }");
+            text = String.valueOf(m.get("text"));
+            parts = ((Number) m.get("parts")).intValue();
+            login = Boolean.TRUE.equals(m.get("login"));
+            if (!Boolean.TRUE.equals(m.get("busy")) && (parts > 0 || text.length() > 150)) break;
+        }
+        boolean error = text.toLowerCase().matches(".*(page not found|something went wrong|failed to load|unauthorized).*");
+        r.blank = login || error || (parts == 0 && text.length() <= 150);
+        r.diagnostics = "a report page opened at " + r.url + " - a web page with " + parts + " table/frame part(s)"
+                + (login ? ", but it is the sign-in page" : "") + "; text: \"" + text.substring(0, Math.min(200, text.length())) + "\"";
+        try { r.png = tab.screenshot(new Page.ScreenshotOptions().setTimeout(8000)); }
+        catch (Exception e) { System.out.println("PdfReport: could not screenshot the report tab - " + e.getMessage().split("\n")[0]); }
+    }
+
     private static void judge(Page tab, Result r) {
         try {
             Object o = tab.evaluate("async () => {"
@@ -122,6 +148,7 @@ public final class PdfReport {
             r.streams = ((Number) m.get("streams")).intValue();
             String head = String.valueOf(m.get("head"));
             boolean isPdf = head.startsWith("%PDF");
+            if (!isPdf && r.url.contains("/print/")) { judgeRendered(tab, r); return; }
             if (isPdf) {
                 try {
                     byte[] pdf = java.util.Base64.getDecoder().decode(String.valueOf(m.get("b64")));

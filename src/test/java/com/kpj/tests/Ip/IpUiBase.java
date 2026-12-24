@@ -300,8 +300,12 @@ public abstract class IpUiBase extends DevHisBase {
         try {
             r.run();
         } catch (Exception e) {
-            String m = String.valueOf(e.getMessage()).split("\\R")[0];
+            String m = String.valueOf(e.getMessage()).replaceAll("\\s+", " ");
+            m = m.contains("Call log") ? "Timed out. " + m.substring(m.indexOf("Call log")) : m;
+            m = m.substring(0, Math.min(400, m.length()));
             System.out.println("SECTION-ERR " + name + ": " + m);
+            String full = String.valueOf(e.getMessage()); int hit = full.indexOf("intercepts");
+            if (hit >= 0) System.out.println("SECTION-ERR blocker: " + full.substring(Math.max(0, hit - 250), hit + 40).replaceAll("\\s+", " "));
             step(page, name + " - error", "Run the " + name + " section", "No error", m + " | " + ui.popups(), "FAIL");
             try { closeDialog(); } catch (Exception ignore) { }
         }

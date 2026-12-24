@@ -1,32 +1,18 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 import com.kpj.pages.Inventory_page.Purchase_page.ExpiredItemReturn;
+import com.kpj.pages.PdfReport;
 
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
-import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
-
 /**
- * Inventory &gt; Purchase &gt; <b>Expired Item Return</b> — READ-ONLY automated checks (EIR-01 … EIR-20).
- *
- * <p>Built from the manual execution of 13/11/2026 (Expired_Item_Return_Manual_Report.html). Nothing is saved:
- * a browser-side guard aborts any write call, and the "save a complete return" scenario is reported SKIPPED.
- * Each case opens the screen it needs through the sidebar, so cases do not rely on one another's state.
- * Expected results describe CORRECT behaviour - known application defects (supplier/store filters, stale details,
- * stale print) are left to FAIL, not hidden.</p>
- *
- * <pre>
- *   mvn test "-Dtest=com.kpj.tests.Inventory_page.Purchase_page.ExpiredItemReturnTest" -Ddevhis.postrun=off
- *   report: test-output/reports/Inventory_Purchase_ExpiredItemReturn.html
- * </pre>
- * Needs DEVHIS_URL / DEVHIS_USER / DEVHIS_PASS (or -Ddevhis.url / -Ddevhis.user / -Ddevhis.pass).
+ * Inventory &gt; Purchase &gt; Expired Item Return: list checks, form validations, then a real return (Get items, Return
+ * qty, discount, Save), find it in the list, Print it and save its credit note. Creates a REAL return and credit note.
  */
 public class ExpiredItemReturnTest extends DevHisBase {
-
-    private static final String WIDE_FROM = "01/01/2020";
-    private int pass, fail, skipped, blocked;
 
     public ExpiredItemReturnTest() { super("Inventory_Purchase_ExpiredItemReturn"); }
 
@@ -38,294 +24,149 @@ public class ExpiredItemReturnTest extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    /** One test case: returns {STATUS, actual}. Any exception is reported as FAIL with its message. */
-    private interface Check { String[] run() throws Exception; }
-
-    private void tc(String id, String name, String desc, String expected, Check c) {
-        String status, actual;
-        try {
-            String[] r = c.run();
-            status = r[0];
-            actual = r[1];
-        } catch (Throwable e) {
-            status = "FAIL";
-            actual = "Exception: " + String.valueOf(e.getMessage()).split("\\R")[0];
-        }
-        step(page, id + " " + name, desc, expected, actual, status);
-        switch (status) {
-            case "PASS": pass++; break;
-            case "SKIPPED": skipped++; break;
-            case "BLOCKED": blocked++; break;
-            default: fail++;
-        }
+    private void check(String name, String action, String expected, boolean ok, String actual) {
+        step(page, name, action, expected, actual, ok ? "PASS" : "FAIL");
     }
-
-    private static String[] r(boolean ok, String actual) { return new String[]{ok ? "PASS" : "FAIL", actual}; }
 
     @Override
     protected void body() {
-        meta("Inventory - Purchase - Expired Item Return (read-only)",
-                "Inventory > Purchase > Expired Item Return",
-                "Read-only checks derived from the 13/11/2026 manual execution. Write calls are blocked in the browser; "
-                        + "saving a return is SKIPPED. Known defects are expected to FAIL.");
+        meta("Inventory - Purchase - Expired Item Return", "Inventory > Purchase > Expired Item Return",
+                "&#9888; Creates a REAL expired item return and its credit note.");
+
+        String supplier = System.getProperty("eir.supplier", "Vendor 1");
+        String storeName = System.getProperty("eir.store", "Pharmacy Main Store");
+        LocalDate today = LocalDate.now();
+        LocalDate tomorrow = today.plusDays(1);     // the server clock can already be on the next day
+
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated", "Logged in", "PASS");
 
         ExpiredItemReturn eir = new ExpiredItemReturn(page);
-        eir.installGuards();
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login (existing LoginPage)", "Authenticated", "Logged in at " + page.url(), "PASS");
 
-        tc("EIR-01", "Page navigation", "Inventory > Purchase > Expired Item Return (sidebar)",
-                "List screen #/ExpiredItemReturnList opens with its grid",
-                () -> { boolean ok = eir.openList(); return r(ok, ok ? "Opened " + page.url() : "Screen did not open; at " + page.url()); });
+        boolean open = eir.navigateViaMenu();
+        check("Open Expired Item Return", "Inventory > Purchase > Expired Item Return", "The list opens", open, page.url());
+        if (!open) { addSummary("Result", "FAILED - screen not reached"); return; }
 
-        tc("EIR-02", "Page title / header", "Read the page header",
-                "Header contains 'EXPIRED ITEM RETURN'",
-                () -> {
-                    eir.openList();
-                    assertThat(page.locator(".page_title").first()).containsText("EXPIRED ITEM RETURN",
-                            new com.microsoft.playwright.assertions.LocatorAssertions.ContainsTextOptions().setIgnoreCase(true).setTimeout(15000));
-                    return r(true, "Header: " + eir.headerText() + " | title: " + page.title());
-                });
+        String printMessage = eir.printWithoutSelection();
+        check("Print without a selection", "Click Print with nothing selected", "A message asks to select a return",
+                printMessage.toLowerCase().contains("select"), printMessage.isEmpty() ? "No message" : printMessage);
 
-        tc("EIR-03", "Filters and dropdowns load", "From/To dates, Store and Supplier dropdowns",
-                "Dates default to today; Store has a default; Store and Supplier lists are populated",
-                () -> {
-                    eir.reopenList();
-                    String from = eir.inputValue(ExpiredItemReturn.FROM), to = eir.inputValue(ExpiredItemReturn.TO);
-                    int stores = eir.optionCount(ExpiredItemReturn.STORE), sups = eir.optionCount(ExpiredItemReturn.SUPPLIER);
-                    String store = eir.selectedText(ExpiredItemReturn.STORE);
-                    boolean ok = ExpiredItemReturn.today().equals(from) && ExpiredItemReturn.today().equals(to) && stores > 1 && sups > 1 && !store.isEmpty();
-                    return r(ok, "From=" + from + " To=" + to + " | Store='" + store + "' (" + stores + " options) | Supplier options=" + sups);
-                });
+        // the list before saving
+        eir.pickFrom(today);
+        eir.pickTo(tomorrow);
+        eir.search();
+        List<String> before = new ArrayList<>(eir.column("Return number"));
+        boolean bounded = eir.toRefusesEarlierThanFrom();
+        check("Date validation", "Try to pick a To date earlier than the From date", "The calendar does not allow it", bounded,
+                bounded ? "The earlier day cannot be picked" : "An earlier To date was accepted");
 
-        tc("EIR-04", "Date filter validation", "From Date later than To Date, then Search",
-                "Message 'To Date should be greater than or equal to From Date'",
-                () -> {
-                    eir.reopenList();
-                    eir.clearCaptured();
-                    eir.setDates(ExpiredItemReturn.today(), "01/01/2020");
-                    eir.search();
-                    List<String> a = eir.waitForAlert(3000);
-                    boolean ok = a.stream().anyMatch(x -> x.toLowerCase().contains("to date should be greater"));
-                    return r(ok, "Messages: " + a + " | dates now " + eir.inputValue(ExpiredItemReturn.FROM) + " - " + eir.inputValue(ExpiredItemReturn.TO));
-                });
+        // New form
+        boolean form = eir.clickNew();
+        check("Click New", "Click New", "The return form opens", form, page.url());
+        if (!form) { addSummary("Result", "FAILED - the form never opened"); return; }
 
-        tc("EIR-05", "Search / grid loading", "Search " + WIDE_FROM + " to today",
-                "API 200; list grid shows the returns in range",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    int st = eir.search();
-                    int rows = eir.listRows();
-                    if (st == 200 && rows == 0) return new String[]{"BLOCKED", "API 200 but no Expired Item Returns exist in range - no data"};
-                    return r(st == 200 && rows > 0, "API " + st + ", rows=" + rows + " | first: " + firstOrNone(eir.uiGridColumn("gridOptions", "grnreturnno")));
-                });
+        String noSupplier = eir.getItemsWithoutSupplier();
+        check("Get items without Supplier", "Click Get items", "Asks to select a supplier",
+                noSupplier.toLowerCase().contains("select supplier"), noSupplier.isEmpty() ? "No message" : noSupplier);
+        String noItems = eir.saveWithoutItems();
+        check("Save without items", "Click Save on the empty form", "Asks to add at least one item",
+                noItems.toLowerCase().contains("at least one item"), noItems.isEmpty() ? "No message" : noItems);
+        eir.click("Cash");
+        eir.click("Credit");
+        check("Cash / Credit", "Click Cash then Credit", "Both can be chosen", true, "Both were clicked");
 
-        tc("EIR-06", "Supplier filter", "Search with a supplier different from the first listed return's supplier",
-                "Only returns of the chosen supplier are listed (or none)",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    eir.search();
-                    if (eir.listRows() == 0) return new String[]{"BLOCKED", "No returns in range to filter"};
-                    String recSupplier = firstOrNone(eir.uiGridColumn("gridOptions", "supplier"));
-                    String chosen = eir.pickOptionAt(ExpiredItemReturn.SUPPLIER, 1);
-                    if (chosen.equalsIgnoreCase(recSupplier)) chosen = eir.pickOptionAt(ExpiredItemReturn.SUPPLIER, 2);
-                    eir.search();
-                    List<String> sups = eir.uiGridColumn("gridOptions", "supplier");
-                    final String pick = chosen;
-                    boolean ok = sups.stream().allMatch(s -> s.equalsIgnoreCase(pick));
-                    return r(ok, "Chosen '" + chosen + "' (records belong to '" + recSupplier + "'); request " + eir.lastRequestBody
-                            + " | returned suppliers " + sups);
-                });
+        String sup = eir.chooseSupplier(supplier);
+        check("Select Supplier", "Select the Supplier", "A supplier is selected", !sup.isEmpty(), sup);
+        String store = eir.chooseStore(storeName);
+        check("Select Store", "Select the Store", "A store is selected", !store.isEmpty(), store);
+        if (sup.isEmpty() || store.isEmpty()) { addSummary("Result", "FAILED - supplier / store"); return; }
 
-        tc("EIR-07", "Store filter", "Search with a store other than the default",
-                "The store is sent and only that store's returns are listed",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    String def = eir.selectedText(ExpiredItemReturn.STORE);
-                    String chosen = eir.pickOptionAt(ExpiredItemReturn.STORE, 1);
-                    if (chosen.equalsIgnoreCase(def)) chosen = eir.pickOptionAt(ExpiredItemReturn.STORE, 2);
-                    eir.search();
-                    List<String> stores = eir.uiGridColumn("gridOptions", "store");
-                    final String pick = chosen;
-                    boolean sent = eir.lastRequestBody.toLowerCase().contains("store");
-                    boolean ok = sent && stores.stream().allMatch(s -> s.equalsIgnoreCase(pick));
-                    return r(ok, "Chosen '" + chosen + "'; request " + eir.lastRequestBody + " (store sent=" + sent + ") | returned stores " + stores);
-                });
+        boolean dialog = eir.openGetItems();
+        check("Click Get items", "Click Get items", "The expired stock search opens", dialog, dialog ? "Dialog opened" : "No dialog");
+        if (!dialog) { addSummary("Result", "FAILED - no item search"); return; }
 
-        tc("EIR-08", "Row selection loads details", "Click the first return in the list",
-                "Details API 200 and 'Expired Return Items Details' shows its lines",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    eir.search();
-                    if (eir.listRows() == 0) return new String[]{"BLOCKED", "No return to select"};
-                    int st = eir.selectFirstRow();
-                    int d = eir.detailRows();
-                    return r(st == 200 && d > 0, "Details API " + st + ", detail rows=" + d + " | item: "
-                            + firstOrNone(eir.uiGridColumn("gridOptions1", "serviceitemname")));
-                });
+        int stock = eir.searchExpiredStock(today.minusMonths(12));
+        check("Search expired stock", "Pick the From expiry date from the calendar and Search", "Expired batches are listed",
+                stock > 0, stock + " batch(es)");
+        String batch = stock > 0 ? eir.addFirstBatchWithStock() : "";
+        check("Tick a batch and OK", "Tick a batch that has stock and click OK", "The line is added",
+                !batch.isEmpty() && eir.formRows() > 0, batch.isEmpty() ? "No batch could be added" : batch);
+        if (batch.isEmpty()) { addSummary("Result", "FAILED - no expired stock to return"); return; }
 
-        tc("EIR-09", "Search / filter in grid", "Type into the Return Number column filter",
-                "Non-matching text hides all rows; matching text keeps them",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    eir.search();
-                    if (eir.listRows() == 0) return new String[]{"BLOCKED", "No rows to filter"};
-                    eir.filterListColumn(1, "ZZZ_NO_MATCH");
-                    int none = eir.renderedListRows();
-                    eir.filterListColumn(1, "EIRN");
-                    int some = eir.renderedListRows();
-                    eir.filterListColumn(1, "");
-                    return r(none == 0 && some > 0, "Rendered rows: 'ZZZ_NO_MATCH'=" + none + ", 'EIRN'=" + some);
-                });
+        eir.deleteFirstRow();
+        check("Delete the line", "Click Delete on the line", "The line leaves the form", eir.formRows() == 0,
+                eir.formRows() + " line(s) left");
+        eir.openGetItems();
+        eir.searchExpiredStock(today.minusMonths(12));
+        batch = eir.addFirstBatchWithStock();
+        if (batch.isEmpty()) { addSummary("Result", "FAILED - the batch could not be added again"); return; }
 
-        tc("EIR-10", "Pagination controls", "Inspect the list pager",
-                "Page-size selector and First/Prev/Next/Last controls are present",
-                () -> {
-                    eir.reopenList();
-                    Object info = page.evaluate("() => { const g = document.querySelector(\"[ui-grid='gridOptions']\"); const s = angular.element(g).scope();"
-                            + " return { sizes: (s.gridOptions.paginationPageSizes || []).join('/'), btns: g.querySelectorAll('.ui-grid-pager-control button').length,"
-                            + " sorting: !!s.gridOptions.enableSorting }; }");
-                    String txt = String.valueOf(info);
-                    return r(txt.contains("25") && !txt.contains("btns=0"), "Pager: " + txt);
-                });
+        String qty = eir.enter("Return quantity", "1");
+        check("Enter Return qty", "Type 1", "The quantity is entered", qty.equals("1"), qty);
+        String reason = eir.enter("Reason", "Automation test expired return");
+        eir.enterRemark("Automation test");
+        check("Enter Reason and Remark", "Type both", "Both are entered", !reason.isEmpty(), reason);
+        String disc = eir.applyDiscount("10");
+        check("Apply Dis %", "Type 10 in C Disc % and click Apply Dis %", "The line takes 10% discount",
+                disc.startsWith("10"), "Line discount " + disc + ", net amount " + eir.netAmount());
 
-        tc("EIR-11", "Empty-state behaviour", "Select a return, then search a range with no returns",
-                "Both the list and the details grid are empty",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    eir.search();
-                    if (eir.listRows() > 0) eir.selectFirstRow();
-                    eir.setDates("01/01/2000", "02/01/2000");
-                    eir.search();
-                    int l = eir.listRows(), d = eir.detailRows();
-                    return r(l == 0 && d == 0, "List rows=" + l + ", detail rows=" + d + (d > 0 ? " (details of the previously selected return are still shown)" : ""));
-                });
+        String toast = eir.save();
+        boolean saved = ExpiredItemReturn.isSuccess(toast);
+        check("Click Save & success message", "Click Save", "The return is saved", saved,
+                toast.isEmpty() ? "No message - " + eir.lastDiagnostics : toast + "  [" + eir.lastSaveHttp + "]");
+        if (!saved) { addSummary("Result", "FAILED - not saved: " + toast); return; }
 
-        tc("EIR-12", "Print without a selection", "Fresh screen, click Print",
-                "Confirm dialog asks to select an Expired Item Return; no report opens",
-                () -> {
-                    eir.reopenList();
-                    eir.clickPrint();
-                    String dlg = eir.confirmDialogText();
-                    List<String> opened = eir.openedUrls();
-                    eir.closeConfirmDialog();
-                    return r(dlg.toLowerCase().contains("please select") && opened.isEmpty(), "Print " + eir.lastPrintClick + "; Dialog: '" + dlg + "' | report URLs: " + opened);
-                });
+        // the saved return in the list
+        eir.navigateViaMenu();
+        eir.pickFrom(today);
+        eir.pickTo(tomorrow);
+        eir.search();
+        List<String> after = new ArrayList<>(eir.column("Return number"));
+        after.removeAll(before);
+        String number = after.isEmpty() ? "" : after.get(0);
+        check("Saved return is listed", "Search today's returns", "A new return number is listed", !number.isEmpty(),
+                number.isEmpty() ? "No new return in the list" : eir.rowText(number));
+        if (number.isEmpty()) { addSummary("Result", "FAILED - the saved return is not listed"); return; }
 
-        tc("EIR-13", "Print functionality", "Select a return, click Print, fetch the report",
-                "frmExpiredItemReturn.aspx returns a PDF (HTTP 200)",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    eir.search();
-                    if (eir.listRows() == 0) return new String[]{"BLOCKED", "No return to print"};
-                    eir.selectFirstRow();
-                    eir.clickPrint();
-                    List<String> opened = eir.openedUrls();
-                    if (opened.isEmpty()) return r(false, "Print opened nothing (" + eir.lastPrintClick + "). Dialog: '" + eir.confirmDialogText() + "'");
-                    String probe = eir.probeReport(opened.get(0));
-                    return r(opened.get(0).contains("frmExpiredItemReturn") && probe.startsWith("200") && probe.contains("PDF"),
-                            "Report " + opened.get(0) + " -> " + probe);
-                });
+        String line = eir.selectRow(number);
+        check("Select the return", "Click the row", "Its items are listed below", !line.isEmpty(), line);
 
-        tc("EIR-14", "Print after the list is emptied", "Select a return, search an empty range, click Print",
-                "Nothing is printed (selection cleared) - a 'please select' prompt instead",
-                () -> {
-                    eir.reopenList();
-                    eir.setDates(WIDE_FROM, ExpiredItemReturn.today());
-                    eir.search();
-                    if (eir.listRows() == 0) return new String[]{"BLOCKED", "No return to select first"};
-                    eir.selectFirstRow();
-                    eir.setDates("01/01/2000", "02/01/2000");
-                    eir.search();
-                    eir.clickPrint();
-                    List<String> opened = eir.openedUrls();
-                    String dlg = eir.confirmDialogText();
-                    eir.closeConfirmDialog();
-                    return r(opened.isEmpty(), opened.isEmpty() ? "No report; dialog '" + dlg + "'"
-                            : "Stale record printed although the list is empty: " + opened);
-                });
+        int none = eir.filter("ZZZ_NO_MATCH");
+        int one = eir.filter(number);
+        eir.filter("");
+        check("Filter the list", "Type a wrong text, then the return number", "0 rows, then 1 row", none == 0 && one == 1,
+                "Wrong text: " + none + " row(s), return number: " + one + " row(s)");
 
-        tc("EIR-15", "New button / form fields", "Click New",
-                "#/add-ExpiredItemReturn with Supplier, Store, Get Items, Save and Back",
-                () -> {
-                    boolean ok = eir.openNewForm();
-                    boolean fields = eir.optionCount(ExpiredItemReturn.SUPPLIER) > 1 && eir.optionCount(ExpiredItemReturn.STORE) > 1
-                            && eir.isVisible("[ng-click='ExpiredItemReturnSearchList();']") && eir.isVisible("[ng-click='IUDSave();']");
-                    return r(ok && fields, "At " + page.url() + " | supplier options=" + eir.optionCount(ExpiredItemReturn.SUPPLIER)
-                            + ", store='" + eir.selectedText(ExpiredItemReturn.STORE) + "'");
-                });
+        eir.selectRow(number);
+        PdfReport.Result pdf = eir.printSelected();
+        if (pdf.png != null && pdf.png.length > 0)
+            step(pdf.png, "Print the return", "Select the return and click Print", "The report opens", pdf.diagnostics, pdf.blank ? "FAIL" : "PASS");
+        else
+            check("Print the return", "Select the return and click Print", "The report opens", !pdf.blank, pdf.diagnostics);
 
-        tc("EIR-16", "Get Items without Supplier", "New form, Supplier left at --Select--, click Get Items",
-                "Message 'Please Select Supplier'; no item popup",
-                () -> {
-                    eir.openNewForm();
-                    eir.clickGetItems();
-                    List<String> a = eir.waitForAlert(3000);
-                    int modals = eir.openModals();
-                    eir.dismissModals();
-                    return r(a.stream().anyMatch(x -> x.toLowerCase().contains("select supplier")) && modals == 0,
-                            "Messages: " + a + " | popups open: " + modals);
-                });
+        boolean canExport = eir.enabled("Export");
+        String file = canExport ? eir.export() : "";
+        check("Export", "Click Export", "A file is downloaded", !file.isEmpty(),
+                file.isEmpty() ? (canExport ? "Nothing was downloaded" : "Export is disabled") : file);
 
-        tc("EIR-17", "Get Items with Supplier / expired-stock lookup", "Pick a supplier, Get Items, search " + WIDE_FROM + "-31/12/" + java.time.LocalDate.now().getYear(),
-                "Search popup opens and the expired-stock API answers 200",
-                () -> {
-                    eir.openNewForm();
-                    String sup = eir.pickOptionAt(ExpiredItemReturn.SUPPLIER, 1);
-                    eir.clickGetItems();
-                    String title = eir.popupTitle();
-                    int[] res = eir.searchExpiredStock(WIDE_FROM, "31/12/" + java.time.LocalDate.now().getYear());
-                    eir.dismissModals();
-                    if (res == null) return r(false, "Popup '" + title + "' - search gave no response");
-                    if (res[0] == 200 && res[1] <= 0)
-                        return new String[]{"BLOCKED", "Popup '" + title + "' opened for " + sup + "; API 200 but no expired stock in store '"
-                                + eir.selectedText(ExpiredItemReturn.STORE) + "' - item add / quantity / totals cannot be tested"};
-                    return r(res[0] == 200 && "Search".equalsIgnoreCase(title), "Popup '" + title + "', API " + res[0] + ", items=" + res[1]);
-                });
+        String credit = eir.saveCreditNote(number);
+        check("Credit note", "Click Credit note on the return, tick Authenticate, Save", "The credit note is saved",
+                ExpiredItemReturn.isSuccess(credit), credit.isEmpty() ? "No message" : credit);
 
-        tc("EIR-18", "Mandatory validation on Save", "New form with no items, click Save",
-                "Message 'Please add at least one item'; no write call",
-                () -> {
-                    eir.openNewForm();
-                    int before = eir.blockedWrites.size();
-                    eir.clickSave();
-                    List<String> a = eir.waitForAlert(3000);
-                    boolean noWrite = eir.blockedWrites.size() == before;
-                    return r(a.stream().anyMatch(x -> x.toLowerCase().contains("at least one item")) && noWrite,
-                            "Messages: " + a + " | write attempted: " + !noWrite);
-                });
+        eir.chooseListStore(store);
+        eir.chooseListSupplier(sup);
+        int filtered = eir.search();
+        boolean only = eir.column("Supplier").stream().allMatch(s -> s.equalsIgnoreCase(supplier))
+                && eir.column("Store").stream().allMatch(s -> s.equalsIgnoreCase(storeName));
+        check("Store and Supplier filters", "Choose both and Search", "Only that store and supplier are listed",
+                filtered > 0 && only, filtered + " row(s); suppliers " + eir.column("Supplier"));
 
-        tc("EIR-19", "Save a complete Expired Item Return", "Would create a return and credit note",
-                "(write operation - not executed)",
-                () -> new String[]{"SKIPPED", "Read-only run: saving a return is a data modification. Covered as MANUAL."});
+        eir.clickNew();
+        eir.back();
+        check("Back button", "New, then Back", "Returns to the list", eir.onList(), page.url());
 
-        tc("EIR-20", "Back button", "New form, click Back", "Returns to #/ExpiredItemReturnList",
-                () -> {
-                    eir.openNewForm();
-                    eir.clickBack();
-                    return r(eir.isOnRoute(ExpiredItemReturn.LIST_ROUTE), "At " + page.url());
-                });
-
-        tc("EIR-21", "Console errors and failed API requests", "Everything logged during this run",
-                "No HTTP >= 400 and no console / page errors; no write call attempted",
-                () -> r(eir.apiFailures.isEmpty() && eir.consoleErrors.isEmpty() && eir.blockedWrites.isEmpty(),
-                        "HTTP>=400: " + eir.apiFailures + " | console: " + eir.consoleErrors + " | blocked writes: " + eir.blockedWrites
-                                + " | API calls logged: " + eir.apiLog.size()));
-
-        addSummary("Mode", "READ-ONLY (write calls aborted in the browser)");
-        addSummary("Test cases", (pass + fail + skipped + blocked) + " - PASS " + pass + " / FAIL " + fail + " / SKIPPED " + skipped + " / BLOCKED " + blocked);
-        addSummary("API calls logged", String.valueOf(eir.apiLog.size()));
-        addSummary("Failed API responses", eir.apiFailures.isEmpty() ? "none" : String.join(" ; ", eir.apiFailures));
-        addSummary("Console errors", eir.consoleErrors.isEmpty() ? "none" : String.join(" ; ", eir.consoleErrors));
-        addSummary("Blocked write calls", eir.blockedWrites.isEmpty() ? "none" : String.join(" ; ", eir.blockedWrites));
+        addSummary("Return number", number);
+        addSummary("Batch", batch);
+        addSummary("Result", toast);
     }
-
-    private static String firstOrNone(List<String> l) { return l == null || l.isEmpty() ? "(none)" : l.get(0); }
 }

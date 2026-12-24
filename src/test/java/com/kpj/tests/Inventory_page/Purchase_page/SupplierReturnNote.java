@@ -1,47 +1,15 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
-// The page object is also named SupplierReturnNote — referenced by its fully-qualified name.
+import java.time.LocalDate;
 
 /**
- * Inventory &gt; Purchase &gt; <b>Supplier Return Note</b>.
- *
- * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists).</li>
- *   <li>Open <b>Inventory</b> → <b>Purchase</b> → <b>Supplier Return Note</b>.</li>
- *   <li>Click <b>New</b>.</li>
- *   <li>Click <b>Search Item</b> (opens the "Search" dialog).</li>
- *   <li>In the dialog: enter the <b>From Date</b>/<b>To Date</b>, click <b>Search</b>.</li>
- *   <li>In <b>Search Details</b>, tick a transaction row's checkbox.</li>
- *   <li>Its items populate <b>Item List</b>; tick each item's checkbox.</li>
- *   <li>Click <b>OK</b>.</li>
- *   <li>For each item added to the main form, enter the <b>Return Qty</b> and <b>Net Rate</b>.</li>
- *   <li>Click <b>Save</b> → verify report generation → verify the success toast.</li>
- * </ol>
- *
- * <p>Originally built blind (before this module adopted the practice of live-inspecting first) and later
- * actually run against the live screen — the two-level dialog, tick models, and Save handler all matched
- * what had been guessed; only <b>Net Rate</b> needed adding, confirmed live as
- * {@code ng-model="Itm.netrate"}, a sibling column of Return Qty on the same item row. See {@link
- * com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote} for the full detail, including why the
- * "Search" dialog needed its own selectors rather than reusing the shared "Item Search" picker from
- * {@link com.kpj.pages.Inventory_page.Purchase_page.ItemEnquiry}/{@link
- * com.kpj.pages.Inventory_page.Purchase_page.Quotation}/{@link
- * com.kpj.pages.Inventory_page.Purchase_page.PurchaseRequest}/{@link
- * com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrder} in the same module. {@code describeControls()}
- * is dumped into the report at each stage so anything still fuzzy can be pinned exactly once this has run
- * against the live screen.</p>
- *
- * <p>Pin values with {@code -Dfrom=}, {@code -Dto=}, {@code -DreturnQty=}, {@code -DnetRate=}.</p>
- *
- * <p>&#9888; A successful run CREATES a REAL supplier return note in the target environment.</p>
+ * Inventory &gt; Purchase &gt; Supplier Return Note (Goods Return Note in the new UI): check the form's types, search a GRN,
+ * return one unit, Save, confirm the returnable quantity went down and look for the return in the list.
+ * Creates a REAL return note.
  */
 public class SupplierReturnNote extends DevHisBase {
-
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
     public SupplierReturnNote() { super("Inventory_Purchase_SupplierReturnNote"); }
 
@@ -55,177 +23,270 @@ public class SupplierReturnNote extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Supplier Return Note", "Inventory > Purchase > Supplier Return Note",
-                "&#9888; Creates a REAL supplier return note: New, Search Item, search a transaction "
-                        + "date range, select a transaction and its items, enter Return Qty, Save.");
+        meta("Supplier Return Note", "Inventory > Purchase > Goods Return Note",
+                "&#9888; Creates a REAL supplier return note: New, Search item, pick a GRN from the last 12 months, "
+                        + "return the quantity, Save, then check the list and its Type / Status buttons.");
 
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2020");
-        String to = System.getProperty("to", "31/12/2026");
+        String supplier = System.getProperty("srn.supplier", "Vendor 1");
+        String storeName = System.getProperty("srn.store", "Pharmacy Main Store");
         String returnQty = System.getProperty("returnQty", "1");
-        String netRate = System.getProperty("netRate", "10");
+        LocalDate today = LocalDate.now();
+        LocalDate from = today.minusMonths(12);
+        LocalDate to = today.plusDays(1);           // the server clock can already be on the next day
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote srn =
                 new com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote(page);
 
-        // 1) Navigate
-        boolean rendered = srn.navigateViaMenu(BASE);
-        if (!rendered) addSummary("Inventory menu offered", srn.lastMenu);
-        step(page, "Open Supplier Return Note screen",
-                "Click Inventory -> Purchase -> Supplier Return Note",
-                "The Supplier Return Note screen is shown",
-                rendered ? "Opened " + page.url()
-                           + (srn.lastRoute.isEmpty() ? "" : " (menu route " + srn.lastRoute + ")")
-                         : "Did NOT reach the screen (" + page.url() + ") — see the Inventory menu dump",
+        boolean rendered = srn.navigateViaMenu();
+        step(page, "Open Supplier Return Note screen", "Click Inventory -> Purchase -> Goods Return Note",
+                "The list is shown", rendered ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
                 rendered ? "PASS" : "FAIL");
-        if (!rendered) { addSummary("Result", "FAILED — screen not reached"); return; }
+        if (!rendered) { addSummary("Result", "FAILED - screen not reached"); return; }
 
-        // 2) New
-        String newResult = srn.clickNew();
-        boolean newOk = srn.newClicked();
-        step(page, "Click New", "Click New",
-                "The entry form opens",
-                newOk ? "PASSES: " + newResult : "FAILS: " + newResult,
-                newOk ? "PASS" : "FAIL");
-        if (!newOk) { addSummary("Result", "FAILED — the entry form never opened"); return; }
+        String printMessage = srn.printFromList();
+        step(page, "Print without selecting", "Click Print with no return selected", "A message asks to select a return",
+                printMessage.isEmpty() ? "No message appeared" : printMessage,
+                printMessage.toLowerCase().contains("select") ? "PASS" : "FAIL");
 
-        addSummary("Form controls", srn.describeControls());
+        boolean form = srn.clickNew();
+        step(page, "Click New", "Click New", "The entry form opens", form ? page.url() : "The form did not open",
+                form ? "PASS" : "FAIL");
+        if (!form) { addSummary("Result", "FAILED - the entry form never opened"); return; }
 
-        // 2b) The main form's Store must be chosen BEFORE the items are added: left on "-Select-" the server builds an
-        // empty transaction number and Save fails with a duplicate-key 500 (fintransheader_tranno).
-        String store = srn.selectStore();
-        boolean storeOk = srn.storeSelected();
-        step(page, "Select Store", "Select the Store on the Supplier Return Note form",
-                "A Store is selected", storeOk ? "PASSES: Store = " + store : "FAILS: " + store,
-                storeOk ? "PASS" : "FAIL");
+        srn.click("Consignment");
+        boolean consignment = srn.shows("gre-sup") && srn.shows("gre-store");
+        step(page, "[Type] Consignment", "Click Consignment", "The consignment return form is shown",
+                consignment ? "Supplier, Store and Search item are shown" : "The form is missing", consignment ? "PASS" : "FAIL");
+        srn.click("Direct return");
+        boolean direct = srn.shows("gp-code") && srn.shows("gp-qty");
+        step(page, "[Type] Direct return", "Click Direct return", "Item entry boxes are shown",
+                direct ? "Code, Item name, Batch, Quantity boxes are shown" : "No item entry boxes", direct ? "PASS" : "FAIL");
+        srn.click("GRN");
+        step(page, "[Type] GRN", "Click GRN", "The GRN return form is shown",
+                srn.shows("gp-code") ? "The direct return boxes are still shown" : "The GRN form is shown",
+                srn.shows("gp-code") ? "FAIL" : "PASS");
 
-        // 3) Click Search Item
-        String searchItem = srn.clickSearchItem();
-        boolean dialogOpen = srn.dialogOpen();
-        step(page, "Click Search Item", "Click Search Item",
-                "The Search dialog opens",
-                dialogOpen ? "PASSES: " + searchItem : "FAILS: " + searchItem,
-                dialogOpen ? "PASS" : "FAIL");
-        if (!dialogOpen) { addSummary("Result", "FAILED — the Search dialog never opened"); return; }
+        String sup = srn.chooseSupplier(supplier);
+        step(page, "Select Supplier", "Select the Supplier", "A supplier is selected", sup.isEmpty() ? "Not selected" : sup,
+                sup.isEmpty() ? "FAIL" : "PASS");
+        String store = srn.chooseStore(storeName);
+        step(page, "Select Store", "Select the Store", "A store is selected", store.isEmpty() ? "Not selected" : store,
+                store.isEmpty() ? "FAIL" : "PASS");
+        if (sup.isEmpty() || store.isEmpty()) { addSummary("Result", "FAILED - supplier / store"); return; }
 
-        addSummary("Search dialog controls", srn.describeControls());
+        boolean dialog = srn.openSearchItem();
+        step(page, "Click Search Item", "Click Search item", "The GRN search dialog opens",
+                dialog ? "Dialog opened" : "No dialog", dialog ? "PASS" : "FAIL");
+        if (!dialog) { addSummary("Result", "FAILED - the search dialog never opened"); return; }
 
-        // 4) In the dialog: From Date / To Date, Search
-        String dialogDates = srn.enterDialogDateRange(from, to);
-        boolean dialogDatesOk = srn.dialogDatesEntered(from, to);
-        step(page, "In dialog box - Search: enter From Date and To Date",
-                "Enter the From Date " + from + " and the To Date " + to,
-                "Both dates are entered",
-                dialogDatesOk ? "PASSES: " + dialogDates : "FAILS: " + dialogDates,
-                dialogDatesOk ? "PASS" : "FAIL");
+        String dates = srn.pickSearchDates(from, today);
+        step(page, "In dialog box - Search: pick From Date and To Date", "Pick both dates from the calendar",
+                "Both dates are entered", dates, dates.contains("not picked") ? "FAIL" : "PASS");
 
-        String dialogSearch = srn.clickSearchInDialog();
-        boolean transactionRowsOk = srn.transactionRowsFound();
-        step(page, "Click Search", "Click Search",
-                "Transaction rows appear in Search Details",
-                transactionRowsOk ? "PASSES: " + dialogSearch : "FAILS: " + dialogSearch,
-                transactionRowsOk ? "PASS" : "FAIL");
-        if (!transactionRowsOk) { addSummary("Result", "FAILED — no transaction to select"); return; }
+        int found = srn.searchInDialog();
+        step(page, "Click Search", "Click Search", "Transaction rows appear", found + " transaction(s)",
+                found > 0 ? "PASS" : "FAIL");
+        if (found == 0) { addSummary("Result", "FAILED - no GRN to return from"); return; }
 
-        // 5) Tick a transaction row
-        String transactionTick = srn.tickFirstTransaction();
-        boolean transactionTickOk = srn.transactionTicked();
+        String grn = srn.pickTransaction(15);
         step(page, "In Search Details, tick checkbox for the respective transaction",
-                "Tick the checkbox for the transaction to be chosen",
-                "The transaction is selected and its items populate Item List",
-                transactionTickOk ? "PASSES: " + transactionTick : "FAILS: " + transactionTick,
-                transactionTickOk ? "PASS" : "FAIL");
-        if (!transactionTickOk) { addSummary("Result", "FAILED — no transaction was selected"); return; }
+                "Tick a GRN that still has quantity to return", "Its items fill the Item list",
+                grn.isEmpty() ? "None of the first 15 GRNs has anything left to return" : grn + " - " + srn.lastItem
+                        + " (avl for return " + srn.lastAvailable + ")", grn.isEmpty() ? "FAIL" : "PASS");
+        if (grn.isEmpty()) { addSummary("Result", "FAILED - nothing left to return"); return; }
+        int before = srn.lastAvailable;
+        String item = srn.lastItem;
 
-        addSummary("Dialog controls after ticking the transaction", srn.describeControls());
-        boolean itemListOk = srn.itemListPopulated();
-        step(page, "Verify Item List populates", "Observe Item List after ticking the transaction",
-                "The transaction's items appear in Item List",
-                itemListOk ? "PASSES: " + srn.itemListRowCount() + " item row(s)"
-                           : "FAILS: 0 item rows appeared",
-                itemListOk ? "PASS" : "FAIL");
-        if (!itemListOk) { addSummary("Result", "FAILED — no items to return"); return; }
+        boolean ticked = srn.tickItem();
+        step(page, "In Item List, tick checkbox for the respective item(s)", "Tick the item", "The item is selected",
+                ticked ? item : "The box did not stay ticked", ticked ? "PASS" : "FAIL");
+        srn.closeDialog("OK");
+        int rows = srn.formRows();
+        step(page, "Click OK", "Click OK", "The item is added to the form", rows + " line(s) on the form",
+                rows > 0 ? "PASS" : "FAIL");
+        if (rows == 0) { addSummary("Result", "FAILED - OK added nothing"); return; }
 
-        // 6) Tick each item's checkbox
-        String itemTick = srn.tickAllItemsInList();
-        boolean itemTickOk = srn.itemsTicked();
-        step(page, "In Item List, tick checkbox for the respective item(s)",
-                "Tick the checkbox for each item to be chosen",
-                "The item(s) are selected",
-                itemTickOk ? "PASSES: " + itemTick : "FAILS: " + itemTick,
-                itemTickOk ? "PASS" : "FAIL");
-        if (!itemTickOk) { addSummary("Result", "FAILED — no items were selected"); return; }
+        srn.removeFirstRow();
+        int left = srn.formRows();
+        step(page, "Remove the line", "Click Remove on the line", "The line leaves the form", left + " line(s) left",
+                left == rows - 1 ? "PASS" : "FAIL");
 
-        // 7) Click OK
-        String ok = srn.clickOkInDialog();
-        boolean okOk = srn.okClicked();
-        step(page, "Click OK", "Click OK",
-                "The selected items are added to the main form",
-                okOk ? "PASSES: " + ok : "FAILS: " + ok,
-                okOk ? "PASS" : "FAIL");
-        if (!okOk) { addSummary("Result", "FAILED — OK did not confirm the selection"); return; }
+        // add it again, then check Clear
+        srn.openSearchItem();
+        srn.pickSearchDates(from, today);
+        srn.enterGrnNo(grn);
+        srn.searchInDialog();
+        srn.availableOf(grn);
+        srn.tickItem();
+        srn.closeDialog("OK");
+        srn.clearForm();
+        int afterClear = srn.formRows();
+        step(page, "Clear", "Add the line again and click Clear", "The form is emptied", afterClear + " line(s) left",
+                afterClear == 0 ? "PASS" : "FAIL");
 
-        addSummary("Main form controls after OK", srn.describeControls());
-
-        // 8) For each item, enter Return Qty
-        String returnQtyResult = srn.enterReturnQtyForAllItems(returnQty);
-        boolean returnQtyOk = srn.returnQtyEntered();
-        step(page, "For each item, enter Return Qty", "Enter the Return Qty " + returnQty + " for each item",
-                "Every item's Return Qty is entered",
-                returnQtyOk ? "PASSES: " + returnQtyResult : "FAILS: " + returnQtyResult,
-                returnQtyOk ? "PASS" : "FAIL");
-
-        // 8b) Enter Net Rate
-        String netRateResult = srn.enterNetRateForAllItems(netRate);
-        boolean netRateOk = srn.netRateEntered();
-        step(page, "Enter net rate", "Enter the Net Rate " + netRate + " for each item",
-                "Every item's Net Rate is entered",
-                netRateOk ? "PASSES: " + netRateResult : "FAILS: " + netRateResult,
-                netRateOk ? "PASS" : "FAIL");
-
-        // 9) Click Save
-        int tabsBeforeSave = srn.clickSave();
-        boolean saveClickedOk = srn.saveClicked();
-        step(page, "Click Save", "Click Save",
-                "The Save action fires",
-                saveClickedOk ? "PASSES: " + srn.lastSaveDiagnostics : "FAILS: " + srn.lastSaveDiagnostics,
-                saveClickedOk ? "PASS" : "FAIL");
-        if (!saveClickedOk) { addSummary("Result", "FAILED — the Save button was not found"); return; }
-
-        // 10) Verify success toast message — checked BEFORE report generation, since PdfReport.capture()
-        // can itself take up to 15s watching for the report tab, and a fast-fading toast was confirmed
-        // live on a sibling screen (StoreIndent) to have already faded by the time a toast check ran
-        // after it.
-        String toast = srn.waitForSaveToast();
-        boolean success = com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote.isSuccess(toast);
-        String actual = toast == null || toast.isEmpty()
-                ? "No message appeared — " + srn.lastSaveDiagnostics
-                : (success ? toast : "Save not confirmed — the screen answered: \"" + toast + "\""
-                        + (srn.lastSaveHttp.isEmpty() ? "" : "; the server answered: " + srn.lastSaveHttp));
-        step(page, "Verify success toast message", "Wait for the success toast",
-                "'... saved successfully' toast", actual, success ? "PASS" : "FAIL");
-
-        // 11) Verify report generation
-        com.kpj.pages.PdfReport.Result pdf = com.kpj.pages.PdfReport.capture(page, tabsBeforeSave, 15000);
-        // The report opens in ANOTHER tab: step(page, ...) would photograph the app tab behind it. pdf.png is the PDF's first page, or the
-        // report tab itself when the server answered with an error page.
-        if (pdf.png != null && pdf.png.length > 0) {
-            step(pdf.png, "Verify report generation", "Wait for the report to open",
-                    "A non-blank PDF is generated", pdf.diagnostics, pdf.blank ? "FAIL" : "PASS");
-        } else {
-            step(page, "Verify report generation", "Wait for the report to open",
-                    "A non-blank PDF is generated", pdf.diagnostics, pdf.blank ? "FAIL" : "PASS");
+        if (srn.formRows() == 0) {
+            srn.chooseSupplier(supplier);
+            srn.chooseStore(storeName);
+            srn.openSearchItem();
+            srn.pickSearchDates(from, today);
+            srn.enterGrnNo(grn);
+            srn.searchInDialog();
+            srn.availableOf(grn);
+            srn.tickItem();
+            srn.closeDialog("OK");
         }
 
-        addSummary("Transaction selected", srn.lastTransactionTick);
-        addSummary("Items ticked", srn.lastItemTick);
-        addSummary("Return Qty", srn.lastReturnQty);
-        addSummary("Net Rate", srn.lastNetRate);
-        addSummary("Save toast result", success ? toast : "Not confirmed (\"" + toast + "\")");
-        addSummary("Report result", pdf.diagnostics);
+        String qty = srn.enterReturnQty(returnQty);
+        step(page, "For each item, enter Return Qty", "Enter the Return Qty " + returnQty, "The quantity is entered",
+                qty, qty.equals(returnQty) ? "PASS" : "FAIL");
+        String rate = srn.enterNetRate(System.getProperty("netRate", ""));
+        step(page, "Enter net rate", "Enter the Net Rate", "The net rate is entered", rate, rate.isEmpty() ? "FAIL" : "PASS");
+        String reason = srn.enterReason("Automation test return");
+        step(page, "Enter Reason and Remarks", "Type the reason and remarks", "Both are entered", reason,
+                reason.isEmpty() ? "FAIL" : "PASS");
+
+        String toast = srn.save();
+        boolean success = com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote.isSuccess(toast);
+        step(page, "Click Save", "Click Save", "The return is saved",
+                srn.lastSaveHttp.isEmpty() ? srn.lastDiagnostics : srn.lastSaveHttp,
+                success ? "PASS" : "FAIL");
+        step(page, "Verify success toast message", "Read the message shown after Save", "A success message",
+                toast.isEmpty() ? "No message appeared - " + srn.lastDiagnostics : toast, success ? "PASS" : "FAIL");
+        if (!success) { addSummary("Result", "FAILED - not saved: " + toast); return; }
+
+        // the returnable quantity of the same GRN must have gone down
+        srn.navigateViaMenu();
+        srn.clickNew();
+        srn.chooseSupplier(supplier);
+        srn.chooseStore(storeName);
+        srn.openSearchItem();
+        srn.pickSearchDates(from, today);
+        srn.enterGrnNo(grn);
+        srn.searchInDialog();
+        int after = srn.availableOf(grn);
+        step(page, "Verify the returnable quantity went down", "Search the same GRN again",
+                "Avl for return is " + (before - Integer.parseInt(returnQty)), "Before " + before + ", now " + after,
+                after == before - Integer.parseInt(returnQty) ? "PASS" : "FAIL");
+        srn.closeDialog("Close");
+
+        srn.navigateViaMenu();
+        srn.pickListDates(today, to);
+        boolean listed = false;
+        String foundIn = "";
+        for (String type : new String[]{"GRN", "Direct return", "Consignment"}) {
+            srn.click(type);
+            int n = srn.listSearch();
+            step(page, "[List] Type " + type, "Click " + type + " and Search", "The list answers",
+                    n + " row(s), server answered " + srn.lastSearchStatus, srn.lastSearchStatus == 200 ? "PASS" : "FAIL");
+            for (int i = 0; i < n && !listed; i++)
+                if (srn.listRow(i).contains(store)) { listed = true; foundIn = type + ": " + srn.listRow(i); srn.selectListRow(i); }
+            if (listed) break;
+        }
+        step(page, "Find the saved return in the list", "Search from " + today + " to " + to + " for each type",
+                "The return just saved is listed", listed ? foundIn : "Not listed under GRN, Direct return or Consignment",
+                listed ? "PASS" : "FAIL");
+
+        for (String status : new String[]{"Pending", "Approved", "Cancel", "All"}) {
+            srn.click(status);
+            int n = srn.listSearch();
+            step(page, "[List] Status " + status, "Click " + status + " and Search", "The list answers",
+                    n + " row(s), server answered " + srn.lastSearchStatus, srn.lastSearchStatus == 200 ? "PASS" : "FAIL");
+        }
+        boolean export = srn.enabled("Export");
+        step(page, "[Button] Export", "Look at Export after the search", "Export is available when rows are listed",
+                export ? "Enabled" : "Disabled because the list is empty", export ? "PASS" : "SKIPPED");
+
+        String byStore = srn.filterStore(storeName);
+        String bySupplier = srn.filterSupplier(supplier);
+        String byNumber = srn.filterGrnNo("PGR");
+        int filtered = srn.listSearch();
+        String[][] filters = {{"Store", byStore, "storeId="}, {"Supplier", bySupplier, "supplierId="}, {"GRN no.", byNumber, "grnNo=PGR"}};
+        for (String[] filter : filters) {
+            boolean applied = !filter[1].isEmpty() && srn.lastSearchStatus == 200 && srn.lastSearchUrl.contains(filter[2]);
+            step(page, "[Filter] " + filter[0], "Set " + filter[0] + " and click Search", "The search is sent with this filter",
+                    filter[1] + "; " + filtered + " row(s), server answered " + srn.lastSearchStatus, applied ? "PASS" : "FAIL");
+        }
+
+        boolean opened = srn.clickNew();
+        boolean wentBack = opened && srn.back();
+        step(page, "[Button] Back", "Click New, then Back", "Returns to the list", page.url(), wentBack ? "PASS" : "FAIL");
+
+        consignmentReturn(srn, supplier, storeName, from, today);
+        directReturn(srn, supplier, storeName);
+
+        addSummary("GRN returned from", grn);
+        addSummary("Item", item);
+        addSummary("Return Qty", returnQty);
+        addSummary("Result", toast);
+    }
+
+    private void consignmentReturn(com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote srn, String supplier, String store,
+                                   LocalDate from, LocalDate today) {
+        srn.navigateViaMenu();
+        srn.clickNew();
+        srn.click("Consignment");
+        srn.chooseSupplier(supplier);
+        srn.chooseStore(store);
+        srn.openSearchItem();
+        srn.pickSearchDates(from, today);
+        int found = srn.searchInDialog();
+        String grn = found == 0 ? "" : srn.pickTransaction(15);
+        if (grn.isEmpty()) {
+            step(page, "[Consignment] Select the consignment GRN", "Search item, pick the dates, Search", "A consignment GRN is listed",
+                    found == 0 ? "No consignment GRN for " + supplier : "Nothing is left to return", "SKIPPED");
+            srn.closeOpenDialog();
+            return;
+        }
+        int before = srn.lastAvailable;
+        srn.tickItem();
+        srn.closeDialog("OK");
+        step(page, "[Consignment] Select the consignment GRN", "Search item, tick the GRN and its item, OK", "The item is on the form",
+                grn + " - " + srn.lastItem, srn.formRows() > 0 ? "PASS" : "FAIL");
+        if (srn.formRows() == 0) return;
+        srn.enterReturnQty("1");
+        srn.enterReason("Automation test return");
+        String toast = srn.save();
+        boolean saved = com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote.isSuccess(toast);
+        step(page, "[Consignment] Click Save", "Return Qty 1, reason, Save", "The return is saved",
+                toast.isEmpty() ? srn.lastDiagnostics : toast, saved ? "PASS" : "FAIL");
+        if (!saved) return;
+        srn.navigateViaMenu();
+        srn.clickNew();
+        srn.click("Consignment");
+        srn.chooseSupplier(supplier);
+        srn.chooseStore(store);
+        srn.openSearchItem();
+        srn.pickSearchDates(from, today);
+        srn.searchInDialog();
+        int after = srn.availableOf(grn);
+        step(page, "[Consignment] Verify the returnable quantity went down", "Search the same GRN again",
+                "Avl for return is " + (before - 1), "Before " + before + ", now " + after, after == before - 1 ? "PASS" : "FAIL");
+        srn.closeOpenDialog();
+    }
+
+    private void directReturn(com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote srn, String supplier, String store) {
+        srn.navigateViaMenu();
+        srn.clickNew();
+        srn.click("Direct return");
+        srn.chooseSupplier(supplier);
+        srn.chooseStore(store);
+        String code = System.getProperty("srn.directItem", "PH10000000");
+        String batch = srn.addFromStock(code, "AUTOB");
+        step(page, "[Direct return] Select an item from stock", "Search item, code " + code + ", tick a batch, OK", "The item is on the form",
+                batch.isEmpty() ? "No item was added" : batch, batch.isEmpty() ? "FAIL" : "PASS");
+        if (batch.isEmpty()) { srn.closeOpenDialog(); return; }
+        String available = srn.formCell("Avl qty");
+        String qty = srn.enterReturnQty("1");
+        String message = srn.toasts();
+        step(page, "[Direct return] Enter Return Qty", "Type Return Qty 1", "1 is accepted (Avl qty " + available + ")",
+                "Return Qty " + qty + ", Avl for return " + srn.formCell("Avl for return") + (message.isEmpty() ? "" : "; message: " + message),
+                qty.equals("1") ? "PASS" : "FAIL");
+        srn.enterReason("Automation test return");
+        String toast = srn.save();
+        step(page, "[Direct return] Click Save", "Click Save", "The return is saved", toast.isEmpty() ? srn.lastDiagnostics : toast,
+                com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote.isSuccess(toast) ? "PASS" : "FAIL");
     }
 }

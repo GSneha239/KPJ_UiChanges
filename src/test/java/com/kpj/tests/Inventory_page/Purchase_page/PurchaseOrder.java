@@ -1,7 +1,6 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 
 // The page object is also named PurchaseOrder — referenced by its fully-qualified name.
 
@@ -70,8 +69,8 @@ public class PurchaseOrder extends DevHisBase {
         String plannedDeliveryDate = System.getProperty("plannedDeliveryDate", "31/12/2026");
         String leadTime = System.getProperty("leadTime", "7");
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login",
                 "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrder po =
@@ -252,6 +251,14 @@ public class PurchaseOrder extends DevHisBase {
         step(page, "Click Save & verify success toast", "Click Save; wait for the success toast",
                 "'... saved successfully' toast", actual, success ? "PASS" : "FAIL");
 
+        // 11) Verify PO: without it the order never reaches Purchase Order Approval
+        if (success) {
+            String verify = po.verifyNewOrder(po.lastSupplier);
+            step(page, "Verify PO", "In the list, tick Verify PO on the order just saved and click OK",
+                    "The order's status is Verified", verify, verify.startsWith("verified ") ? "PASS" : "FAIL");
+            addSummary("Verify PO", verify);
+        }
+
         addSummary("Supplier", po.lastSupplier);
         addSummary("Purchase Based On", po.lastPurchaseBasedOn);
         addSummary("Selected item", po.lastPickerTick);
@@ -259,5 +266,32 @@ public class PurchaseOrder extends DevHisBase {
         addSummary("Delivery Place / PR Type", po.lastDeliveryPlace + " / " + po.lastPrType);
         addSummary("Planned Delivery Date / Delivery Lead Time", po.lastPlannedDeliveryDate + " / " + po.lastLeadTime);
         addSummary("Result", success ? toast : "Not confirmed (\"" + toast + "\")");
+        saveFrom(po, "Purchase request");
+        saveFrom(po, "Indent");
+        // every other tab and button of this screen
+        new com.kpj.pages.newui.PurchaseChecks(page, (xShown, xName, xAction, xExpected, xActual, xStatus) ->
+                step(xShown, xName, xAction, xExpected, xActual, xStatus)).purchaseOrder();
+
+    }
+
+    /** Saves an order from a Purchase request / Indent that these scripts made. */
+    private void saveFrom(com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrder po, String source) {
+        String number = po.pickOwnTransaction(source);
+        if (number.isEmpty()) {
+            step(page, "[" + source + "] Save an order", "Choose " + source + ", Search item, Search", "A transaction of these scripts is listed",
+                    po.lastSource, "SKIPPED");
+            return;
+        }
+        step(page, "[" + source + "] Select the transaction", "Choose " + source + ", Search item, tick it and its item, OK",
+                "The item is on the order", po.lastSource, "PASS");
+        String toast = po.saveAndGetToast();
+        boolean saved = com.kpj.pages.Inventory_page.Purchase_page.PurchaseOrder.isSuccess(toast);
+        step(page, "[" + source + "] Click Save", "Click Save and confirm", "The order is saved",
+                toast.isEmpty() ? po.lastSaveDiagnostics : saved ? toast : toast + " - " + po.lastSaveHttp, saved ? "PASS" : "FAIL");
+        if (!saved) return;
+        String row = po.orderFrom(number);
+        step(page, "[" + source + "] The order is listed", "Search in the list", "An order with " + number + " is listed",
+                row.isEmpty() ? "Not listed" : row, row.isEmpty() ? "FAIL" : "PASS");
+        addSummary("Order from " + source, number);
     }
 }

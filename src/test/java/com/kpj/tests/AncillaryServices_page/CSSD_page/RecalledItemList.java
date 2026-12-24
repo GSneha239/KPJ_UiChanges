@@ -1,45 +1,23 @@
 package com.kpj.tests.AncillaryServices_page.CSSD_page;
 
 import com.kpj.core.DevHisBase;
+import com.kpj.pages.AncillaryServices_page.CSSD_page.CssdScreen;
 import com.kpj.pages.LoginPage;
+import com.kpj.pages.Inventory_page.InventoryScreen.Call;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 
-// The page object is also named RecalledItemList — referenced by its fully-qualified name.
-
 /**
- * Ancillary Services &gt; CSSD &gt; <b>Recalled Item List</b>.
- *
- * <ol>
- *   <li>Login (shared {@link LoginPage}).</li>
- *   <li>Open <b>Ancillary Services</b> → <b>CSSD</b> → <b>Recalled Item List</b>.</li>
- *   <li>On the LIST screen: select the date range (1 year) → click <b>Search</b> → verify records are
- *       displayed → click <b>Print</b> → verify a report is generated (a real file download, not a new
- *       tab — see the page object's class javadoc).</li>
- *   <li>Click <b>New</b> → the Recall form opens.</li>
- *   <li>Enter <b>From Date</b> / <b>To Date</b> (1 year) → select a <b>Requesting Store</b> (required for Search
- *       to return anything; several candidates are tried in order, the same store-walk shape used for CSSD
- *       Transfer/Receive Issue Item) → click <b>Search</b> — currently FAILS for every candidate: see the page
- *       object's class javadoc for the confirmed-live server-side defect this runs into (re-confirmed 2026-12-10).</li>
- *   <li>In <b>List of Transfer</b>: click a row (the "Select" column) → verify it populates <b>List of
- *       Transferred Item Details</b>.</li>
- *   <li>In <b>List of Transferred Item Details</b>: tick the row's checkbox to select the item.</li>
- *   <li>Select the required <b>Recall Reason</b>.</li>
- *   <li>Click <b>Recall</b> → verify the success toast → verify the new Recall Number appears as a row
- *       back on the LIST screen's own table (the app navigates there itself after a successful save).</li>
- * </ol>
- *
- * <p>&#9888; A successful run CREATES a real recall transaction in the target environment (a new
- * Recall Number against whichever transfer sorts first in the searched date range).</p>
- *
- * <p><b>Recall Reason is required but wasn't in the original step list</b> — confirmed live that
- * {@code fnSaveRecall()} needs {@code RecalledItem.recallreasonid} set (the field is marked * on screen);
- * "Other" is used here as a safe default. See {@link com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList}'s
- * class javadoc for the confirmed-live data dependency: the Transfer List is not filtered to exclude
- * already-recalled transfers (a repeat run over the same date range may hit one already recalled) — and for
- * the confirmed-live defect that blocks the Transfer List search from returning anything at all right now.</p>
+ * Ancillary Services &gt; CSSD &gt; <b>Recalled Item List</b>: list search and print, then the recall entry form. Selecting a transfer and an item
+ * changes nothing; the Recall button <b>creates a real recall transaction</b> and is clicked only when the write steps are approved
+ * (-Dcssd.allowWrites=true or CSSD_ALLOW_WRITES=true). Otherwise those steps are reported NOT RUN.
  */
 public class RecalledItemList extends DevHisBase {
+
+    private final List<String> attempted = new ArrayList<>();
 
     public RecalledItemList() { super("AncillaryServices_CSSD_RecalledItemList"); }
 
@@ -53,170 +31,123 @@ public class RecalledItemList extends DevHisBase {
 
     @Override
     protected void body() {
+        boolean write = CssdScreen.writesApproved();
         meta("Ancillary Services - CSSD - Recalled Item List", "Ancillary Services > CSSD > Recalled Item List",
-                "List screen: date range, Search, Print. &#9888; Then creates a REAL recall transaction: New, date range, "
-                        + "Search, select transfer + item, Recall Reason, Recall, verify it lists back on the LIST screen.");
+                write ? "List search and Print, then a REAL recall transaction." : "Read-only run: list search, Print and the recall form. The Recall step is NOT RUN.");
+        addSummary("Environment", BASE);
 
-        java.time.format.DateTimeFormatter fmt = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
-        // A true 1-year range (today back to a year ago), not a fixed date - matches "1 year range" literally
-        // and keeps working on every future run.
-        String toDate = System.getProperty("recall.toDate", java.time.LocalDate.now().format(fmt));
-        String fromDate = System.getProperty("recall.fromDate", java.time.LocalDate.now().minusYears(1).format(fmt));
-        String recallReason = System.getProperty("recall.reason", "Other");
+        DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        String toDate = System.getProperty("recall.toDate", LocalDate.now().format(fmt));
+        String fromDate = System.getProperty("recall.fromDate", LocalDate.now().minusYears(1).format(fmt));
+        String reason = System.getProperty("recall.reason", "Other");
 
         new LoginPage(page).login(BASE, USER, PASS);
+        if (!write) CssdScreen.installReadOnlyGuard(ctx, attempted::add);
         step("Login", USER + " login", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
-        com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList ril =
-                new com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList(page);
+        com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList ril = new com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList(page);
 
-        // 1) Navigate
-        boolean onScreen = ril.navigateViaMenu();
-        step(page, "Open Recalled Item List screen", "Click Ancillary Services -> CSSD -> Recalled Item List",
-                "The Recalled Item List screen is shown",
-                onScreen ? "Opened (Recalled Item List screen)" : "Did NOT reach the screen",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
+        String why = ril.open();
+        step(page, "Open Recalled Item List screen", "Click Ancillary Services -> CSSD -> Recalled Item List", "The Recalled Item List screen is shown",
+                why.isEmpty() ? "Opened " + ril.route() : "Did NOT reach the screen: " + why, why.isEmpty() ? "PASS" : "FAIL");
+        if (!why.isEmpty()) return;
 
-        ril.describeControls();   // diagnostics only
+        dates(ril, fromDate, toDate, "Select the date range (1 year)");
 
-        // 2) LIST screen: date range (1 year) -> Search -> verify records displayed
-        String listFromSet = ril.setFromDate(fromDate);
-        String listToSet = ril.setToDate(toDate);
-        boolean listDatesOk = fromDate.equals(listFromSet) && toDate.equals(listToSet);
-        step(page, "Select the date range (1 year)", "From Date = " + fromDate + ", To Date = " + toDate,
-                "Both date fields hold the entered values",
-                "From Date = " + listFromSet + ", To Date = " + listToSet,
-                listDatesOk ? "PASS" : "FAIL");
+        Call list = ril.searchList();
+        int rows = ril.gridRows().size();
+        step(page, "Click Search (list screen)", "Click Search", "Records are displayed in the table",
+                list + "; " + (rows > 0 ? rows + " row(s) displayed" : "no rows for " + fromDate + " - " + toDate),
+                rows > 0 ? "PASS" : list.status == 200 ? "BLOCKED" : "FAIL");
 
-        int listRowCount = ril.clickListSearch();
-        step(page, "Click Search (list screen)", "Click Search (fnFetchRecalledItemGrid)",
-                "Records are displayed in the table",
-                listRowCount > 0 ? listRowCount + " row(s) displayed in the table" : "No rows displayed for " + fromDate + " - " + toDate,
-                listRowCount > 0 ? "PASS" : "FAIL");
+        String picked = ril.selectFirstListRow();
+        step(page, "Select a record from the table", "Select the first row of the list", "A row is selected",
+                picked.isEmpty() ? "No record to select" : "Selected: " + picked, picked.isEmpty() ? "BLOCKED" : "PASS");
 
-        // 3) Select a record from the table (list screen) before Print
-        String listRowPicked = ril.selectFirstListRow();
-        boolean listRowOk = !listRowPicked.isEmpty() && !listRowPicked.startsWith("NO_");
-        step(page, "Select a record from the table", "Tick the first row's checkbox in the list screen's table",
-                "A row is selected",
-                listRowOk ? "Selected: " + listRowPicked : "FAILED — " + listRowPicked,
-                listRowOk ? "PASS" : "FAIL");
-
-        // 4) Print -> a real file download (NOT a new tab - confirmed live, see page object class javadoc)
-        java.nio.file.Path downloadDir = reportDir.getParent() != null
-                ? reportDir.getParent().resolve("downloads").resolve("RecalledItemList") : java.nio.file.Paths.get("downloads", "RecalledItemList");
-        com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList.PrintResult printed = ril.printList(downloadDir, 30000);
-        boolean printOk = printed.downloaded && printed.problem.isEmpty() && printed.bytes > 1000;
-        String printActual = printed.downloaded
-                ? "\"" + printed.fileName + "\", " + printed.bytes + " bytes" + (printed.problem.isEmpty() ? "" : " — " + printed.problem) + ". Saved to " + printed.savedTo
-                : printed.problem;
-        if (printed.png != null && printed.png.length > 0) {
-            step(printed.png, "Click Print", "Click Print (fnPrintRecalledItem) — builds the PDF client-side and downloads it",
-                    "A report PDF is generated/downloaded", printActual, printOk ? "PASS" : "FAIL");
+        if (rows > 0) {
+            com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList.PrintResult printed = ril.printList(
+                    reportDir.getParent() == null ? java.nio.file.Paths.get("downloads", "RecalledItemList")
+                            : reportDir.getParent().resolve("downloads").resolve("RecalledItemList"), 30000);
+            boolean ok = printed.downloaded && printed.bytes > 1000;
+            step(page, "Click Print", "Click Print", "A report PDF is generated/downloaded",
+                    printed.downloaded ? "\"" + printed.fileName + "\", " + printed.bytes + " bytes, saved to " + printed.savedTo : printed.problem, ok ? "PASS" : "FAIL");
         } else {
-            step(page, "Click Print", "Click Print (fnPrintRecalledItem) — builds the PDF client-side and downloads it",
-                    "A report PDF is generated/downloaded", printActual, printOk ? "PASS" : "FAIL");
+            step(page, "Click Print", "Click Print", "A report PDF is generated/downloaded", "No record to print", "BLOCKED");
         }
 
-        // 5) New
-        boolean formOpen = ril.clickNew();
-        step(page, "Click New", "Click New (fnAddRecalledItem)",
-                "The Recall form opens (From Date / To Date / Search visible)",
-                formOpen ? "Form opened" : "Form did NOT open",
-                formOpen ? "PASS" : "FAIL");
-        if (!formOpen) {
-            addSummary("App's New handler (fnAddRecalledItem)", ril.addHandlerSource);
-            addSummary("Landed on", page.url());
-            addSummary("Result", "FAILED — Recall form not reached");
+        boolean form = ril.openForm();
+        step(page, "Click New", "Click Add Recalled Item", "The Recall form opens (From Date / To Date / Search visible)",
+                form ? "Form opened" : "Form did NOT open: " + page.url(), form ? "PASS" : "FAIL");
+        if (!form) return;
+
+        dates(ril, fromDate, toDate, "Enter From Date and To Date");
+
+        String store = "";
+        List<String> transfers = new ArrayList<>(), tried = new ArrayList<>();
+        Call found = null;
+        for (String s : List.of("Pharmacy Main Store", "Pharmacy (Central)")) {
+            if (ril.chooseRequestingStore(s).isEmpty()) { tried.add(s + " (not offered)"); continue; }
+            found = ril.searchTransfers();
+            transfers = ril.rows("List of Transfer\\b");
+            tried.add(s + " (" + transfers.size() + " transfer(s), " + found + ")");
+            if (!transfers.isEmpty()) { store = s; break; }
+        }
+        boolean searchAnswered = found != null && found.status == 200;
+        step(page, "Select Requesting Store", "Select a Requesting Store (Pharmacy Main Store, then Pharmacy (Central))",
+                "A Requesting Store with at least one eligible transfer is found", tried.toString(),
+                !store.isEmpty() ? "PASS" : searchAnswered ? "BLOCKED" : "FAIL");
+        step(page, "Click Search", "Click Search with the Requesting Store chosen", "The Transfer List shows matching transfer(s) in the date range",
+                !store.isEmpty() ? transfers.size() + " transfer(s): " + transfers.subList(0, Math.min(3, transfers.size()))
+                        : "No transfer listed for " + fromDate + " - " + toDate + " (an earlier build had a known defect where this search always returned none)",
+                !store.isEmpty() ? "PASS" : searchAnswered ? "BLOCKED" : "FAIL");
+        if (store.isEmpty()) {
+            notRun("Transfer List - select the transfer", "Click the first Transfer List row", "The item populates in Item List", "no transfer to select");
+            notRun("Item List - tick checkbox", "Tick the first item", "The item is marked selected", "no item");
+            notRun("Select Recall Reason", "Recall Reason = " + reason, "Recall Reason is set", "no item selected");
+            recallSteps("no item selected", write, null);
             return;
         }
 
-        // 6) From Date / To Date
-        String fromSet = ril.setFromDate(fromDate);
-        String toSet = ril.setToDate(toDate);
-        boolean datesOk = fromDate.equals(fromSet) && toDate.equals(toSet);
-        step(page, "Enter From Date and To Date", "From Date = " + fromDate + ", To Date = " + toDate,
-                "Both date fields hold the entered values",
-                "From Date = " + fromSet + ", To Date = " + toSet,
-                datesOk ? "PASS" : "FAIL");
+        ril.selectFirstTransfer();
+        List<String> items = ril.rows("List of Transferred Item");
+        step(page, "Transfer List - select the transfer", "Click the first Transfer List row", "The item populates in Item List",
+                items.isEmpty() ? "Item List stayed empty" : "Item List shows " + items, items.isEmpty() ? "FAIL" : "PASS");
+        if (items.isEmpty()) { recallSteps("no item to recall", write, null); return; }
 
-        // 7a) Requesting Store (required for Search to return anything at all - see page object javadoc).
-        // Pharmacy Main Store / Pharmacy (Central) are tried in order, the same "skip the exhausted one" shape
-        // used for CSSD Transfer/Receive Issue Item's own store walks, since a store's eligible-transfer count
-        // depletes as recalls consume it.
-        List<String> storeCandidates = List.of("Pharmacy Main Store", "Pharmacy (Central)");
-        String storePicked = ril.pickRequestingStoreWithTransfers(storeCandidates);
-        boolean storeOk = !storePicked.isEmpty();
-        step(page, "Select Requesting Store", "Select a Requesting Store (tried in order: " + storeCandidates + ")",
-                "A Requesting Store with at least one eligible transfer is found",
-                storeOk ? "Requesting Store \"" + storePicked + "\" selected (" + ril.lastTriedStores + ")"
-                        : "Problem — none of " + ril.lastTriedStores + " had any transfer in " + fromDate + " - " + toDate,
-                storeOk ? "PASS" : "FAIL");
+        String item = ril.tickFirstItem();
+        step(page, "Item List - tick checkbox", "Tick the checkbox on the first item", "The item is marked selected", item.isEmpty() ? "no row to tick" : "Ticked: " + item,
+                item.isEmpty() ? "FAIL" : "PASS");
+        String chosen = ril.chooseReason(reason);
+        step(page, "Select Recall Reason", "Recall Reason = " + reason, "Recall Reason is set to the requested value", "Recall Reason = " + chosen,
+                reason.equalsIgnoreCase(chosen) ? "PASS" : "FAIL");
+        recallSteps("write steps are not approved", write, ril);
+        if (!attempted.isEmpty()) addSummary("Write calls aborted by the read-only guard", String.join(", ", attempted));
+    }
 
-        // 7b) Search (re-reads the current state left by the store walk above)
-        int rowCount = ril.clickSearch();
-        List<String> transferRows = ril.transferListRows();
-        step(page, "Click Search", "Click Search (fnFetchHeaderList), Issuing Store = CSSD, Requesting Store = " + (storeOk ? storePicked : "(none worked)"),
-                "The Transfer List shows matching transfer(s) in the date range",
-                rowCount > 0 ? rowCount + " transfer(s) found: " + transferRows
-                        : (storeOk ? "Search ran, but no transfer was issued from CSSD in " + fromDate + " - " + toDate
-                                   : "FAILS because the add form's Search returns 0 for EVERY Requesting Store tried (" + ril.lastTriedStores + "), regardless of date range — "
-                                           + "a genuine server-side defect confirmed live 2026-12-09 and re-confirmed 2026-12-10 (not a script issue; see memory recalled_item_requesting_store_filter_defect)"),
-                rowCount > 0 ? "PASS" : "FAIL");
-        if (rowCount == 0) { addSummary("Result", "FAILED — no transfer available to select (From " + fromDate + " To " + toDate + ", stores tried: " + ril.lastTriedStores + ")"); return; }
+    private void dates(com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList ril, String from, String to, String name) {
+        String[] held = ril.dates(from, to);
+        step(page, name, "From Date = " + from + ", To Date = " + to, "Both date fields hold the entered values",
+                "From Date = " + held[0] + ", To Date = " + held[1], from.equals(held[0]) && to.equals(held[1]) ? "PASS" : "FAIL");
+    }
 
-        // 8) Transfer List -> select row -> verify Item List populates
-        String transferRow = ril.selectFirstTransferRow();
-        List<String> itemRows = ril.itemListRows();
-        boolean itemListOk = !itemRows.isEmpty();
-        step(page, "Transfer List · select item (click the row in the Select column)", "Click the first Transfer List row",
-                "The item populates in Item List",
-                itemListOk
-                        ? "PASSES because Item List shows: " + itemRows
-                        : "FAILS — selected transfer \"" + transferRow + "\" but Item List stayed empty",
-                itemListOk ? "PASS" : "FAIL");
-        if (!itemListOk) { addSummary("Selected transfer", transferRow); addSummary("Result", "FAILED — Item List did not populate"); return; }
+    private void notRun(String name, String desc, String expected, String why) { step(name, desc, expected, "NOT RUN - " + why, "NOT RUN"); }
 
-        // 9) Item List -> tick checkbox
-        String itemRow = ril.tickFirstItemRow();
-        step(page, "Item List · tick checkbox to select the item", "Tick the checkbox on the first Item List row",
-                "The item is marked selected; Recall Reason/Remarks become enabled",
-                itemRow.isEmpty() ? "FAILS — no row to tick" : "Ticked: " + itemRow,
-                itemRow.isEmpty() ? "FAIL" : "PASS");
-        if (itemRow.isEmpty()) { addSummary("Result", "FAILED — no Item List row to tick"); return; }
-
-        // 10) Recall Reason (required)
-        String reasonPicked = ril.selectRecallReason(recallReason);
-        boolean reasonOk = recallReason.equalsIgnoreCase(reasonPicked);
-        step(page, "Select Recall Reason", "Recall Reason = " + recallReason + " (required field, not in the original step list)",
-                "Recall Reason is set to the requested value",
-                "Recall Reason = " + reasonPicked,
-                reasonOk ? "PASS" : "FAIL");
-
-        // 11) Recall -> success toast
-        String toast = ril.clickRecallAndGetToast();
-        String tl = toast == null ? "" : toast.toLowerCase();
-        boolean saveOk = tl.contains("success") || tl.contains("saved");
-        String actual = toast == null || toast.isEmpty() ? "No toast appeared"
-                : (saveOk ? toast : "Recall not confirmed — server returned: \"" + toast + "\"");
-        step(page, "Click Recall & verify success toast", "Click Recall (fnSaveRecall)",
-                "'Recall saved successfully. Recall Number: ...' toast", actual, saveOk ? "PASS" : "FAIL");
-
-        // 12) Verify the new Recall Number appears as a row back on the LIST screen's own table - the app
-        // navigates there itself after a successful save (fnSaveRecall -> $location.url('/RecalledItemList')).
-        if (saveOk) {
-            String gridCheck = ril.verifyInGrid(ril.lastRecallNumber);
-            boolean gridOk = gridCheck.startsWith("FOUND");
-            step(page, "Verify records displayed in the table", "Filter the list screen's Recall Number column by " + ril.lastRecallNumber,
-                    "A row with the new Recall Number appears in the table",
-                    gridCheck, gridOk ? "PASS" : "FAIL");
+    /** The two steps that create data. {@code ril} is null when the form never reached a recallable state. */
+    private void recallSteps(String why, boolean write, com.kpj.pages.AncillaryServices_page.CSSD_page.RecalledItemList ril) {
+        addSummary("Write steps (Recall)", write && ril != null ? "RUN (approved)" : "NOT RUN");
+        if (!write || ril == null) {
+            notRun("Click Recall", "Click Recall", "A success message is shown", write ? why : "creates a real record; " + why);
+            notRun("Recall Number listed", "Read the list after saving", "The new Recall Number appears on the list", "Recall was not clicked");
+            return;
         }
-
-        addSummary("Transfer selected", transferRow);
-        addSummary("Item", itemRow);
-        addSummary("Recall Reason", reasonPicked);
-        addSummary("Recall Number", ril.lastRecallNumber.isEmpty() ? "(not parsed)" : ril.lastRecallNumber);
-        addSummary("Result", saveOk ? toast : "Not confirmed (\"" + toast + "\")");
+        String message = ril.recall();
+        boolean ok = message.toLowerCase().contains("success") || message.toLowerCase().contains("saved");
+        step(page, "Click Recall", "Click Recall", "A success message is shown", message.isEmpty() ? "no message" : message, ok ? "PASS" : "FAIL");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("[A-Z]{2,}[-A-Z0-9]*\\d{4,}").matcher(message);
+        String number = m.find() ? m.group() : "";
+        boolean listed = !number.isEmpty() && ril.onList() && ril.searchList().status == 200
+                && ril.gridRows().stream().anyMatch(r -> r.containsValue(number));
+        step(page, "Recall Number listed", "Read the list after saving", "The new Recall Number appears on the list",
+                number.isEmpty() ? "the message named no Recall Number" : number + (listed ? " is listed" : " is NOT listed"), listed ? "PASS" : "FAIL");
     }
 }

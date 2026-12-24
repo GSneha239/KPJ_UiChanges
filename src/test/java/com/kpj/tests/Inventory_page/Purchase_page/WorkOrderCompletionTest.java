@@ -1,30 +1,24 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
 import com.kpj.pages.Inventory_page.Purchase_page.WorkOrderCompletion;
+import com.kpj.pages.PdfReport;
+import com.kpj.pages.newui.PurchaseUi;
 
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
-import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
-
 /**
- * Inventory &gt; Purchase &gt; <b>Work Order Completion</b> — READ-ONLY automated checks (WOC-01 … WOC-17).
- *
- * <p>Built from the manual execution of 13/11/2026 (Work_Order_Completion_Manual_Report.html). No work order is
- * created or completed: write calls are aborted in the browser and "complete a work order" is SKIPPED. Cases that
- * need data the environment does not have (completion records, open work orders) report BLOCKED. Known defects
- * (Save crashes with ReferenceError IschkGrdValidation, Invoice No.* not validated) are expected to FAIL.</p>
+ * Inventory &gt; Purchase &gt; Work Order Completion: saves its own work order, completes it (Store, Supplier, Work order,
+ * Invoice no., Invoice date, Save), then finds the completion, opens its line and prints it. Creates REAL records.
  *
  * <pre>
- *   mvn test "-Dtest=com.kpj.tests.Inventory_page.Purchase_page.WorkOrderCompletionTest" -Ddevhis.postrun=off
+ *   mvn test "-Dtest=com.kpj.tests.Inventory_page.Purchase_page.WorkOrderCompletionTest" "-Ddevhis.postrun=off"
  *   report: test-output/reports/Inventory_Purchase_WorkOrderCompletion.html
  * </pre>
  */
 public class WorkOrderCompletionTest extends DevHisBase {
-
-    private static final String WIDE_FROM = "01/01/2020";
-    private int pass, fail, skipped, blocked;
 
     public WorkOrderCompletionTest() { super("Inventory_Purchase_WorkOrderCompletion"); }
 
@@ -36,219 +30,207 @@ public class WorkOrderCompletionTest extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    private interface Check { String[] run() throws Exception; }
-
-    private void tc(String id, String name, String desc, String expected, Check c) {
-        String status, actual;
-        try {
-            String[] r = c.run();
-            status = r[0];
-            actual = r[1];
-        } catch (Throwable e) {
-            status = "FAIL";
-            actual = "Exception: " + String.valueOf(e.getMessage()).split("\\R")[0];
-        }
-        step(page, id + " " + name, desc, expected, actual, status);
-        switch (status) {
-            case "PASS": pass++; break;
-            case "SKIPPED": skipped++; break;
-            case "BLOCKED": blocked++; break;
-            default: fail++;
-        }
+    private void check(String name, String action, String expected, boolean ok, String actual) {
+        step(page, name, action, expected, actual, ok ? "PASS" : "FAIL");
     }
 
-    private static String[] r(boolean ok, String actual) { return new String[]{ok ? "PASS" : "FAIL", actual}; }
+    private static boolean asksFor(String message, String word) {
+        return message.toLowerCase().contains(word) && !message.toLowerCase().contains("success");
+    }
+
+    private static String shown(String message) { return message.isEmpty() ? "No message" : message; }
 
     @Override
     protected void body() {
-        meta("Inventory - Purchase - Work Order Completion (read-only)",
-                "Inventory > Purchase > Work Order Completion",
-                "Read-only checks derived from the 13/11/2026 manual execution. Write calls are blocked in the browser; "
-                        + "completing a work order is SKIPPED. Missing test data is reported BLOCKED.");
+        meta("Inventory - Purchase - Work Order Completion", "Inventory > Purchase > Work Order Completion",
+                "&#9888; Creates a REAL work order and completes it with a supplier invoice.");
 
-        WorkOrderCompletion woc = new WorkOrderCompletion(page);
-        woc.installGuards();
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login (existing LoginPage)", "Authenticated", "Logged in at " + page.url(), "PASS");
+        String storeName = System.getProperty("woc.store", "Pharmacy Main Store");
+        String supplierName = System.getProperty("woc.supplier", "Orthomed");
+        String code = System.getProperty("woc.code", "PH10000000");
+        String item = System.getProperty("woc.item", "Panadol");
+        LocalDate today = LocalDate.now();
+        LocalDate tomorrow = today.plusDays(1);     // the server clock can already be on the next day
+        String invoiceNo = "9" + String.valueOf(System.currentTimeMillis()).substring(5, 12);   // the app takes digits only
 
-        tc("WOC-01", "Page navigation", "Inventory > Purchase > Work Order Completion (sidebar)",
-                "List screen #/WorkOrderCompletionList opens",
-                () -> { boolean ok = woc.openList(); return r(ok, ok ? "Opened " + page.url() : "Screen did not open; at " + page.url()); });
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated", "Logged in", "PASS");
 
-        tc("WOC-02", "Page title / header", "Read the header", "Header contains 'WORK ORDER COMPLETION'",
-                () -> {
-                    woc.openList();
-                    assertThat(page.locator(".page_title").first()).containsText("WORK ORDER COMPLETION",
-                            new com.microsoft.playwright.assertions.LocatorAssertions.ContainsTextOptions().setIgnoreCase(true).setTimeout(15000));
-                    return r(true, "Header: " + woc.headerText());
-                });
+        String order = createWorkOrder(storeName, supplierName, code, item, today, tomorrow);
+        check("Create a work order to complete", "Work Order -> New -> " + item + " x 2 @ 5 -> Save",
+                "A new work order is listed", !order.isEmpty(), order.isEmpty() ? "No new work order - " + createProblem : order);
+        if (order.isEmpty()) { addSummary("Result", "FAILED - there is no work order to complete"); return; }
 
-        tc("WOC-03", "Fields and dropdowns", "From/To Date, Store, Supplier on the list",
-                "Dates default to today; Store defaults; Store and Supplier lists populated",
-                () -> {
-                    woc.openList();
-                    String from = woc.inputValue(WorkOrderCompletion.FROM), to = woc.inputValue(WorkOrderCompletion.TO);
-                    int st = woc.optionCount(WorkOrderCompletion.STORE), su = woc.optionCount(WorkOrderCompletion.SUPPLIER);
-                    boolean ok = from != null && to != null && st > 1 && su > 1 && !woc.selectedText(WorkOrderCompletion.STORE).isEmpty();
-                    return r(ok, "From=" + from + " To=" + to + " | Store='" + woc.selectedText(WorkOrderCompletion.STORE) + "' (" + st + ") | Supplier options=" + su);
-                });
+        WorkOrderCompletion w = new WorkOrderCompletion(page);
+        boolean open = w.navigateViaMenu();
+        check("Open Work Order Completion", "Click Inventory -> Purchase -> Work Order Completion", "The list opens", open, page.url());
+        if (!open) { addSummary("Result", "FAILED - the screen was not reached"); return; }
 
-        tc("WOC-04", "Table / grid columns", "Inspect the list and details tables",
-                "List: WOC No, Invoice Date, Invoice No., Remark; details include Item Code, WO Quantity, Net Amount",
-                () -> {
-                    woc.openList();
-                    List<String> list = woc.tableHeaders(0), det = woc.tableHeaders(1);
-                    boolean ok = list.contains("WOC No") && list.contains("Invoice No.") && det.contains("Item Code") && det.contains("Net Amount");
-                    return r(ok, "List " + list + " | Details " + det);
-                });
+        String noSelection = w.printExpectingRefusal();
+        check("Print without a selection", "Click Print with no completion selected", "A message asks to select a WOC",
+                asksFor(noSelection, "select"), shown(noSelection));
 
-        tc("WOC-05", "Search with default dates", "Click Search", "API 200",
-                () -> {
-                    woc.openList();
-                    int s = woc.search();
-                    return r(s == 200, "API " + s + ", records=" + woc.lastRecordCount() + ", request " + woc.lastRequestBody);
-                });
+        boolean form = w.clickNew();
+        check("Click New", "Click New", "The New work order completion form opens", form, page.url());
+        if (!form) { addSummary("Result", "FAILED - the form did not open"); return; }
 
-        tc("WOC-06", "Data availability for a wide date range", "Search " + WIDE_FROM + " to today (default store)",
-                "API 200 and completed work orders are listed",
-                () -> {
-                    woc.openList();
-                    woc.setDates(WIDE_FROM, WorkOrderCompletion.today());
-                    int s = woc.search();
-                    int n = woc.lastRecordCount();
-                    if (s == 200 && n == 0) return new String[]{"BLOCKED", "API 200, no Work Order Completion records exist for store '"
-                            + woc.selectedText(WorkOrderCompletion.STORE) + "' since " + WIDE_FROM + " - no data"};
-                    return r(s == 200 && n > 0, "API " + s + ", records=" + n + ", table rows=" + woc.tableRows(0));
-                });
+        String noStore = w.saveExpectingRefusal();
+        check("Save without a Store", "Click Save on the empty form", "A message asks for the Store", asksFor(noStore, "store"), shown(noStore));
+        String store = w.chooseStore(storeName);
+        check("Select store", "Select the Store", "A store is selected", !store.isEmpty(), store);
+        String noSupplier = w.saveExpectingRefusal();
+        check("Save without a Supplier", "Click Save", "A message asks for the Supplier", asksFor(noSupplier, "supplier"), shown(noSupplier));
+        String supplier = w.chooseSupplier(supplierName);
+        check("Select supplier", "Select the Supplier", "A supplier is selected", !supplier.isEmpty(), supplier);
+        String noOrder = w.saveExpectingRefusal();
+        check("Save without a Work order", "Click Save", "A message says what is missing and nothing is saved",
+                asksFor(noOrder, "please") && !w.onList(), shown(noOrder));
 
-        tc("WOC-07", "Supplier filter", "Pick a supplier, Search", "SupplierID is sent with the search",
-                () -> {
-                    woc.openList();
-                    woc.setDates(WIDE_FROM, WorkOrderCompletion.today());
-                    String sup = woc.pickOptionAt(WorkOrderCompletion.SUPPLIER, 1);
-                    String id = woc.selectedModelValue(WorkOrderCompletion.SUPPLIER);
-                    int s = woc.search();
-                    woc.pickOptionAt(WorkOrderCompletion.SUPPLIER, 0);
-                    return r(s == 200 && woc.lastRequestBody.contains("\"SupplierID\":" + id),
-                            "Supplier '" + sup + "' (id " + id + "); request " + woc.lastRequestBody + "; records=" + woc.lastRecordCount());
-                });
+        String picked = w.chooseWorkOrder(order);
+        String line = w.lineText();
+        check("Select the Work order", "Select " + order, "Its item, quantity 2, price 5 and amount 10 are listed",
+                !picked.isEmpty() && line.contains(code) && line.contains(" 2 ") && line.contains(" 5 ") && line.contains(" 10"),
+                picked.isEmpty() ? order + " is not offered in the dropdown" : line.isEmpty() ? "No item line" : line);
+        if (picked.isEmpty() || line.isEmpty()) { addSummary("Result", "FAILED - the work order could not be selected"); return; }
 
-        tc("WOC-08", "Date filter validation", "From Date later than To Date, Search",
-                "Invalid range is not searched as entered (message or corrected range)",
-                () -> {
-                    woc.openList();
-                    woc.clearCaptured();
-                    woc.setDates(WorkOrderCompletion.today(), "01/01/2020");
-                    woc.search();
-                    List<String> a = woc.alerts();
-                    boolean prevented = !woc.lastRequestBody.contains("\"ToDate\":\"01/01/2020\"");
-                    return r(prevented, "Messages: " + (a.isEmpty() ? "(none)" : a) + " | request " + woc.lastRequestBody
-                            + (a.isEmpty() ? " | NOTE: no message shown; To Date was changed silently" : ""));
-                });
+        w.deleteLine();
+        check("Delete the line", "Click Delete on the line", "The line leaves the form", w.lines() == 0, w.lines() + " line(s) left");
+        boolean back = w.back();
+        check("[Button] Back", "Click Back without saving", "Returns to the list", back, page.url());
+        if (!back) w.navigateViaMenu();
 
-        tc("WOC-09", "Empty-state behaviour", "Search a range with no completions (01/01/2000-02/01/2000)",
-                "Both tables are empty",
-                () -> {
-                    woc.openList();
-                    woc.setDates("01/01/2000", "02/01/2000");
-                    int s = woc.search();
-                    return r(s == 200 && woc.tableRows(0) <= 0 && woc.tableRows(1) <= 0,
-                            "API " + s + ", list rows=" + woc.tableRows(0) + ", detail rows=" + woc.tableRows(1));
-                });
+        if (!fillForm(w, storeName, supplierName, order)) {
+            check("Open the form again", "New -> " + store + ", " + supplier + ", " + order, "The item is listed", false, "No item line");
+            addSummary("Result", "FAILED - the form could not be filled again");
+            return;
+        }
+        String invoice = w.enterInvoiceNo(invoiceNo);
+        check("Enter Invoice no.", "Type " + invoiceNo, "The number is entered", invoice.equals(invoiceNo), invoice);
+        String orderDate = w.pickWorkOrderDate(today);
+        check("Pick the Work order date", "Pick today from the calendar", "The date is entered", orderDate.matches("\\d{2}/\\d{2}/\\d{4}"), orderDate);
+        String invoiceDate = w.pickInvoiceDate(today);
+        check("Pick the Invoice date", "Pick today from the calendar", "The date is entered", invoiceDate.matches("\\d{2}/\\d{2}/\\d{4}"), invoiceDate);
+        String remark = w.enterRemark("Automation test");
+        check("Enter Remark", "Type a remark", "The remark is entered", remark.equals("Automation test"), remark);
 
-        tc("WOC-10", "Print without a selection", "Click Print with no WOC selected",
-                "Confirm dialog asks to select a WOC; no report opens",
-                () -> {
-                    woc.openList();
-                    woc.clickPrint();
-                    String dlg = woc.confirmDialogText();
-                    List<String> opened = woc.openedUrls();
-                    woc.closeConfirmDialog();
-                    return r(dlg.toLowerCase().contains("please select") && opened.isEmpty(), "Dialog: '" + dlg + "' | report URLs: " + opened);
-                });
+        String toast = w.save();
+        check("Click Save & success message", "Click Save", "The completion is saved", PurchaseUi.isSuccess(toast),
+                toast.isEmpty() ? "No message - " + w.lastDiagnostics : toast + "  [" + w.lastSaveHttp + "]");
+        if (!PurchaseUi.isSuccess(toast)) { addSummary("Result", "FAILED - not saved: " + toast); return; }
 
-        tc("WOC-11", "New button / form fields", "Click New",
-                "#/add-WorkOrderGrn with Store, Supplier, Work Order, Invoice No.*, Invoice Date, Save, Back",
-                () -> {
-                    boolean ok = woc.openNewForm();
-                    boolean fields = woc.fieldPresent(WorkOrderCompletion.STORE) && woc.fieldPresent(WorkOrderCompletion.SUPPLIER)
-                            && woc.fieldPresent(WorkOrderCompletion.WORK_ORDER) && woc.fieldPresent(WorkOrderCompletion.INVOICE_NO)
-                            && woc.fieldPresent("WorkOrderCompletion.InvoiceDate");
-                    return r(ok && fields, "At " + page.url() + " | headers " + woc.tableHeaders(0));
-                });
+        w.navigateViaMenu();
+        w.pickDatesLater(today, tomorrow);
+        w.search();
+        boolean listed = w.inList(invoiceNo);
+        String number = listed ? w.numberOf(invoiceNo) : "";
+        check("Verify the completion is listed", "Search today's completions", "Invoice " + invoiceNo + " is listed with a WOC no.",
+                !number.isEmpty(), listed ? w.rowText(invoiceNo) : "Invoice " + invoiceNo + " is not in the list");
+        if (number.isEmpty()) { addSummary("Result", "FAILED - the saved completion is not listed"); return; }
 
-        tc("WOC-12", "Work Order lookup", "Open the Work Order dropdown on the New form",
-                "Open work orders are listed for selection",
-                () -> {
-                    woc.openNewForm();
-                    int n = woc.optionCount(WorkOrderCompletion.WORK_ORDER);
-                    if (n <= 1) return new String[]{"BLOCKED", "Work Order dropdown has only '-Select-' (" + n
-                            + " option): no open work orders exist in this environment - selection, item loading and totals cannot be tested"};
-                    return r(true, (n - 1) + " work orders listed");
-                });
+        String details = w.selectRow(number);
+        check("Open the completion's line", "Click " + number, "The item is listed below", details.contains(code),
+                details.isEmpty() ? "No item line" : details);
 
-        tc("WOC-13", "Validation: Save without Store", "New form, Store = -Select-, click Save",
-                "Message 'Please Select Store'; no write call",
-                () -> {
-                    woc.openNewForm();
-                    woc.pickOptionAt(WorkOrderCompletion.STORE, 0);
-                    int before = woc.blockedWrites.size();
-                    woc.clickSave();
-                    List<String> a = woc.waitForAlert(3000);
-                    return r(a.stream().anyMatch(x -> x.toLowerCase().contains("select store")) && woc.blockedWrites.size() == before, "Messages: " + a);
-                });
+        PdfReport.Result pdf = w.print();
+        if (pdf.png != null && pdf.png.length > 0)
+            step(pdf.png, "Print", "Select the completion and click Print", "The report opens", pdf.diagnostics, pdf.blank ? "FAIL" : "PASS");
+        else
+            check("Print", "Select the completion and click Print", "The report opens", !pdf.blank, pdf.diagnostics);
 
-        tc("WOC-14", "Validation: Save without Supplier", "New form, Store set, Supplier = -Select-, click Save",
-                "Message 'Please Select Supplier'; no write call",
-                () -> {
-                    woc.openNewForm();
-                    // The New form's Store defaults to "-Select-" like every other field (confirmed live,
-                    // 2026-12-01): a real Store must be picked first, or Save's own Store check fires before
-                    // the Supplier check this case is testing, masking it behind "Please Select Store".
-                    woc.pickOptionAt(WorkOrderCompletion.STORE, 1);
-                    woc.pickOptionAt(WorkOrderCompletion.SUPPLIER, 0);
-                    int before = woc.blockedWrites.size();
-                    woc.clickSave();
-                    List<String> a = woc.waitForAlert(3000);
-                    return r(a.stream().anyMatch(x -> x.toLowerCase().contains("select supplier")) && woc.blockedWrites.size() == before, "Messages: " + a);
-                });
+        filters(w, number, storeName, supplierName, today, tomorrow);
+        invoiceChecks(w, storeName, supplierName, order);
 
-        tc("WOC-15", "Validation: Work Order / Invoice No.* missing", "Store and Supplier set, Work Order and Invoice No. empty, click Save",
-                "A validation message for the missing Work Order / Invoice No.; no script error; no write call",
-                () -> {
-                    woc.openNewForm();
-                    woc.pickOptionAt(WorkOrderCompletion.SUPPLIER, 1);
-                    int errBefore = woc.consoleErrors.size(), wBefore = woc.blockedWrites.size();
-                    woc.clickSave();
-                    List<String> a = woc.waitForAlert(3000);
-                    List<String> newErr = woc.consoleErrors.subList(errBefore, woc.consoleErrors.size());
-                    boolean ok = !a.isEmpty() && newErr.isEmpty() && woc.blockedWrites.size() == wBefore;
-                    return r(ok, "Messages: " + (a.isEmpty() ? "(none)" : a) + " | new console errors: " + newErr
-                            + " | write attempted: " + (woc.blockedWrites.size() != wBefore));
-                });
+        addSummary("Work order no.", order);
+        addSummary("Completion no.", number);
+        addSummary("Invoice no.", invoiceNo);
+        addSummary("Store / supplier", store + " / " + supplier);
+    }
 
-        tc("WOC-16", "Complete a work order (Save)", "Would mark a work order completed",
-                "(write operation - not executed)",
-                () -> new String[]{"SKIPPED", "Read-only run: completing a work order modifies data (and no open work order exists). Covered as MANUAL."});
+    private boolean fillForm(WorkOrderCompletion w, String store, String supplier, String order) {
+        return w.clickNew() && !w.chooseStore(store).isEmpty() && !w.chooseSupplier(supplier).isEmpty()
+                && !w.chooseWorkOrder(order).isEmpty() && w.lines() > 0;
+    }
 
-        tc("WOC-17", "Back button / navigation", "New form, click Back", "Returns to #/WorkOrderCompletionList",
-                () -> {
-                    woc.openNewForm();
-                    woc.clickBack();
-                    return r(woc.isOnRoute(WorkOrderCompletion.LIST_ROUTE), "At " + page.url());
-                });
+    private void filters(WorkOrderCompletion w, String number, String storeName, String supplierName, LocalDate today, LocalDate tomorrow) {
+        String otherStore = w.filterOtherStore(storeName);
+        w.search();
+        check("[Filter] Other store", "Choose another Store and Search", number + " is left out",
+                !otherStore.isEmpty() && !w.inList(number), otherStore + ": " + (w.inList(number) ? "still listed" : "left out"));
+        String ownStore = w.filterStore(storeName);
+        w.search();
+        check("[Filter] Store", "Choose the completion's Store and Search", number + " is listed",
+                !ownStore.isEmpty() && w.inList(number), ownStore + ": " + (w.inList(number) ? "listed" : "not listed"));
 
-        tc("WOC-18", "Console errors and failed API requests", "Everything logged during this run",
-                "No HTTP >= 400, no console / page errors, no write call attempted",
-                () -> r(woc.apiFailures.isEmpty() && woc.consoleErrors.isEmpty() && woc.blockedWrites.isEmpty(),
-                        "HTTP>=400: " + woc.apiFailures + " | console: " + woc.consoleErrors + " | blocked writes: " + woc.blockedWrites
-                                + " | API calls logged: " + woc.apiLog.size()));
+        String otherSupplier = w.filterSupplier("SANCY BERHAD");
+        w.search();
+        check("[Filter] Other supplier", "Choose another Supplier and Search", number + " is left out",
+                !otherSupplier.isEmpty() && !w.inList(number), otherSupplier + ": " + (w.inList(number) ? "still listed" : "left out"));
+        String ownSupplier = w.filterSupplier(supplierName);
+        w.search();
+        check("[Filter] Supplier", "Choose the completion's Supplier and Search", number + " is listed",
+                !ownSupplier.isEmpty() && w.inList(number), ownSupplier + ": " + (w.inList(number) ? "listed" : "not listed"));
 
-        addSummary("Mode", "READ-ONLY (write calls aborted in the browser)");
-        addSummary("Test cases", (pass + fail + skipped + blocked) + " - PASS " + pass + " / FAIL " + fail + " / SKIPPED " + skipped + " / BLOCKED " + blocked);
-        addSummary("API calls logged", String.valueOf(woc.apiLog.size()));
-        addSummary("Failed API responses", woc.apiFailures.isEmpty() ? "none" : String.join(" ; ", woc.apiFailures));
-        addSummary("Console errors", woc.consoleErrors.isEmpty() ? "none" : String.join(" ; ", woc.consoleErrors));
-        addSummary("Blocked write calls", woc.blockedWrites.isEmpty() ? "none" : String.join(" ; ", woc.blockedWrites));
+        w.pickDates(today.minusDays(1), today.minusDays(1));
+        w.search();
+        boolean yesterday = w.inList(number);
+        w.pickDatesLater(today, tomorrow);
+        w.search();
+        check("[Filter] From date / To date", "Search yesterday, then today", number + " is listed only for today",
+                !yesterday && w.inList(number), "Yesterday: " + (yesterday ? "listed" : "left out") + ", today: " + (w.inList(number) ? "listed" : "not listed"));
+    }
+
+    /** What the form does with a completed order and with a wrong or missing Invoice no. (only on this test's own order). */
+    private void invoiceChecks(WorkOrderCompletion w, String store, String supplier, String order) {
+        boolean offered = fillForm(w, store, supplier, order);
+        check("A completed order is not offered again", "New -> " + store + ", " + supplier + " -> open Work order",
+                order + " is no longer in the dropdown", !offered, offered ? order + " can be completed again" : "Not offered");
+        if (!offered) {
+            String why = "The completed order is not offered again, and other people's orders are not used";
+            step(page, "Letters in Invoice no.", "Type AUTO1 and Save", "A message names the Invoice no.", why, "SKIPPED");
+            step(page, "Save without an Invoice no.", "Leave Invoice no. * empty and Save", "A message asks for it", why, "SKIPPED");
+            return;
+        }
+        w.enterInvoiceNo("AUTO1");
+        String letters = w.saveExpectingRefusal();
+        check("Letters in Invoice no.", "Type AUTO1 and click Save", "It is saved, or a message names the Invoice no.",
+                PurchaseUi.isSuccess(letters) || letters.toLowerCase().contains("invoice"), shown(letters));
+        if (w.onList() && !fillForm(w, store, supplier, order)) {
+            step(page, "Save without an Invoice no.", "Leave Invoice no. * empty and Save", "A message asks for it", "The form could not be filled again", "SKIPPED");
+            return;
+        }
+        w.enterInvoiceNo("");
+        String empty = w.saveExpectingRefusal();
+        check("Save without an Invoice no.", "Leave Invoice no. * empty and click Save", "A message asks for the Invoice no.",
+                asksFor(empty, "invoice") && !w.onList(), shown(empty));
+    }
+
+    private String createProblem = "";
+
+    /** Saves a work order of this test's own (2 x 5) and returns its number. */
+    private String createWorkOrder(String store, String supplier, String code, String item, LocalDate today, LocalDate tomorrow) {
+        com.kpj.pages.Inventory_page.Purchase_page.WorkOrder o = new com.kpj.pages.Inventory_page.Purchase_page.WorkOrder(page);
+        if (!o.navigateViaMenu()) { createProblem = "the Work Order list did not open"; return ""; }
+        o.search(today, tomorrow, store);
+        List<String> before = new ArrayList<>(o.numbers());
+        if (!o.clickNew()) { createProblem = "the Work Order form did not open"; return ""; }
+        o.chooseStore(store);
+        o.chooseSupplier(supplier);
+        o.chooseAuthoriser();
+        if (o.addLine(code, item, "2") == 0) { createProblem = "the item line was not added"; return ""; }
+        o.enter("UOM", "BOX");
+        o.enter("Price of", "5");
+        o.enter("Remark for", "Automation test");
+        o.pickDate(today);
+        String toast = o.save();
+        if (!com.kpj.pages.Inventory_page.Purchase_page.WorkOrder.isSuccess(toast)) {
+            createProblem = toast.isEmpty() ? o.lastDiagnostics : toast;
+            return "";
+        }
+        o.navigateViaMenu();
+        o.search(today, tomorrow, store);
+        List<String> after = new ArrayList<>(o.numbers());
+        after.removeAll(before);
+        if (after.isEmpty()) createProblem = "saved, but not in the list";
+        return after.isEmpty() ? "" : after.get(0);
     }
 }

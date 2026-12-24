@@ -57,7 +57,7 @@ public class CSSDIndentApproval extends InventoryReadOnlyCases {
 
     public CSSDIndentApproval() {
         super("Ancillary_CSSD_Indent_Approval", "Ancillary Services - CSSD - CSSD Indent Approval",
-                "Ancillary Services > CSSD > CSSD INDENT APPROVAL (#/StoreIndentList2)", "CSSDIndentApproval");
+                "Ancillary Services > CSSD > CSSD INDENT APPROVAL (/inventory/store-indent/cssd-approval)", "CSSDIndentApproval");
         useTemplateReport("Ancillary Services > CSSD > CSSD Indent Approval - read-only functional checks");
         // Defects SEEN during the manual inspection on devhis (30/11/2026). Registered here so they are reported even when login or the page fails;
         // each automated status is read when the report is written.
@@ -79,6 +79,16 @@ public class CSSDIndentApproval extends InventoryReadOnlyCases {
         addKnownDefect("Stray date box over the Requesting Store field",
                 "On the first load (1366 px wide window) a box showing \"30/11/2026\" floated over the Requesting Store dropdown. Seen once; not automated.",
                 "", null);
+    }
+
+    /** Sign in through the redesigned sign-in page, then block every API call that is not a read. */
+    @Override
+    public void login() {
+        new com.kpj.pages.LoginPage(page).login(BASE, USER, PASS);
+        com.kpj.pages.AncillaryServices_page.CSSD_page.CssdScreen.installReadOnlyGuard(ctx, w -> {
+            blockedWrites.add(w);
+            log("READ-ONLY GUARD aborted: " + w);
+        });
     }
 
     public static void main(String[] args) {
@@ -116,20 +126,19 @@ public class CSSDIndentApproval extends InventoryReadOnlyCases {
 
         // ------------------------------------------------------------------ load
         tc(PAGE_LOAD, "Verify CSSD Indent Approval page loading",
-                "1. Open Ancillary Services in the sidebar. 2. Open CSSD. 3. Click CSSD INDENT APPROVAL. 4. Wait until the screen is usable; collect API, console and script errors.",
-                "The screen (state " + STATE + ") opens and becomes usable (Issuing Store list filled, Search shown) without staying on a loading indicator; its APIs answer"
+                "1. Open Ancillary Services in the sidebar. 2. Open CSSD. 3. Click Store Indent List 2. 4. Wait until the screen is usable; collect API, console and script errors.",
+                "The screen (" + ROUTE + ") opens and becomes usable (Issuing Store list filled, Search shown) without staying on a loading indicator; its APIs answer"
                         + " HTTP 2xx; no console or script error; no write is attempted.",
                 () -> {
                     int a0 = api.size(), w0 = blockedWrites.size();
-                    int[] e0 = cia.errorMark();
+                    int e0 = cia.errorMark();
                     load = cia.open(searchTimeout);
-                    addSummary("Page loading time", Load.fmt(load.readyMs) + " from the menu click until the screen was usable; template download "
-                            + Load.fmt(load.templateMs));
+                    addSummary("Page loading time", Load.fmt(load.readyMs) + " from opening the menu until the screen was usable");
                     if (!load.ok()) return d(PAGE_LOAD, "The screen did not open: " + load.error);
                     page.waitForTimeout(1000);   // late console errors of the screen's own scripts
                     List<String> bad = failedApisSince(a0), errs = cia.errorsSince(e0), writes = writesSince(w0);
                     boolean ok = cia.onScreen() && !load.stuckLoading && bad.isEmpty() && errs.isEmpty() && writes.isEmpty();
-                    return v(PAGE_LOAD, ok, "Opened " + cia.route() + " (state " + cia.currentState() + ") in " + Load.fmt(load.readyMs)
+                    return v(PAGE_LOAD, ok, "Opened " + cia.route() + " in " + Load.fmt(load.readyMs)
                             + (load.stuckLoading ? "; a loading indicator is STILL showing" : "; no loading indicator left") + "; APIs " + apisSince(a0)
                             + (bad.isEmpty() ? "" : "; FAILED APIs " + bad) + (errs.isEmpty() ? "; no console / script errors" : "; ERRORS " + errs)
                             + (writes.isEmpty() ? "" : "; WRITE ATTEMPTS ABORTED " + writes));
@@ -137,10 +146,9 @@ public class CSSDIndentApproval extends InventoryReadOnlyCases {
         if (load == null || !load.ok()) return;   // every other check needs the screen
 
         tc(LOAD_TIME, "Capture and report page loading time",
-                "1. Read the time from the CSSD INDENT APPROVAL menu click until the screen was usable, and the download time of its template.",
+                "1. Read the time from opening the menu until the screen was usable.",
                 "The screen is usable within " + maxLoadMs + " ms (" + maxLoadMs / 1000.0 + " s) of the click (limit: -Dcia.maxLoadMs).",
-                () -> v(LOAD_TIME, load.readyMs >= 0 && load.readyMs <= maxLoadMs, "Usable after " + Load.fmt(load.readyMs) + "; template (Inventory/Load/StoreIndentList2)"
-                        + " download " + Load.fmt(load.templateMs) + "; limit " + Load.fmt(maxLoadMs)
+                () -> v(LOAD_TIME, load.readyMs >= 0 && load.readyMs <= maxLoadMs, "Usable after " + Load.fmt(load.readyMs) + "; limit " + Load.fmt(maxLoadMs)
                         + (load.readyMs > maxLoadMs ? " - SLOWER than the limit" : "")));
 
         tc(TITLE_UI, "Verify page title and important UI elements",
@@ -153,9 +161,9 @@ public class CSSDIndentApproval extends InventoryReadOnlyCases {
                     Map<String, String> radios = cia.statusRadios();
                     Map<String, Boolean> el = cia.elements();
                     List<String> missing = el.entrySet().stream().filter(e -> !e.getValue()).map(Map.Entry::getKey).collect(Collectors.toList());
-                    List<String> lh = cia.tableHeaders("Indent No."), dh = cia.tableHeaders("Item Code");
-                    List<String> lhMissing = LIST_HEADERS.stream().filter(h -> !lh.contains(h)).collect(Collectors.toList());
-                    List<String> dhMissing = DETAIL_HEADERS.stream().filter(h -> !dh.contains(h)).collect(Collectors.toList());
+                    List<String> lh = cia.tableHeaders("indentnumber"), dh = cia.tableHeaders("itemcode");
+                    List<String> lhMissing = LIST_HEADERS.stream().filter(h -> lh.stream().noneMatch(x -> com.kpj.pages.AncillaryServices_page.CSSD_page.CssdIndentList.key(x).equals(com.kpj.pages.AncillaryServices_page.CSSD_page.CssdIndentList.key(h)))).collect(Collectors.toList());
+                    List<String> dhMissing = DETAIL_HEADERS.stream().filter(h -> dh.stream().noneMatch(x -> com.kpj.pages.AncillaryServices_page.CSSD_page.CssdIndentList.key(x).equals(com.kpj.pages.AncillaryServices_page.CSSD_page.CssdIndentList.key(h)))).collect(Collectors.toList());
                     List<String> clipped = cia.clippedTexts();
                     boolean titleOk = MENU_TEXT.equalsIgnoreCase(title), headerOk = MENU_TEXT.equalsIgnoreCase(h1);
                     boolean ok = titleOk && headerOk && radios.equals(STATUS) && missing.isEmpty() && lhMissing.isEmpty() && dhMissing.isEmpty() && clipped.isEmpty();
@@ -180,7 +188,7 @@ public class CSSDIndentApproval extends InventoryReadOnlyCases {
         // ------------------------------------------------------------------ details
         tc(DETAILS, "Verify indent details on record selection",
                 "1. Approved radio, Search. 2. Click the first indent's Indent No. cell. 3. Read Indent Details. 4. Click the second indent's Indent No. cell. (No checkbox or button of a row is touched.)",
-                "Each click highlights only that row and loads its items (POST ... " + DETAIL_FLAG + " with that indent's id, HTTP 200); Indent Details shows exactly those items"
+                "Each click highlights only that row and loads its items (GET .../store-indent/indents/{id}/items with that indent's id, HTTP 200); Indent Details shows exactly those items"
                         + " with the detail headings; selecting another indent replaces them.",
                 () -> {
                     List<Indent> rows = searchStatus("Approved");

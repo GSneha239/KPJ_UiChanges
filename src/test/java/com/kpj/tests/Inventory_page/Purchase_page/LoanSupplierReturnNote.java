@@ -1,44 +1,19 @@
 package com.kpj.tests.Inventory_page.Purchase_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.PdfReport;
+import com.kpj.pages.newui.PurchaseUi;
 
-// The page object is also named LoanSupplierReturnNote — referenced by its fully-qualified name.
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 
 /**
- * Inventory &gt; Purchase &gt; <b>Loan Supplier Return Note</b>.
- *
- * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists).</li>
- *   <li>Open <b>Inventory</b> → <b>Purchase</b> → <b>Loan Supplier Return Note</b>.</li>
- *   <li>Click <b>New</b>.</li>
- *   <li>Select the <b>Supplier</b>.</li>
- *   <li>Click <b>Search Item</b> (opens the "Search" dialog).</li>
- *   <li>In the dialog: enter the <b>From Date</b>/<b>To Date</b>, click <b>Search</b>.</li>
- *   <li>In <b>Search Details</b>, tick the checkbox for any item to be chosen.</li>
- *   <li>In <b>Item List</b>, verify a record is shown.</li>
- *   <li>Click <b>OK</b>.</li>
- *   <li>Enter the <b>Return Qty (Pack)</b>.</li>
- *   <li>Click <b>Save</b> → verify report generation → verify the success toast.</li>
- * </ol>
- *
- * <p>This screen has not been inspected live except for its "Search" dialog and <b>Item List</b> (which
- * arrives already ticked — confirmed via a screenshot, unlike the sibling
- * {@link com.kpj.pages.Inventory_page.Purchase_page.SupplierReturnNote} screen). See
- * {@link com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote} for the fuzzy-matching
- * approach, reusing every proven pattern from that sibling screen: the transaction-tick-until-one-has-
- * items fallback, blurring dialog date fields via JS instead of Escape, and the exploratory "verify
- * report generation" check. {@code describeControls()} is dumped into the report at each stage so
- * anything still fuzzy can be pinned exactly once this has run against the live screen.</p>
- *
- * <p>Pin values with {@code -Dfrom=}, {@code -Dto=}, {@code -DreturnQty=}.</p>
- *
- * <p>&#9888; A successful run CREATES a REAL loan supplier return note in the target environment.</p>
+ * Inventory &gt; Purchase &gt; Loan Supplier Return Note (Loan Goods Return Note in the new UI): save a Loan Out from stock, find it in
+ * the list, then take it back with Return Loan Out. Creates REAL records.
  */
 public class LoanSupplierReturnNote extends DevHisBase {
 
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     public LoanSupplierReturnNote() { super("Inventory_Purchase_LoanSupplierReturnNote"); }
 
@@ -50,170 +25,127 @@ public class LoanSupplierReturnNote extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
+    private boolean check(String name, String action, String expected, boolean ok, String actual) {
+        step(page, name, action, expected, actual == null || actual.isEmpty() ? "Nothing was shown" : actual, ok ? "PASS" : "FAIL");
+        return ok;
+    }
+
+    /** Judges the report tab opened by the last click and closes it. */
+    private void report(String name, String action, int tabsBefore, PurchaseUi ui) {
+        PdfReport.Result r = PdfReport.capture(page, tabsBefore, 20000);
+        String expected = "The report opens in a new tab and carries content";
+        if (r.png != null && r.png.length > 0) step(r.png, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        else step(page, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        ui.closeOtherTabs();
+    }
+
     @Override
     protected void body() {
-        meta("Inventory - Purchase - Loan Supplier Return Note", "Inventory > Purchase > Loan Supplier Return Note",
-                "&#9888; Creates a REAL loan supplier return note: New, select Supplier, Search Item, "
-                        + "search a transaction date range, select a transaction and its items, enter "
-                        + "Return Qty (Pack), Save.");
+        meta("Loan Supplier Return Note", "Inventory > Purchase > Loan Goods Return Note",
+                "&#9888; Creates a REAL Loan Out: New, Supplier, Store, item from stock, Return Qty, Save; then the list and Return Loan Out.");
+        String supplier = System.getProperty("supplier", "Vendor 1");
+        String store = System.getProperty("store", "Pharmacy Main Store");
+        String code = System.getProperty("item", "PH10000000");
+        LocalDate today = LocalDate.now();
 
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2020");
-        String to = System.getProperty("to", "31/12/2026");
-        String returnQty = System.getProperty("returnQty", "1");
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
-
-        com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote lsrn =
+        com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote loan =
                 new com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote(page);
+        PurchaseUi ui = loan.ui;
+        if (!check("Open Loan Supplier Return Note screen", "Click Inventory -> Purchase -> Loan Goods Return Note", "The list is shown",
+                loan.navigateViaMenu(), page.url())) return;
 
-        // 1) Navigate
-        boolean rendered = lsrn.navigateViaMenu(BASE);
-        if (!rendered) addSummary("Inventory menu offered", lsrn.lastMenu);
-        step(page, "Open Loan Supplier Return Note screen",
-                "Click Inventory -> Purchase -> Loan Supplier Return Note",
-                "The Loan Supplier Return Note screen is shown",
-                rendered ? "Opened " + page.url()
-                           + (lsrn.lastRoute.isEmpty() ? "" : " (menu route " + lsrn.lastRoute + ")")
-                         : "Did NOT reach the screen (" + page.url() + ") — see the Inventory menu dump",
-                rendered ? "PASS" : "FAIL");
-        if (!rendered) { addSummary("Result", "FAILED — screen not reached"); return; }
+        String none = ui.act(ui.button("Print"), 5000);
+        check("Print without selecting", "Click Print with no record selected", "A message asks to select a record",
+                none.toLowerCase().contains("select"), none);
 
-        // 2) New
-        String newResult = lsrn.clickNew();
-        boolean newOk = lsrn.newClicked();
-        step(page, "Click New", "Click New",
-                "The entry form opens",
-                newOk ? "PASSES: " + newResult : "FAILS: " + newResult,
-                newOk ? "PASS" : "FAIL");
-        if (!newOk) { addSummary("Result", "FAILED — the entry form never opened"); return; }
+        if (!check("Click New", "Click New", "The Loan Out form opens", loan.clickNew(), page.url())) return;
+        String empty = loan.save();
+        check("Save an empty form", "Click Save with nothing entered", "A message names what is missing",
+                !empty.isEmpty() && !PurchaseUi.isSuccess(empty), empty);
 
-        addSummary("Form controls", lsrn.describeControls());
+        String sup = loan.chooseSupplier(supplier);
+        check("Select Supplier", "Select the Supplier", "A supplier is selected", !sup.isEmpty(), sup);
+        String st = loan.chooseStore(store);
+        check("Select Store", "Select the Store", "A store is selected", !st.isEmpty(), st);
 
-        // 2b) Store — the Supplier list and the item search depend on it.
-        String store = lsrn.selectStore();
-        boolean storeOk = lsrn.storeSelected();
-        step(page, "Select Store", "Select the Store",
-                "A Store is selected",
-                storeOk ? "PASSES: Store = " + store : "FAILS: " + store,
-                storeOk ? "PASS" : "FAIL");
+        String batch = loan.addFromStock(code, "AUTOB");
+        if (!check("Search Item: pick an item from stock", "Search item, code " + code + ", Search, tick a batch, OK", "The item is on the form",
+                !batch.isEmpty(), batch)) return;
 
-        // 3) Select Supplier
-        String supplier = lsrn.selectSupplier();
-        boolean supplierOk = lsrn.supplierSelected();
-        step(page, "Select Supplier", "Select the Supplier",
-                "A supplier is selected",
-                supplierOk ? "PASSES: " + supplier : "FAILS: " + supplier,
-                supplierOk ? "PASS" : "FAIL");
-
-        // 4) Click Search Item
-        String searchItem = lsrn.clickSearchItem();
-        boolean dialogOpen = lsrn.dialogOpen();
-        step(page, "Click Search Item", "Click Search Item",
-                "The Search dialog opens",
-                dialogOpen ? "PASSES: " + searchItem : "FAILS: " + searchItem,
-                dialogOpen ? "PASS" : "FAIL");
-        if (!dialogOpen) { addSummary("Result", "FAILED — the Search dialog never opened"); return; }
-
-        addSummary("Search dialog controls", lsrn.describeControls());
-
-        // 5) In the dialog: From Date / To Date, Search
-        String dialogDates = lsrn.enterDialogDateRange(from, to);
-        boolean dialogDatesOk = lsrn.dialogDatesEntered(from, to);
-        step(page, "In dialog box - Search: enter From Date and To Date",
-                "Enter the From Date " + from + " and the To Date " + to,
-                "Both dates are entered",
-                dialogDatesOk ? "PASSES: " + dialogDates : "FAILS: " + dialogDates,
-                dialogDatesOk ? "PASS" : "FAIL");
-
-        String dialogSearch = lsrn.clickSearchInDialog();
-        boolean transactionRowsOk = lsrn.transactionRowsFound();
-        step(page, "Click Search", "Click Search",
-                "Transaction rows appear in Search Details",
-                transactionRowsOk ? "PASSES: " + dialogSearch : "FAILS: " + dialogSearch,
-                transactionRowsOk ? "PASS" : "FAIL");
-        if (!transactionRowsOk) { addSummary("Result", "FAILED — no transaction to select"); return; }
-
-        // 6) In Search Details, tick the checkbox for any item to be chosen
-        String transactionTick = lsrn.tickFirstTransaction();
-        boolean transactionTickOk = lsrn.transactionTicked();
-        step(page, "In Search Details, tick the checkbox for any items to be chosen",
-                "Tick the checkbox for a transaction to be chosen",
-                "The transaction is selected and its items populate Item List",
-                transactionTickOk ? "PASSES: " + transactionTick : "FAILS: " + transactionTick,
-                transactionTickOk ? "PASS" : "FAIL");
-        if (!transactionTickOk) { addSummary("Result", "FAILED — no transaction was selected"); return; }
-
-        addSummary("Dialog controls after ticking the transaction", lsrn.describeControls());
-
-        // 7) In Item List, verify record shown
-        boolean itemListOk = lsrn.itemListPopulated();
-        step(page, "In Item List, verify record shown", "Observe Item List after ticking the transaction",
-                "The transaction's items appear in Item List",
-                itemListOk ? "PASSES: " + lsrn.itemListRowCount() + " item row(s)"
-                           : "FAILS: 0 item rows appeared",
-                itemListOk ? "PASS" : "FAIL");
-        if (!itemListOk) { addSummary("Result", "FAILED — no items to return"); return; }
-
-        // Confirmed via screenshot: Item List's own checkboxes arrive already ticked once a transaction
-        // is selected. Ensure they actually are (defensive, not itself a requested step) before OK.
-        addSummary("Item List ticks", lsrn.ensureItemsTicked());
-
-        // Confirmed live: a transaction can list the same item code across more than one row, and OK
-        // refuses outright ("You Select Duplicate Item !!!!") if two ticked rows share a code.
-        addSummary("Duplicate item codes", lsrn.deduplicateItemsByCode());
-
-        // 8) Click OK
-        String ok = lsrn.clickOkInDialog();
-        boolean okOk = lsrn.okClicked();
-        step(page, "Click OK", "Click OK",
-                "The selected items are added to the main form",
-                okOk ? "PASSES: " + ok : "FAILS: " + ok,
-                okOk ? "PASS" : "FAIL");
-        if (!okOk) { addSummary("Result", "FAILED — OK did not confirm the selection"); return; }
-
-        addSummary("Main form controls after OK", lsrn.describeControls());
-
-        // 9) Enter Return Qty (Pack)
-        String returnQtyResult = lsrn.enterReturnQtyPackForAllItems(returnQty);
-        boolean returnQtyOk = lsrn.returnQtyEntered();
-        step(page, "Enter Return Qty (Pack)", "Enter the Return Qty (Pack) " + returnQty + " for each item",
-                "Every item's Return Qty (Pack) is entered",
-                returnQtyOk ? "PASSES: " + returnQtyResult : "FAILS: " + returnQtyResult,
-                returnQtyOk ? "PASS" : "FAIL");
-
-        // 10) Save; verify report generation
-        String reportResult = lsrn.saveAndVerifyReportGeneration();
-        boolean saveClickedOk = lsrn.saveClicked();
-        boolean reportOk = saveClickedOk && !lsrn.reportBlank;
-        String reportActual = !saveClickedOk ? "FAILS: " + reportResult
-                : (reportOk ? "PASSES because the Save fired and the report tab opened: " + lsrn.lastReport
-                            : "FAILS because the Save fired but " + (lsrn.lastReport.isEmpty() ? "no report tab opened" : "the report tab carries no content: " + lsrn.lastReport));
-        if (lsrn.reportPng != null && lsrn.reportPng.length > 0) {
-            step(lsrn.reportPng, "Click Save; verify report generation", "Click Save and look for the report in the new tab",
-                    "The Save action fires and a report is generated", reportActual, reportOk ? "PASS" : "FAIL");
-        } else {
-            step(page, "Click Save; verify report generation", "Click Save and look for the report in the new tab",
-                    "The Save action fires and a report is generated", reportActual, reportOk ? "PASS" : "FAIL");
+        loan.removeLine();
+        check("Delete the line", "Click Delete on the line", "The line leaves the form", loan.formRows() == 0, loan.formRows() + " line(s) left");
+        if (loan.formRows() == 0) loan.addFromStock(code, "AUTOB");
+        loan.clearForm();
+        check("Clear", "Add the line again and click Clear", "The form is emptied", loan.formRows() == 0, loan.formRows() + " line(s) left");
+        if (loan.formRows() == 0) {
+            loan.chooseSupplier(supplier);
+            loan.chooseStore(store);
+            loan.addFromStock(code, "AUTOB");
         }
-        if (!saveClickedOk) { addSummary("Result", "FAILED — the Save button was not found"); return; }
 
-        // 11) Verify success toast
-        String toast = lsrn.waitForSaveToast();
-        boolean success = com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote.isSuccess(toast);
-        String saveHttp = lsrn.lastSaveHttp == null || lsrn.lastSaveHttp.isEmpty() ? "" : "  [server: " + lsrn.lastSaveHttp + "]";
-        String actual = toast == null || toast.isEmpty()
-                ? "No message appeared — " + lsrn.lastSaveDiagnostics + saveHttp
-                : (success ? toast + saveHttp : "Save not confirmed — the screen answered: \"" + toast + "\"" + saveHttp);
-        // The screenshot taken while the toast was on screen — a shot after the step would miss it.
-        step(lsrn.toastPng != null ? lsrn.toastPng : page.screenshot(), "Verify success toast message", "Wait for the success toast",
-                "'... saved successfully' toast", actual, success ? "PASS" : "FAIL");
+        String noQty = loan.save();
+        check("Save without Return Qty", "Click Save with the Return Qty empty", "A message asks for a quantity",
+                noQty.toLowerCase().contains("quantity"), noQty);
+        String over = loan.enterReturnQty("999999");
+        String overMessage = ui.toastNow();
+        check("Return Qty above the stock", "Type Return Qty 999999", "It is refused",
+                overMessage.toLowerCase().contains("less than") || !over.equals("999999"), "Box shows " + over + "; " + overMessage);
+        String available = loan.formCell("Avl for return");
+        String qty = loan.enterReturnQty("1");
+        check("Enter Return Qty", "Type Return Qty 1", "1 is accepted", qty.equals("1"), "Return Qty " + qty + ", available " + available);
+        String remark = loan.enterReason("Automation loan out");
+        check("Enter Reason and Remarks", "Type the reason and remarks", "Both are entered", remark.equals("Automation loan out"), remark);
 
-        addSummary("Supplier", lsrn.lastSupplier);
-        addSummary("Transaction selected", lsrn.lastTransactionTick);
-        addSummary("Return Qty (Pack)", lsrn.lastReturnQty);
-        addSummary("Result", success ? toast : "Not confirmed (\"" + toast + "\")");
+        int tabs = page.context().pages().size();
+        String toast = loan.save();
+        String number = com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote.number(toast);
+        if (!check("Click Save; verify success toast", "Click Save", "The Loan Out is saved with its number",
+                PurchaseUi.isSuccess(toast) && !number.isEmpty(), toast + " [" + ui.lastHttp + "]")) return;
+        report("Verify report generation", "Look for the report after Save", tabs, ui);
+        addSummary("Loan Out", number + ", " + batch);
+
+        // ---- list
+        loan.navigateViaMenu();
+        ui.pickDate("lr-from", today.minusMonths(2).format(DAY));
+        ui.pickDate("lr-to", today.plusDays(1).format(DAY));
+        int n = ui.searchList(com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote.LIST_API);
+        boolean listed = loan.listed(number);
+        check("Find the saved Loan Out in the list", "Type Loan Out, last 2 months, click Search", number + " is listed", listed,
+                listed ? PurchaseUi.clean(loan.row(number).innerText()) : "Not listed (" + n + " row(s), server answered " + ui.searchStatus + ")");
+        for (String status : new String[]{"Pending", "Approve", "Cancel", "All"}) {
+            ui.button(status).click();
+            int rows = ui.searchList(com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote.LIST_API);
+            check("[List] Status " + status, "Click " + status + " and Search", "The list answers", ui.searchStatus == 200,
+                    rows + " row(s), server answered " + ui.searchStatus);
+        }
+        String plain = ui.searchUrl;
+        String[][] filters = {{"Store", ui.choose("lr-store", 0, store)}, {"Supplier", ui.choose("lr-sup", 0, supplier)}, {"Item name", ui.fill(page.locator("#lr-item"), "Panadol")}};
+        ui.searchList(com.kpj.pages.Inventory_page.Purchase_page.LoanSupplierReturnNote.LIST_API);
+        String[] parameters = {"store", "supplier", "item"};
+        for (int i = 0; i < filters.length; i++) {
+            String added = ui.searchUrl.toLowerCase();
+            check("[Filter] " + filters[i][0], "Set " + filters[i][0] + " and click Search", "The search is sent with this filter",
+                    !added.equalsIgnoreCase(plain) && added.contains(parameters[i]), filters[i][1] + "; " + ui.searchUrl.replaceFirst("^https?://[^/]+", ""));
+        }
+
+        // ---- take it back
+        loan.navigateViaMenu();
+        loan.clickNew();
+        if (!check("[Return Loan Out] Open the form", "New, click Return Loan Out", "The return form opens", loan.openReturnLoanOut(), page.url())) return;
+        if (!check("[Return Loan Out] Click Search item", "Select Store and Supplier, click Search item", "The Loan Out search opens",
+                loan.openLoanOutSearch(supplier, store), "Loan Out search")) return;
+        int found = loan.searchLoanOut();
+        String first = loan.tickLoanOut(number);
+        check("[Return Loan Out] Find the saved Loan Out", "Click Search", number + " is offered", !first.equals("(not found)"), found + " Loan Out(s) listed");
+        if (first.equals("(not found)")) { loan.closeLoanOutSearch(); return; }
+        if (!check("[Return Loan Out] Tick it to list its items", "Tick " + number, "Its item is listed", !first.isEmpty(),
+                first.isEmpty() ? "No item is listed for " + number : first)) { loan.closeLoanOutSearch(); return; }
+        int back = loan.acceptLoanOut();
+        check("[Return Loan Out] Click OK", "Tick the item, click OK", "The item is on the form", back > 0, back + " line(s)");
+        String returned = loan.save();
+        check("[Return Loan Out] Click Save", "Click Save", "The return is saved", PurchaseUi.isSuccess(returned), returned + " [" + ui.lastHttp + "]");
     }
 }

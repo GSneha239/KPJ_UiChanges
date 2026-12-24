@@ -2,6 +2,7 @@ package com.kpj.tests.AncillaryServices_page.CSSD_page;
 
 import com.kpj.pages.Inventory_page.InventoryScreen;
 import com.kpj.pages.Inventory_page.InventoryScreen.Call;
+import com.kpj.pages.LoginPage;
 import com.kpj.tests.Inventory_page.InventoryReadOnlyCases;
 
 import java.time.LocalDate;
@@ -17,13 +18,14 @@ import static com.kpj.pages.AncillaryServices_page.CSSD_page.Sterilization.*;
  *
  * <p>Built on the framework's read-only plumbing ({@link InventoryReadOnlyCases}): one login per class, every check a JUnit dynamic test with
  * its own row in the standard HTML report, a context-wide guard that ABORTS any write API (IUD / Save / Update / Delete / Approve / Cancel ...)
- * before it reaches the server, API / console monitoring, and a PNG per FAIL / BLOCKED check.</p>
+ * before it reaches the server (after sign-in this test also aborts every non-GET API call), API / console monitoring, and a PNG per check that did
+ * not PASS.</p>
  *
  * <p>Report {@code test-output/reports/Ancillary_CSSD_Sterilization.html}, summary {@code Ancillary_CSSD_Sterilization_summary.txt},
  * log {@code test-output/logs/Ancillary_CSSD_Sterilization.log}, FAIL/BLOCKED PNGs in {@code test-output/screenshots/Sterilization/}.</p>
  *
  * <p>Status: PASS = behaved as expected; FAIL = application defect (marked DEFECT) or AUTOMATION ERROR; BLOCKED = the data the check needs does
- * not exist. The report uses the REPORT_TEMPLATE.html layout; the four manually observed defects are listed in its separate Known Defects section, each with the automated check (if any) that
+ * not exist; SKIPPED = the control the check is about no longer exists in the redesigned screen. The report uses the REPORT_TEMPLATE.html layout; the four manually observed defects are listed in its separate Known Defects section, each with the automated check (if any) that
  * confirms it — a manual observation is never turned into an automated FAIL by itself.</p>
  *
  * <p>Never clicked: Save, New, Print Sterilization Label, Approve, Cancel, Edit on an In Progress set (it continues the process), the
@@ -40,7 +42,7 @@ public class Sterilization extends InventoryReadOnlyCases {
 
     public Sterilization() {
         super("Ancillary_CSSD_Sterilization", "Ancillary Services - CSSD - Sterilization",
-                "Ancillary Services > CSSD > Sterilization (#/Sterilization, completed-set view #/edit-Sterilization/:id)", "Sterilization");
+                "Ancillary Services > CSSD > Sterilization (" + ROUTE + ", completed-set view " + ROUTE + "/{id})", "Sterilization");
         // Report in the REPORT_TEMPLATE.html layout, with the manually observed defects in their own Known Defects section (registered here so
         // they are reported even when the login or the page fails; each automated status is read when the report is written).
         useTemplateReport("Ancillary Services > CSSD > Sterilization - read-only functional checks");
@@ -59,6 +61,16 @@ public class Sterilization extends InventoryReadOnlyCases {
                 "The List Of Set heading shows \"View Log Histor\" in a 1366 px wide window.",
                 LOG_HEADING + " (measured at this run's window size; PASS = it fits at that width, the narrower-screen observation still stands)",
                 () -> statusOf(LOG_HEADING));
+    }
+
+    /** Sign in through the redesigned sign-in page ({@link LoginPage}), then block every API call that is not a read. */
+    @Override
+    public void login() {
+        new LoginPage(page).login(BASE, USER, PASS);
+        com.kpj.pages.AncillaryServices_page.CSSD_page.CssdScreen.installReadOnlyGuard(ctx, w -> {
+            blockedWrites.add(w);
+            log("READ-ONLY GUARD aborted: " + w);
+        });
     }
 
     public static void main(String[] args) {
@@ -88,7 +100,10 @@ public class Sterilization extends InventoryReadOnlyCases {
     private final String to = System.getProperty("ster.to", today);
     private final int maxCompleted = Integer.getInteger("ster.maxCompletedSets", 8);
 
-    private List<SetRow> sets = new ArrayList<>();
+    private List<SetRow> sets = new ArrayList<>();      // every page of the search result
+    private List<SetRow> pageOne = new ArrayList<>();   // the rows that can be clicked
+    private int apiRows = -1;
+    private String listResponse = "";
     private Completed firstCompleted;
 
     @Override
@@ -105,7 +120,7 @@ public class Sterilization extends InventoryReadOnlyCases {
         // ------------------------------------------------------------------ list screen
         tc(PAGE_LOAD, "Verify Sterilization page loading",
                 "1. Open Ancillary Services in the sidebar. 2. Open CSSD. 3. Click Sterilization. 4. Check the title, filters, grids and column headings; collect API, console and script errors raised while it loads.",
-                "The Sterilization list (state " + LIST_STATE + ") opens with From Date, To Date, Search, the List Of Set grid " + SET_HEADERS
+                "The Sterilization list (" + ROUTE + ") opens with From Date, To Date, Search, the List Of Set grid " + SET_HEADERS
                         + " and the List of Items grid " + ITEM_HEADERS + "; its load APIs answer HTTP 2xx; no console or script error is raised.",
                 () -> {
                     int a0 = api.size(), e0 = st.errorMark(), w0 = blockedWrites.size();
@@ -114,9 +129,9 @@ public class Sterilization extends InventoryReadOnlyCases {
                     page.waitForTimeout(1500);   // late console errors of the screen's own scripts
                     Map<String, Boolean> ctl = st.listControls();
                     List<String> missing = ctl.entrySet().stream().filter(e -> !e.getValue()).map(Map.Entry::getKey).collect(Collectors.toList());
-                    List<String> sh = st.headers(SET_GRID), ih = st.headers(ITEM_GRID), bad = failedApisSince(a0), errs = st.errorsSince(e0), writes = writesSince(w0);
+                    List<String> sh = st.setHeaders(), ih = st.items().headers, bad = failedApisSince(a0), errs = st.errorsSince(e0), writes = writesSince(w0);
                     boolean ok = missing.isEmpty() && sh.equals(SET_HEADERS) && ih.equals(ITEM_HEADERS) && bad.isEmpty() && errs.isEmpty() && writes.isEmpty();
-                    return v(PAGE_LOAD, ok, "Opened " + st.route() + " (state " + st.currentState() + "), title \"" + st.title() + "\"; controls " + ctl
+                    return v(PAGE_LOAD, ok, "Opened " + st.route() + ", title \"" + st.title() + "\"; controls " + ctl
                             + "; List Of Set headings " + sh + (sh.equals(SET_HEADERS) ? "" : " (EXPECTED " + SET_HEADERS + ")")
                             + "; List of Items headings " + ih + (ih.equals(ITEM_HEADERS) ? "" : " (EXPECTED " + ITEM_HEADERS + ")")
                             + "; load APIs " + apisSince(a0) + (bad.isEmpty() ? "" : "; FAILED APIs " + bad)
@@ -126,17 +141,20 @@ public class Sterilization extends InventoryReadOnlyCases {
 
         tc(FROM_DATE_SEARCH, "Verify From Date search functionality",
                 "1. Read the default From / To Date. 2. Set From Date = " + from + ", To Date = " + to + ". 3. Click Search.",
-                "From Date accepts the date (the screen's model holds " + from + "); Search sends POST " + FETCH_API + " (" + SEARCH_FLAG + ") carrying that From Date"
+                "From Date accepts the date (the box holds " + from + "); Search sends GET " + LIST_API + " carrying that From Date"
                         + " and answers HTTP 200; every set returned is dated within " + from + " - " + to + ".",
                 () -> {
-                    String defFrom = st.model(FROM_DATE), defTo = st.model(TO_DATE);
+                    String defFrom = st.dateValue("From Date"), defTo = st.dateValue("To Date");
                     String[] held = st.dates(from, to);
                     Call c = st.search();
-                    if (!c.fired()) return d(FROM_DATE_SEARCH, "Search sent no request: " + c.error + " (From Date model \"" + held[0] + "\")");
-                    sets = st.sets();
-                    String info = "Default From / To Date \"" + defFrom + "\" / \"" + defTo + "\"; after entry the model holds \"" + held[0] + "\" / \"" + held[1]
-                            + "\"; request " + oneLine(c.request, 200) + "; " + c + "; " + sets.size() + " set(s)";
-                    if (c.status == 200 && sets.isEmpty())
+                    if (!c.fired()) return d(FROM_DATE_SEARCH, "Search sent no request: " + c.error + " (From Date box \"" + held[0] + "\")");
+                    apiRows = c.rows;
+                    listResponse = c.response;
+                    sets = st.allRows();
+                    pageOne = st.pageRows();
+                    String info = "Default From / To Date \"" + defFrom + "\" / \"" + defTo + "\"; after entry the boxes hold \"" + held[0] + "\" / \"" + held[1]
+                            + "\"; request " + oneLine(c.request, 200) + "; " + c + "; " + sets.size() + " set(s) listed";
+                    if (c.status == 200 && c.rows == 0 && sets.isEmpty())
                         return b(FROM_DATE_SEARCH, "No sterilization sets exist between " + from + " and " + to + " - the search itself worked. " + info);
                     LocalDate f = LocalDate.parse(from, DMY), t = LocalDate.parse(to, DMY);
                     List<String> outside = new ArrayList<>(), undated = new ArrayList<>();
@@ -145,8 +163,10 @@ public class Sterilization extends InventoryReadOnlyCases {
                         if (d == null) undated.add(s.code);
                         else if (d.isBefore(f) || d.isAfter(t)) outside.add(s.code + " " + s.dateTime);
                     }
-                    boolean ok = from.equals(held[0]) && c.status == 200 && c.request.contains(from) && c.request.contains(SEARCH_FLAG) && outside.isEmpty();
-                    return v(FROM_DATE_SEARCH, ok, info + (outside.isEmpty() ? "; all dated within the range" : "; OUTSIDE the range " + head(outside, 10))
+                    boolean carried = com.kpj.pages.AncillaryServices_page.CSSD_page.CssdScreen.carriesDate(c.request, from);
+                    boolean ok = from.equals(held[0]) && c.status == 200 && carried && !sets.isEmpty() && outside.isEmpty() && undated.isEmpty();
+                    return v(FROM_DATE_SEARCH, ok, info + (carried ? "" : "; the request does NOT carry the From Date")
+                            + (outside.isEmpty() ? "; all dated within the range" : "; OUTSIDE the range " + head(outside, 10))
                             + (undated.isEmpty() ? "" : "; no readable date on " + head(undated, 10)));
                 });
 
@@ -155,36 +175,35 @@ public class Sterilization extends InventoryReadOnlyCases {
                 "The grid holds exactly the sets the API returned; the pager counts them; the first page shows rows with Code, Set Name and Sterilization Status filled.",
                 () -> {
                     if (sets.isEmpty()) return b(SET_RECORDS, "No sets from the From Date search, so there is nothing to display.");
-                    int data = st.gridRows(SET_GRID), pager = st.pagerTotal(SET_GRID);
-                    List<String> codes = st.renderedValues(SET_GRID, "Code"), names = st.renderedValues(SET_GRID, "KitName"), status = st.renderedValues(SET_GRID, "SterilizationStageText");
-                    long blank = 0;
-                    for (int i = 0; i < codes.size(); i++) if (codes.get(i).isBlank() || i >= names.size() || names.get(i).isBlank() || i >= status.size() || status.get(i).isBlank()) blank++;
+                    int pager = st.pagerTotal();
+                    long blank = pageOne.stream().filter(s -> s.code.isBlank() || s.name.isBlank() || s.status.isBlank()).count();
+                    List<String> unknown = sets.stream().filter(s -> !listResponse.contains(s.code)).map(s -> s.code).collect(Collectors.toList());
                     Map<String, Long> byStatus = sets.stream().collect(Collectors.groupingBy(s -> s.status.isEmpty() ? "(none)" : s.status, TreeMap::new, Collectors.counting()));
-                    boolean ok = data == sets.size() && pager == sets.size() && !codes.isEmpty() && blank == 0;
-                    return v(SET_RECORDS, ok, "Grid data " + data + ", pager \"" + st.pagerText(SET_GRID) + "\", rendered rows " + codes.size() + "; by status " + byStatus
-                            + "; first rows " + head(sets.stream().map(SetRow::toString).collect(Collectors.toList()), 3)
-                            + (blank == 0 ? "" : "; " + blank + " rendered row(s) with an empty Code / Set Name / Status"));
+                    boolean ok = sets.size() == apiRows && pager == apiRows && !pageOne.isEmpty() && blank == 0 && unknown.isEmpty();
+                    return v(SET_RECORDS, ok, "API returned " + apiRows + ", grid rows over all pages " + sets.size() + ", pager \"" + st.pagerText()
+                            + "\", first page rows " + pageOne.size() + "; by status " + byStatus
+                            + "; first rows " + head(pageOne.stream().map(SetRow::toString).collect(Collectors.toList()), 3)
+                            + (unknown.isEmpty() ? "" : "; codes NOT in the API response " + head(unknown, 10))
+                            + (blank == 0 ? "" : "; " + blank + " row(s) with an empty Code / Set Name / Status"));
                 });
 
         tc(LIST_OF_ITEMS, "Verify selecting a set displays the correct List of Items",
                 "1. Click the first set's Code cell in List Of Set. 2. Read the List of Items grid. (No item checkbox is touched.)",
-                "The click selects that set and sends POST " + FETCH_API + " (" + ITEMS_FLAG + ") with that set's ComboKitID (HTTP 200); List of Items shows exactly the items returned"
+                "The click selects that set and sends GET " + ITEMS_API + " for that set (HTTP 200); List of Items shows exactly the items returned"
                         + " (an empty set shows a no-records message).",
                 () -> {
-                    if (sets.isEmpty()) return b(LIST_OF_ITEMS, "No sets from the From Date search to select.");
-                    SetRow s = sets.get(0);
-                    st.clearMessages();
+                    if (pageOne.isEmpty()) return b(LIST_OF_ITEMS, "No sets from the From Date search to select.");
+                    SetRow s = pageOne.get(0);
                     Call c = st.selectSet(s);
                     if (!c.fired()) return d(LIST_OF_ITEMS, "Clicking " + s + " sent no List of Items request: " + c.error);
-                    String sel = st.selectedSetKey();
-                    List<Map<String, String>> items = st.items();
-                    List<String> msgs = c.rows == 0 ? st.messages(2000) : List.of();
-                    boolean rightSet = c.request.matches("(?s).*\"ComboKitID\"\\s*:\\s*\"?" + java.util.regex.Pattern.quote(s.comboKitId) + "\"?[,}].*");
-                    boolean ok = c.status == 200 && rightSet && s.key().equals(sel) && (c.rows < 0 || items.size() == c.rows) && (!items.isEmpty() || !msgs.isEmpty());
-                    return v(LIST_OF_ITEMS, ok, "Clicked " + s + " (ComboKitID " + s.comboKitId + "); selected in the grid: " + (s.key().equals(sel) ? "yes" : "NO (" + sel + ")")
-                            + "; request " + oneLine(c.request, 200) + (rightSet ? "" : " (does NOT carry this set's ComboKitID)") + "; " + c
-                            + "; List of Items rows " + items.size() + ": " + head(items.stream().map(i -> i.get("Code") + " " + i.get("Item Name") + " [" + i.get("Type") + "]")
-                            .collect(Collectors.toList()), 8) + (msgs.isEmpty() ? "" : "; messages " + msgs));
+                    String heading = st.itemsTitle();
+                    com.kpj.pages.AncillaryServices_page.CSSD_page.Sterilization.Items items = st.items();
+                    boolean rightSet = heading.endsWith(s.name);
+                    boolean noRecords = items.text.matches("(?is).*\\bno (records|items|data)\\b.*");
+                    boolean ok = c.status == 200 && rightSet && c.rows >= 0 && items.rows.size() == c.rows && (c.rows > 0 || noRecords);
+                    return v(LIST_OF_ITEMS, ok, "Clicked " + s + "; heading \"" + heading + "\"" + (rightSet ? "" : " (does NOT name the clicked set)")
+                            + "; request " + oneLine(c.request, 200) + "; " + c + "; List of Items rows " + items.rows.size() + ": "
+                            + head(items.rows.stream().map(i -> i.get("Code") + " " + i.get("Item Name") + " [" + i.get("Type") + "]").collect(Collectors.toList()), 8));
                 });
 
         tc(CODE_FILTER, "Verify Code column filtering",
@@ -198,12 +217,12 @@ public class Sterilization extends InventoryReadOnlyCases {
                     final String q = code.toLowerCase(Locale.ROOT);
                     long expected = sets.stream().filter(s -> s.code.toLowerCase(Locale.ROOT).contains(q)).count();
                     if (!st.filterCode(code)) return d(CODE_FILTER, "The Code column has no filter box in the List Of Set heading.");
-                    int total = st.pagerTotal(SET_GRID);
-                    List<String> shown = st.renderedValues(SET_GRID, "Code");
+                    int total = st.pagerTotal();
+                    List<String> shown = st.pageRows().stream().map(s -> s.code).collect(Collectors.toList());
                     List<String> foreign = shown.stream().filter(v -> !v.toLowerCase(Locale.ROOT).contains(q)).collect(Collectors.toList());
-                    String pagerFiltered = st.pagerText(SET_GRID);
+                    String pagerFiltered = st.pagerText();
                     st.filterCode("");
-                    int restored = st.pagerTotal(SET_GRID);
+                    int restored = st.pagerTotal();
                     boolean ok = total == expected && !shown.isEmpty() && foreign.isEmpty() && restored == sets.size();
                     return v(CODE_FILTER, ok, "Filter \"" + code + "\": pager \"" + pagerFiltered + "\" (expected " + expected + " matching set(s)), rendered codes " + head(shown, 10)
                             + (foreign.isEmpty() ? "" : "; NON-matching rows " + foreign) + "; after clearing the pager counts " + restored + " of " + sets.size());
@@ -211,10 +230,10 @@ public class Sterilization extends InventoryReadOnlyCases {
 
         tc(LOG_HISTORY, "Verify View Log History opens and displays history details",
                 "1. Click the eye (View Log History) button of the first Completed set. 2. Read the Audit History popup. 3. Close it with its Close button.",
-                "POST ... (" + LOG_FLAG + ") answers HTTP 200; the popup \"Audit History - <set name>\" opens with at least one history row (date-time, user, action); Close hides it.",
+                "GET " + LOG_API + " answers HTTP 200; the popup \"Audit History - <set name>\" opens with at least one history row (date-time, user, action); Close hides it.",
                 () -> {
                     SetRow s = firstCompletedSet();
-                    if (s == null) return b(LOG_HISTORY, "No Completed set in the search window to show a history for.");
+                    if (s == null) return b(LOG_HISTORY, "No Completed set on the first page of the search to show a history for.");
                     History h = st.openHistory(s);
                     boolean hasCompletedEntry = h.rows.stream().anyMatch(r -> r.matches("(?i).*\\bcompleted\\b.*"));
                     st.closeHistory(h);
@@ -229,7 +248,8 @@ public class Sterilization extends InventoryReadOnlyCases {
                 "The whole heading text fits in its column (not cut off).",
                 () -> {
                     int[] fit = st.headingFit("View Log History");
-                    if (fit == null) return d(LOG_HEADING, "The List Of Set grid has no \"View Log History\" heading.");
+                    if (fit == null) return skip(LOG_HEADING, "Not applicable to the redesigned screen: there is no \"View Log History\" column heading any more"
+                            + " (headings now: " + st.setHeaders() + "; View Log History is a button in the Action column). The manual observation cannot be re-checked.");
                     boolean cut = fit[0] > fit[1] + 1;
                     return v(LOG_HEADING, !cut, "At a " + st.viewport() + " window the heading text needs " + fit[0] + " px and its column gives it " + fit[1] + " px"
                             + (cut ? " - the heading is CUT OFF" : " - it fits") + " (manual observation: cut off in a narrower window)");
@@ -250,7 +270,8 @@ public class Sterilization extends InventoryReadOnlyCases {
                     if (!c.opened) return d(READ_ONLY, "The completed-set view could not be inspected: " + c.error);
                     List<Control> editable = c.editable();
                     List<String> writes = writesSince(w0);
-                    boolean ok = c.banner.toLowerCase().contains("read-only") && editable.isEmpty() && c.controls.size() > 0 && writes.isEmpty();
+                    boolean ok = c.banner.toLowerCase().contains("read-only") && editable.isEmpty() && c.controls.size() > 0 && writes.isEmpty()
+                            && c.tabsSeen.equals(com.kpj.pages.AncillaryServices_page.CSSD_page.Sterilization.TABS);
                     return v(READ_ONLY, ok, "Opened " + s + " at " + c.route + "; banner \"" + c.banner + "\"; tabs " + c.tabsSeen + "; " + c.controls.size() + " field(s) checked, "
                             + (editable.isEmpty() ? "all read-only" : editable.size() + " EDITABLE: " + editable) + (writes.isEmpty() ? "" : "; WRITE ATTEMPTS ABORTED " + writes)
                             + "; back on the list: " + (back ? "yes" : "NO"));
@@ -261,14 +282,14 @@ public class Sterilization extends InventoryReadOnlyCases {
                         + " Nothing is changed.",
                 "Every completed set names the user who started and the user who completed the sterilization (neither dropdown shows --select--).",
                 () -> {
-                    List<SetRow> done = sets.stream().filter(SetRow::completed).limit(Math.max(1, maxCompleted)).collect(Collectors.toList());
+                    List<SetRow> done = pageOne.stream().filter(SetRow::completed).filter(this::settled).limit(Math.max(1, maxCompleted)).collect(Collectors.toList());
                     if (done.isEmpty()) return b(PROCESS_USERS, "No Completed set in the search window to open.");
                     List<String> blank = new ArrayList<>(), named = new ArrayList<>(), notOpened = new ArrayList<>();
                     for (SetRow s : done) {
                         Completed c = (firstCompleted != null && firstCompleted.opened && firstCompleted.set.key().equals(s.key())) ? firstCompleted : st.inspectCompleted(s);
                         if (c != firstCompleted) backToSets();
                         if (!c.opened) { notOpened.add(s.code + " (" + c.error + ")"); continue; }
-                        String line = s.code + " " + s.dateTime + " (ID " + s.id + "): Start By " + c.startBy + ", End By " + c.endBy;
+                        String line = s.code + " " + s.dateTime + " (" + c.route + "): Start By " + c.startBy + ", End By " + c.endBy;
                         if (c.startBy.blank() || c.endBy.blank()) blank.add(line); else named.add(s.code + " " + s.dateTime + ": \"" + c.startBy.shown + "\" / \"" + c.endBy.shown + "\"");
                     }
                     if (blank.isEmpty() && named.isEmpty()) return b(PROCESS_USERS, "None of the " + done.size() + " Completed sets could be opened: " + notOpened);
@@ -309,7 +330,15 @@ public class Sterilization extends InventoryReadOnlyCases {
     private Outcome d(String check, String actual) { results.put(check, "FAIL"); return defect(actual); }
     private Outcome b(String check, String actual) { results.put(check, "BLOCKED"); return blocked(actual); }
 
-    private SetRow firstCompletedSet() { return sets.stream().filter(SetRow::completed).findFirst().orElse(null); }
+    private Outcome skip(String check, String actual) { results.put(check, "BLOCKED"); return blocked(actual); }
+
+    /** The application keeps a completed set editable for 24 hours, so the read-only checks use sets dated at least two days ago. */
+    private boolean settled(SetRow s) {
+        LocalDate d = parseAnyDate(s.dateTime);
+        return d != null && d.isBefore(LocalDate.now().minusDays(1));
+    }
+
+    private SetRow firstCompletedSet() { return pageOne.stream().filter(SetRow::completed).filter(this::settled).findFirst().orElse(null); }
 
     /** Back from the completed-set view, then repeat the search (Back resets the dates to today and empties the grid). */
     private boolean backToSets() {
@@ -317,7 +346,7 @@ public class Sterilization extends InventoryReadOnlyCases {
         if (!back) return false;
         st.dates(from, to);
         st.search();
-        return st.gridRows(SET_GRID) == sets.size();
+        return st.pagerTotal() == sets.size();
     }
 
     private String statusOf(String check) {

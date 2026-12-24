@@ -1,149 +1,215 @@
 package com.kpj.pages.Inventory_page.POS_page;
 
-import com.kpj.pages.Inventory_page.ReadOnlyScreen;
+import com.kpj.pages.BasePage;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
-import com.microsoft.playwright.Response;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Inventory &gt; POS &gt; <b>Quotation Estimation</b> — Page Object (read-only use).
- *
- * <p>Locators from the live DOM (hisdemo v2026.11.13.455, manual test 13/11/2026):</p>
- * <ul>
- *   <li>List {@code #/QuotationEstimation} (BillEstimationListController): {@code BillEstimation.fromdate / .todate},
- *       Search = {@code fngetBillEstimationMasterGrid()}, Add = link {@code AddEstimationMaster()} (shown when
- *       Access.IsAdd); ui-grid {@code gridOptions}. API {@code api/BillEstimation/Fetch} ExecFlag GRID.</li>
- *   <li>Add {@code #/add-QuotationEstimation} (BillEstimationController): MRN {@code BillEstimation.MRNo} + search
- *       {@code SearchPatientByMRNo();} + popup {@code openPopupScreen();}; Reg. Type radios
- *       {@code BillEstimations.opd_ipd} 0=OPD 1=IPD 2=External Patient (IPD and External share id radios-1);
- *       names {@code BillEstimation.firstName / lastName}; selects {@code .genderid .companyid .tariffid .classid
- *       .storeid .billtemplateid}; External-Patient item row {@code #txtItemCode} / {@code #txtServiceName}
- *       (autocomplete, API {@code api/GRN/fetchItemByStore}); Add Bill Template = {@code GetBillTemplateServices()};
- *       Submit = {@code IUDBillEstimation()} and Print = {@code PrintBillEstimation()} - BOTH post
- *       {@code api/BillEstimation/IUD} (blocked by the read-only guard); Cancel = {@code Clear()}, Back = {@code fnBack()}.</li>
- * </ul>
+ * Inventory &gt; Point Of Sale &gt; Quotation Estimation in the new nHIS UI: list with Search / Print / Attachment, and the Add form
+ * with pharmacy items and bill templates (Billing &gt; Bill Estimation is a different screen that shares the save service).
  */
-public class QuotationEstimation extends ReadOnlyScreen {
+public class QuotationEstimation extends BasePage {
 
-    public static final String LIST_ROUTE = "#/QuotationEstimation";
-    public static final String ADD_ROUTE = "#/add-QuotationEstimation";
-    public static final String LIST_READY = "[ng-controller='BillEstimationListController'] [ui-grid='gridOptions']";
-    public static final String LIST_API = "api/BillEstimation/Fetch";
-    public static final String ITEM_API = "api/GRN/fetchItemByStore";
+    public static final String ROUTE = "/billing/quotation-estimation";
 
-    public static final String TEMPLATE = "BillEstimation.billtemplateid";
-    public static final String TARIFF = "BillEstimation.tariffid";
-    public static final String CLASS = "BillEstimation.classid";
-    public static final String TOTAL = "BillEstimation.totalbillamount";
-    public static final String FIRST_NAME = "BillEstimation.firstName";
-    public static final String LAST_NAME = "BillEstimation.lastName";
+    public final PurchaseUi ui;
 
-    public QuotationEstimation(Page page) { super(page); }
+    public QuotationEstimation(Page page) { super(page); this.ui = new PurchaseUi(page); }
 
-    public boolean openList() {
-        if (isOnRoute(ADD_ROUTE)) { clickNg("fnBack()"); waitForAngular(2000); }
-        return openViaMenu("^\\s*POS\\s*$", LIST_ROUTE, LIST_READY);
-    }
+    public boolean openList() { return ui.open("Inventory", "Point Of Sale", ROUTE) && ui.ready("Search"); }
 
-    public void setListDates(String from, String to) {
-        setNgInput("BillEstimation.fromdate", from);
-        setNgInput("BillEstimation.todate", to);
-    }
-
-    public int searchList() {
-        Response r = clickAndWaitForApi("fngetBillEstimationMasterGrid()", LIST_API, 30000);
-        waitForAngular(1000);
-        return r == null ? 0 : r.status();
-    }
-
-    /** List → Add; a fresh form each time (the list's Add link resets the controller). */
     public boolean openAddForm() {
-        if (isOnRoute(ADD_ROUTE)) { clickNg("fnBack()"); waitForAngular(2000); }
-        if (!openList()) return false;
-        clickNg("AddEstimationMaster()");
-        try {
-            page.waitForFunction("() => !!document.querySelector('[ng-click=\"IUDBillEstimation()\"]')", null,
-                    new Page.WaitForFunctionOptions().setTimeout(60000));
-        } catch (Exception ignore) { }
-        waitForAngular(2500);
-        hookAlerts();
-        return isOnRoute(ADD_ROUTE);
+        if (!page.url().replaceFirst("\\?.*", "").endsWith(ROUTE) && !openList()) return false;
+        ui.action("Add").click();
+        boolean ready = ui.ready("Submit");
+        ui.pause(1500);
+        return ready;
     }
 
-    /** Current Reg. Type model value ("0" OPD, "1" IPD, "2" External Patient). */
-    public String regType() {
-        Object r = page.evaluate("() => { const e = document.querySelector('input[ng-model=\"BillEstimations.opd_ipd\"]');"
-                + " const s = e && angular.element(e).scope(); return s && s.BillEstimations ? String(s.BillEstimations.opd_ipd) : ''; }");
-        return r == null ? "" : r.toString();
+    // ---- form ----------------------------------------------------------------------------------------------------------
+
+    public void chooseType(String label) {
+        page.getByLabel(label, new Page.GetByLabelOptions().setExact(true)).first().check();
+        ui.pause(1200);
     }
 
-    /** Click the TEXT label "External Patient." (what a user clicks most of the time). */
-    public void clickExternalPatientLabel() {
-        page.locator("label.radio-inline", new Page.LocatorOptions().setHasText("External Patient")).first().click(new com.microsoft.playwright.Locator.ClickOptions().setPosition(60, 8));
-        waitForAngular(800);
-    }
-
-    /** Click the radio circle of a Reg. Type value directly ("0", "1", "2"). */
-    public void clickRegTypeRadio(String value) {
-        page.locator("input[type='radio'][ng-model='BillEstimations.opd_ipd'][value='" + value + "']").click();
-        waitForAngular(800);
-    }
-
-    public boolean itemRowVisible() { return isVisible("#txtItemCode") && isVisible("#txtServiceName"); }
-
-    /** Type into an autocomplete box like a user and wait for the item API. Returns {status, body} or null. */
-    public String[] typeItemLookup(String css, String text, int timeoutMs) {
-        page.locator(css).fill("");
-        try {
-            Response r = page.waitForResponse(x -> x.url().contains(ITEM_API), new Page.WaitForResponseOptions().setTimeout(timeoutMs),
-                    () -> page.locator(css).type(text, new com.microsoft.playwright.Locator.TypeOptions().setDelay(120)));
-            String body = "";
-            try { body = r.text(); } catch (Exception ignore) { }
-            return new String[]{String.valueOf(r.status()), trim(body, 200)};
-        } catch (Exception e) {
-            System.out.println("typeItemLookup(" + css + "): no " + ITEM_API + " request - " + trim(e.getMessage(), 120));
-            return null;
+    /** Enters the MRN and clicks Find Patient; returns the name that was filled in, or "" (then see {@link #lastMessage}). */
+    public String findPatient(String mrn) {
+        page.locator("#be-mrn").fill(mrn);
+        lastMessage = "";
+        ui.action("Find Patient").click();
+        for (int i = 0; i < 24; i++) {
+            ui.pause(500);
+            lastMessage = ui.toastNow();
+            if (!ui.value("#be-fn").isEmpty() || !lastMessage.isEmpty()) break;
         }
+        ui.pause(1500);
+        return ui.value("#be-fn");
     }
 
-    /** Autocomplete suggestions currently shown. */
-    public int suggestionCount() {
-        Object r = page.evaluate("() => [...document.querySelectorAll('.auto-complete-container li, .auto-complete-item, ul.auto-complete-list li')]"
-                + ".filter(e => e.offsetParent !== null && e.innerText.trim()).length");
-        return r instanceof Number ? ((Number) r).intValue() : 0;
+    /** Fills the form of an External Patient; returns what was chosen, "" when a dropdown stayed empty. */
+    public String fillExternal(String name, String today, String wantedStore) {
+        chooseType("External Patient");
+        ui.fill(page.locator("#be-fn"), name);
+        ui.fill(page.locator("#be-mob"), "123456789");
+        ui.fill(page.locator("#be-age"), "30");
+        String gender = ui.choose("be-gender", 0, "Female");
+        if (ui.value("#be-date").isEmpty()) ui.pickDate("be-date", today);
+        String store = ui.choose("be-store", 0, wantedStore);
+        String payor = ui.choose("be-co", 0, "SELFPAY / CASH CUSTOMER", "SELFPAY");
+        ui.pause(3000);                       // choosing the company sets the pricing policy again
+        if (ui.chosen("be-tariff").toLowerCase().contains("select")) ui.choose("be-tariff", 0, "SELFPAY");
+        ui.choose("be-class", 0, "Out Patient");
+        ui.pause(1000);
+        String tariff = ui.chosen("be-tariff"), cls = ui.chosen("be-class");
+        boolean ok = !gender.isEmpty() && !store.isEmpty() && !payor.isEmpty() && !tariff.toLowerCase().contains("select") && !cls.toLowerCase().contains("select");
+        lastForm = name + ", " + gender + ", " + store + ", " + payor + ", " + tariff + ", " + cls;
+        return ok ? lastForm : "";
     }
 
-    public void clickAddBillTemplate() { clearCaptured(); clickNg("GetBillTemplateServices()"); waitForAngular(2500); }
+    /** What {@link #fillExternal} left in the form, also when something stayed empty. */
+    public String lastForm = "";
 
-    /** Service grid rows: [code, name, qty, unitPrice, total]. */
-    @SuppressWarnings("unchecked")
-    public List<String[]> serviceRows() {
-        Object r = page.evaluate("() => [...document.querySelectorAll('[ng-click^=\"RemoveService\"]')].filter(b => b.offsetParent !== null)"
-                + ".map(b => [...b.closest('tr').querySelectorAll('td')].slice(1).map(td => td.innerText.trim()))");
-        List<String[]> out = new ArrayList<>();
-        if (r instanceof List) for (Object row : (List<Object>) r) out.add(((List<String>) row).toArray(new String[0]));
+    public String lastMessage = "";
+
+    public String chooseTemplate(String name) { return ui.choose("be-tpl", 0, name); }
+
+    public String addTemplate() { return ui.act(ui.action("Add Bill Template"), 4000); }
+
+    // ---- items ---------------------------------------------------------------------------------------------------------
+
+    /** Types the item's name and picks it; true when its code is filled in. */
+    public boolean pickItem(String text, String code) {
+        ui.pickSuggestion("main #be-iname", text, code);
+        return ui.value("main #be-icode").equals(code);
+    }
+
+    private Locator batchList() { return page.locator("[role=dialog]:visible").filter(new Locator.FilterOptions().setHasText("Batch List")); }
+
+    /** Enter in Code opens the Batch List; returns one text per batch: name | batch | expiry | MRP | factor | quantity. */
+    public java.util.List<String> openBatches() {
+        page.locator("main #be-icode").press("Enter");
+        java.util.List<String> out = new java.util.ArrayList<>();
+        Locator rows = batchList().locator(".ag-row");
+        for (int i = 0; i < 24 && rows.count() == 0; i++) ui.pause(500);
+        ui.pause(800);
+        for (int i = 0; i < rows.count(); i++) {
+            java.util.List<String> cells = new java.util.ArrayList<>();
+            for (String c : rows.nth(i).locator("[role=gridcell]").allInnerTexts()) cells.add(PurchaseUi.clean(c));
+            out.add(String.join(" | ", cells));
+        }
         return out;
     }
 
-    public void removeServiceRow(int index) {
-        page.locator("[ng-click^='RemoveService']").nth(index).click();
-        waitForAngular(1200);
+    /** Clicks the first batch; true when the list closed. */
+    public boolean chooseBatch() {
+        batchList().locator(".ag-row [role=gridcell]").first().click();
+        for (int i = 0; i < 10 && batchList().count() > 0; i++) ui.pause(400);
+        return batchList().count() == 0;
     }
 
-    public String total() { String v = inputValue(TOTAL); return v == null ? "" : v.trim(); }
-
-    public static double money(String s) {
-        if (s == null || s.trim().isEmpty()) return 0;
-        try { return Double.parseDouble(s.replace(",", "").trim()); } catch (NumberFormatException e) { return Double.NaN; }
+    /** Quantity + Enter; returns the number of lines. */
+    public int addItem(String quantity) {
+        int before = serviceCount();
+        Locator q = page.locator("main #PSqty");
+        q.click();
+        q.press("Control+a");
+        q.pressSequentially(quantity);
+        q.press("Enter");
+        for (int i = 0; i < 16 && serviceCount() == before; i++) ui.pause(500);
+        ui.pause(600);
+        return serviceCount();
     }
 
-    public void clickSubmit() { clearCaptured(); clickNg("IUDBillEstimation()"); waitForAngular(2500); }
+    public void unitPrice(int index, String price) {
+        Locator box = services().nth(index).locator("input[aria-label^='Unit price']").first();
+        box.fill(price);
+        box.press("Tab");
+        ui.pause(1000);
+    }
 
-    public void clickPrint() { clearCaptured(); clickNg("PrintBillEstimation()"); waitForAngular(2500); }
+    private Locator services() {
+        return page.locator("main .ag-row:visible").filter(new Locator.FilterOptions().setHas(page.locator("button")));
+    }
 
-    public void clickCancel() { clickNg("Clear()"); waitForAngular(1500); }
+    public int serviceCount() { return services().count(); }
 
-    public void clickBack() { clickNg("fnBack()"); waitForAngular(2000); }
+    public String service(int index) { return PurchaseUi.clean(services().nth(index).innerText()); }
+
+    private static double money(String s) { return Double.parseDouble(s.replace(",", "")); }
+
+    /** Total Amount (last column) of one service. */
+    public double serviceAmount(int index) {
+        Matcher m = Pattern.compile("([\\d,]+\\.\\d{2})\\s*$").matcher(service(index));
+        return m.find() ? money(m.group(1)) : 0;
+    }
+
+    public double servicesTotal() {
+        double sum = 0;
+        for (int i = 0; i < serviceCount(); i++) sum += serviceAmount(i);
+        return sum;
+    }
+
+    /** The screen's Total Bill Amount. */
+    public double total() {
+        Matcher m = Pattern.compile("Total Bill Amount\\s*:?\\s*([\\d,]+(?:\\.\\d+)?)").matcher(PurchaseUi.clean(page.locator("main").innerText()));
+        return m.find() ? money(m.group(1)) : 0;
+    }
+
+    public void removeService(int index) {
+        services().nth(index).locator("button").first().click();
+        ui.pause(1000);
+        Locator yes = ui.confirmYes();
+        if (yes.count() > 0) yes.click();
+        ui.pause(1000);
+    }
+
+    public String submit() { return ui.act(ui.button("Submit"), 40000); }
+
+    public String printForm() { return ui.act(ui.action("Print"), 5000); }
+
+    public String cancel() {
+        ui.button("Cancel").click();
+        ui.pause(1500);
+        return ui.value("#be-mrn") + ui.value("#be-fn");
+    }
+
+    public boolean back() {
+        ui.action("Back").click();
+        ui.pause(2500);
+        return page.url().replaceFirst("\\?.*", "").endsWith(ROUTE);
+    }
+
+    // ---- list ----------------------------------------------------------------------------------------------------------
+
+    public int search() {
+        ui.searchList("/api/billing/bill-estimation/list");
+        return services().count();
+    }
+
+    public int rowsOf(String text) { return services().filter(new Locator.FilterOptions().setHasText(text)).count(); }
+
+    public String rowText(String text) { return PurchaseUi.clean(services().filter(new Locator.FilterOptions().setHasText(text)).first().innerText()); }
+
+    public Locator rowButton(String text, String label) {
+        return services().filter(new Locator.FilterOptions().setHasText(text)).first().locator("button[aria-label^='" + label + "'], button:text-is('" + label + "')").first();
+    }
+
+    public void filterList(String text) { page.locator("main input[placeholder*='Search'], main input[aria-label*='Search']").first().fill(text); ui.pause(1200); }
+
+    /** Opens the row's Attachment dialog and closes it again; returns what it showed. */
+    public String attachment(String text) {
+        rowButton(text, "Attachment").click();
+        ui.pause(2500);
+        Locator d = page.locator("[role=dialog]:visible").filter(new Locator.FilterOptions().setHasText("Document"));
+        if (d.count() == 0) return "";
+        String shown = PurchaseUi.clean(d.last().innerText());
+        d.last().locator("button:text-is('Close')").last().click();
+        ui.pause(800);
+        return shown.substring(0, Math.min(120, shown.length()));
+    }
 }
