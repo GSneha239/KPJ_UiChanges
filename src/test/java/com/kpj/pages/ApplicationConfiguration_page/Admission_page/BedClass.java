@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Admission &gt; <b>Bed Class</b> — Page Object, rewritten against the
  * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: reached via the sidebar's own "Search menu" box ({@code /ipd/masters/bed-class}). The
+ * <p>Confirmed live: reached via the sidebar's Application Configuration, Admission Configuration ({@code /ipd/masters/bed-class}). The
  * Add form ({@code /ipd/masters/bed-class/new}) has <b>Bed Class Code</b> ({@code #bc-code}) and
  * <b>Room Type</b> ({@code #bc-name}, a plain text field despite the label), an optional Encounter Type
  * dropdown, a 1-row <b>Location</b> table and a ~550-row <b>Pricing Policy</b> table. Both tables'
@@ -40,29 +40,16 @@ public class BedClass extends BasePage {
 
     // ---- navigation (same pattern confirmed live on Room Type / Admission CheckList) -------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
-        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll('nav a[href]')].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Admission Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Admission Configuration could not be opened in the menu"); return ""; }
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/ipd/masters/bed-class']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Bed Class");
-        if (href.isEmpty()) { problems.add("menu search for \"Bed Class\" found no link"); return onBedClassScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Bed Class\" is not listed under Admission Configuration for this login"); return onBedClassScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Bed Class menu link could not be clicked"); }

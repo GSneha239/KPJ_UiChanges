@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Admission &gt; <b>Bed</b> ("Bed Master") — Page Object, rewritten against
  * the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: reached via the sidebar's own "Search menu" box ({@code /ipd/masters/bed}). The Add
+ * <p>Confirmed live: reached via the sidebar's Application Configuration, Admission Configuration ({@code /ipd/masters/bed}). The Add
  * form ({@code /ipd/masters/bed/new}) has <b>Code</b> ({@code #bd-code}) and <b>Bed Number</b> ({@code #bd-no})
  * text fields, a pre-filled Location, and NINE PrimeNG {@code p-select} dropdowns in this fixed order: Bed
  * Type, Ward*, Room Type*, Room*, Bed Class*, Department, Sub Department, Bed Charge Service, Nursing Charge
@@ -45,29 +45,16 @@ public class Bed extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Admission Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Admission Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/ipd/masters/bed']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Bed Master");
-        if (href.isEmpty()) { problems.add("menu search for \"Bed Master\" found no link"); return onBedScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Bed Master\" is not listed under Admission Configuration for this login"); return onBedScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Bed Master menu link could not be clicked"); }

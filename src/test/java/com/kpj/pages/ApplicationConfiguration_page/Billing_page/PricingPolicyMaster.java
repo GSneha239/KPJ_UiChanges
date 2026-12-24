@@ -25,21 +25,8 @@ public class PricingPolicyMaster extends PriceRevisionApplicability {
 
     @Override
     public boolean navigateViaMenu() {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill("Pricing Policy Master", new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return onScreen(); }
-        page.waitForTimeout(600);
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Billing Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Billing Configuration could not be opened in the menu"); return onScreen(); }
         try {
             page.locator("nav a[href='/billing/pricing-policies']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Pricing Policy Master menu link could not be clicked"); }

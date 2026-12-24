@@ -1,6 +1,7 @@
 package com.kpj.pages.ApplicationConfiguration_page;
 
 import com.kpj.pages.BasePage;
+import com.kpj.pages.SidebarMenu;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
@@ -9,7 +10,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Shared behaviour of the simple master screens in the redesigned nHIS UI: open from the sidebar search,
+ * Shared behaviour of the simple master screens in the redesigned nHIS UI: open from the sidebar module by module,
  * fill, submit, read the toast, and search the saved record in the table's own filter box.
  *
  * <p>Two designs exist: {@code /masters/common/*} has the form on the list page and a "Filter Code" box;
@@ -17,13 +18,12 @@ import java.util.regex.Pattern;
  */
 public class MasterScreen extends BasePage {
 
-    private static final String MENU_SEARCH = "input[aria-label='Search menu'], input[placeholder='Search menu']";
-
     /** Lists of ~8,000 options freeze the page for several seconds while they are drawn. */
     private static final int LARGE_LIST_MS = 45000;
 
     private final String menuQuery;
     private final String path;
+    private String module;
 
     public final List<String> problems = new ArrayList<>();
     public String lastCode = "", lastRemark = "", lastToast = "";
@@ -33,18 +33,24 @@ public class MasterScreen extends BasePage {
         super(page);
         this.menuQuery = menuQuery;
         this.path = path;
+        // the folder is named after the module: "BloodBank_page" is "Blood Bank"
+        this.module = getClass().getPackageName().replaceAll(".*\\.", "").replace("_page", "").replaceAll("(?<=[a-z])(?=[A-Z])", " ");
     }
+
+    /** The module under Application Configuration, when it differs from the folder of the script. */
+    public void module(String name) { module = name; }
 
     public boolean ok() { return problems.isEmpty(); }
 
     public boolean navigateViaMenu() {
         problems.clear();
         try {
-            Locator search = page.locator(MENU_SEARCH).first();
-            if (!search.isVisible()) page.locator("button[aria-label='Toggle menu']").first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.fill(menuQuery, new Locator.FillOptions().setTimeout(8000));
-            page.locator("nav a[href='" + path + "']").first().click(new Locator.ClickOptions().setTimeout(8000));
-        } catch (Exception e) { problems.add("\"" + menuQuery + "\" could not be opened from the menu"); }
+            SidebarMenu.open(page, "Application Configuration", SidebarMenu.configurationGroup(module), path);
+        } catch (Exception e) {
+            System.out.println("MasterScreen.navigateViaMenu: " + e.getMessage());
+            problems.add("\"" + menuQuery + "\" is not listed under Application Configuration, " + SidebarMenu.configurationGroup(module) + " for this login");
+            return false;
+        }
         waitUntilOnScreen();
         page.waitForTimeout(1200);
         return onScreen();
@@ -75,16 +81,16 @@ public class MasterScreen extends BasePage {
     }
 
     protected void type(String id, String value, String what) {
+        Locator box = page.locator("#" + id);
         try {
-            Locator box = page.locator("#" + id);
             box.fill(value, new Locator.FillOptions().setTimeout(8000));
             if (!value.equals(box.inputValue())) problems.add(what + " shows \"" + box.inputValue() + "\" instead of \"" + value + "\"");
-        } catch (Exception e) { problems.add(what + " could not be entered"); }
+        } catch (Exception e) { problems.add(what + (box.count() > 0 && box.isDisabled() ? " is locked on the form, so nothing can be entered" : " could not be entered")); }
     }
 
     /** Opens the list, searches it for {@code text} when it has a search box (some hold ~8,000 entries), selects the first match. */
     protected String select(String inputId, String text, String what) {
-        return select(page.locator("p-select[inputid='" + inputId + "']"), text, new Locator.FilterOptions().setHasText(text), what);
+        return select(page.locator("p-select[inputid='" + inputId + "'], p-select:has(#" + inputId + ")").first(), text, new Locator.FilterOptions().setHasText(text), what);
     }
 
     protected String select(Locator dropdown, String text, Locator.FilterOptions wanted, String what) {
@@ -108,6 +114,21 @@ public class MasterScreen extends BasePage {
         }
     }
 
+    /** Types {@code text} into a box that suggests entries and selects the first suggestion. */
+    protected String selectSuggestion(String id, String text, String what) {
+        try {
+            page.locator("#" + id).fill("", new Locator.FillOptions().setTimeout(8000));
+            page.locator("#" + id).pressSequentially(text);
+            Locator option = page.locator(".p-autocomplete-overlay li:visible").first();
+            option.waitFor(new Locator.WaitForOptions().setTimeout(15000));
+            String chosen = option.innerText().trim();
+            if (chosen.toLowerCase().contains("no result")) { problems.add(what + " has no entry for \"" + text + "\""); return ""; }
+            option.click();
+            page.waitForTimeout(400);
+            return chosen;
+        } catch (Exception e) { problems.add(what + " \"" + text + "\" could not be selected"); return ""; }
+    }
+
     /** Selects {@code label} in a plain (non-searchable) dropdown. */
     protected void choose(String id, String label, String what) {
         try { page.locator("#" + id).selectOption(new com.microsoft.playwright.options.SelectOption().setLabel(label), new Locator.SelectOptionOptions().setTimeout(8000)); }
@@ -128,7 +149,7 @@ public class MasterScreen extends BasePage {
         try { button(buttonText).click(new Locator.ClickOptions().setTimeout(8000)); }
         catch (Exception e) { problems.add("the " + buttonText + " button could not be clicked"); return ""; }
         try {
-            Locator toast = page.locator(".toast:visible").first();
+            Locator toast = message();
             toast.waitFor(new Locator.WaitForOptions().setTimeout(20000));
             lastToast = toast.innerText().replaceAll("\\s+", " ").trim();
             toastPng = page.screenshot();
@@ -136,16 +157,25 @@ public class MasterScreen extends BasePage {
         return lastToast;
     }
 
+    /** Where the screen shows the answer to a save. */
+    protected Locator message() { return page.locator(".toast:visible").first(); }
+
     public boolean rejectedAsDuplicate() { return lastToast.toLowerCase().matches(".*(already|exist|duplicate).*"); }
 
-    public boolean saveSucceeded() { return lastToast.toLowerCase().contains("success") && !rejectedAsDuplicate(); }
+    /** Some screens misspell the word ("added succesfully"), so one or two s are both accepted. */
+    public boolean saveSucceeded() {
+        String toast = lastToast.toLowerCase();
+        return toast.matches("(?s).*\\bsucces+.*") && !rejectedAsDuplicate();
+    }
+
+    /** The table's code filter, or its general search box when it has no code filter. */
+    protected Locator searchBox() { return page.locator("main input[aria-label='Filter Code'], main input[type=search]").last(); }
 
     /** Searches in the table's own filter box and returns the text of the rows left. */
     public List<String> searchInTable(String text) {
         waitUntilOnScreen();
         try {
-            page.locator("main input[aria-label='Filter Code'], main input[aria-label='Search the list']").last()
-                    .fill(text, new Locator.FillOptions().setTimeout(10000));
+            searchBox().fill(text, new Locator.FillOptions().setTimeout(10000));
         } catch (Exception e) { problems.add("the table's search box could not be used"); return new ArrayList<>(); }
         page.waitForTimeout(1500);
         return tableRows();
@@ -169,5 +199,42 @@ public class MasterScreen extends BasePage {
             page.waitForTimeout(1000);
         }
         return "";
+    }
+
+    /** Picks {@code date} in the calendar; the box itself cannot be typed in. */
+    protected String pickDate(String id, java.time.LocalDate date, String what) { return pickDate(page.locator("#" + id), date, what); }
+
+    protected String pickDate(Locator box, java.time.LocalDate date, String what) {
+        String wanted = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").format(date);
+        try {
+            Locator calendar = page.locator("[role=dialog][aria-label='Choose Date']");
+            // the calendar of the previous date can still be closing
+            for (int i = 0; i < 20 && calendar.count() > 0; i++) page.waitForTimeout(150);
+            box.click(new Locator.ClickOptions().setTimeout(8000));
+            page.waitForTimeout(700);
+            if (!calendar.isVisible())
+                page.locator("p-datepicker").filter(new Locator.FilterOptions().setHas(box)).locator(".p-datepicker-input-icon-container > *").first().click(new Locator.ClickOptions().setTimeout(8000));
+            calendar.waitFor(new Locator.WaitForOptions().setTimeout(8000));
+            calendar.locator("button[aria-label='Choose Year']").click(new Locator.ClickOptions().setTimeout(5000));
+            Locator years = calendar.locator(".p-datepicker-year");
+            years.first().waitFor(new Locator.WaitForOptions().setTimeout(5000));
+            for (int i = 0; i < 12; i++) {
+                int first = Integer.parseInt(years.first().innerText().trim().substring(0, 4)); // a selected year is written twice
+                if (date.getYear() >= first && date.getYear() < first + 10) break;
+                calendar.locator("button[aria-label='" + (date.getYear() < first ? "Previous" : "Next") + " Decade']").click();
+                page.waitForTimeout(250);
+            }
+            years.filter(new Locator.FilterOptions().setHasText(String.valueOf(date.getYear()))).click(new Locator.ClickOptions().setTimeout(5000));
+            calendar.locator(".p-datepicker-month").nth(date.getMonthValue() - 1).click(new Locator.ClickOptions().setTimeout(5000));
+            // the calendar numbers its months from 0
+            calendar.locator("[data-date='" + date.getYear() + "-" + (date.getMonthValue() - 1) + "-" + date.getDayOfMonth() + "']").first().click(new Locator.ClickOptions().setTimeout(5000));
+            page.waitForTimeout(400);
+            String shown = box.inputValue();
+            if (!wanted.equals(shown)) problems.add(what + " shows \"" + shown + "\" instead of \"" + wanted + "\"");
+        } catch (Exception e) {
+            System.out.println("MasterScreen.pickDate " + what + ": " + e.getMessage());
+            problems.add(what + " " + wanted + " could not be selected in the calendar");
+        }
+        return wanted;
     }
 }

@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Billing &gt; <b>Tax</b> — Page Object, rewritten against the redesigned
  * nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: reached via the sidebar's own "Search menu" box for "Tax Master"
+ * <p>Confirmed live: reached via the sidebar's Application Configuration, Billing Configuration
  * ({@code /billing/taxes}). The Add form ({@code /billing/taxes/new}, header "Add tax") has
  * {@code #tx-code} (Code*), {@code #tx-desc} (Description*), {@code #tx-pct} (Percentage*),
  * {@code #tx-ledger} (Account Ledger Name* — a numeric GL code, e.g. the existing "Service Tax" row uses
@@ -41,29 +41,16 @@ public class TaxMaster extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Billing Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Billing Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/taxes']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Tax Master");
-        if (href.isEmpty()) { problems.add("menu search for \"Tax Master\" found no link"); return onScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Tax Master\" is not listed under Billing Configuration for this login"); return onScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Tax Master menu link could not be clicked"); }

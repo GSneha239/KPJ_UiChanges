@@ -1,7 +1,7 @@
 package com.kpj.pages.ApplicationConfiguration_page.DietNutrition_page;
 
 import com.kpj.pages.ApplicationConfiguration_page.MasterScreen;
-import com.microsoft.playwright.Locator;
+import com.kpj.pages.SidebarMenu;
 import com.microsoft.playwright.Page;
 
 /**
@@ -18,10 +18,7 @@ public class DietTypeMaster extends MasterScreen {
     public boolean navigateViaMenu() {
         problems.clear();
         try {
-            Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']").first();
-            if (!search.isVisible()) page.locator("button[aria-label='Toggle menu']").first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.fill("Diet Type Master", new Locator.FillOptions().setTimeout(8000));
-            page.locator("nav a[href]").filter(new Locator.FilterOptions().setHasText("Diet Type Master")).first().click(new Locator.ClickOptions().setTimeout(8000));
+            if (!SidebarMenu.openByName(page, "Application Configuration", "Diet And Nutrition Configuration", "Diet Type Master")) throw new IllegalStateException("not listed");
             page.waitForURL(url -> !url.contains("/dashboard"), new Page.WaitForURLOptions().setTimeout(15000));
         } catch (Exception e) { problems.add("\"Diet Type Master\" could not be opened from the menu"); }
         page.waitForTimeout(2500);

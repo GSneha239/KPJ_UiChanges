@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Ambulance &gt; <b>Vehicle Type</b> — Page Object, rewritten against the
  * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: reached via the sidebar's own "Search menu" box searching for "Vehicle Type"
+ * <p>Confirmed live: reached via the sidebar's Application Configuration, Ambulance Configuration
  * ({@code /masters/common/vehicle-type}). This is the shared, generic "common master" component (the same
  * {@code #cm-code}/{@code #cm-desc} ids used by Floor/Discharge Destination/Discharge Type): the Code+Description
  * form is shown directly on the list page — there is no separate Add form and no record to tick first;
@@ -37,29 +37,16 @@ public class VehicleType extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Ambulance Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Ambulance Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href*='/masters/common/vehicle-type']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Vehicle Type");
-        if (href.isEmpty()) { problems.add("menu search for \"Vehicle Type\" found no link"); return onScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Vehicle Type\" is not listed under Ambulance Configuration for this login"); return onScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Vehicle Type menu link could not be clicked"); }

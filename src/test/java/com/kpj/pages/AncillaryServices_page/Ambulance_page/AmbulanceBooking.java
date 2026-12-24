@@ -52,18 +52,7 @@ public class AmbulanceBooking extends BasePage {
 
     protected boolean openFromMenu(String route, String label) {
         for (int attempt = 0; attempt < 3 && !urlIs(route); attempt++) {
-            Locator link = page.locator("a[href='" + route + "']");
-            if (!vis(link)) {
-                Locator search = page.getByPlaceholder("Search menu");
-                if (!vis(search)) {
-                    try { page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Toggle menu")).first().click(new Locator.ClickOptions().setTimeout(6000)); }
-                    catch (Exception ignore) { }
-                    waitForAngular(600);
-                }
-                try { search.first().fill(label, new Locator.FillOptions().setTimeout(6000)); } catch (Exception ignore) { }
-                waitForAngular(600);
-            }
-            try { link.first().click(new Locator.ClickOptions().setTimeout(6000)); }
+            try { com.kpj.pages.SidebarMenu.open(page, "Ancillary Services", "Ambulance", route); }
             catch (Exception e) { System.out.println("Ambulance.openFromMenu: " + firstLine(e)); }
             try { page.waitForURL(Pattern.compile(".*" + Pattern.quote(route) + "/?$"), new Page.WaitForURLOptions().setTimeout(15000)); } catch (Exception ignore) { }
             waitForAngular(800);

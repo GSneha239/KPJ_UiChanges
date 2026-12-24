@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Billing &gt; <b>Code Type</b> — Page Object, rewritten against the
  * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: reached via the sidebar's own "Search menu" box for "Code Type"
+ * <p>Confirmed live: reached via the sidebar's Application Configuration, Billing Configuration
  * ({@code /billing/masters/code-type}). This screen is the shared "Billing Common Master" component — the
  * same one behind Bill Status and Cancellation Reason — with a mandatory <b>Form Name</b> PrimeNG
  * {@code p-select} that must be set to <b>Code Type</b>, plus <b>Code</b> ({@code #bcm-code}) and
@@ -40,29 +40,16 @@ public class CodeType extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Billing Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Billing Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/masters/code-type']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Code Type");
-        if (href.isEmpty()) { problems.add("menu search for \"Code Type\" found no link"); return onScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Code Type\" is not listed under Billing Configuration for this login"); return onScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Code Type menu link could not be clicked"); }

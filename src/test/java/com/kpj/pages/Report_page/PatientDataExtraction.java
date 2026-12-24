@@ -1,63 +1,44 @@
 package com.kpj.pages.Report_page;
 
+import com.kpj.pages.ModuleScreen;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
-/**
- * Report &gt; <b>Patient Data Extraction</b> ({@code #/PatientAnalysisReport}) - the SAME screen as Ancillary Services &gt; CRM &gt; Patient Data
- * Extraction, reached through the sidebar's top-level <b>Report</b> group (Report Console, Patient Data Extraction, Patient Extraction Report).
- *
- * <p>Everything but the navigation (Visit Date range, Search, the grid, Save Data ...) is inherited from the CRM page object.</p>
- */
-public class PatientDataExtraction extends com.kpj.pages.AncillaryServices_page.CRM_page.PatientDataExtraction {
+import java.time.LocalDate;
+import java.util.List;
 
-    public PatientDataExtraction(Page page) { super(page); }
+/** Patient Data Extraction; the redesigned menu lists it under Ancillary Services, CRM as "CRM Patient Analysis Report". */
+public class PatientDataExtraction extends ModuleScreen {
 
-    private static final String JS =
-            "const norm=s=>(s||'').replace(/\\s+/g,' ').trim();"
-          + "const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);";
+    public PatientDataExtraction(Page page) { super(page, "Ancillary Services", "CRM", "CRM Patient Analysis Report", "/reports/crm-patient-analysis"); }
 
-    /**
-     * Sidebar: <b>Report</b> (EXACT text - "Report Console" is an entry INSIDE it) &rarr; Patient Data Extraction. The link is looked up inside the
-     * Report group's own {@code li}, because the CRM group lists the same route.
-     */
-    @Override
-    public boolean navigateViaMenu() {
-        try { page.waitForFunction("() => window.angular", null, new Page.WaitForFunctionOptions().setTimeout(30000)); } catch (Exception ignore) { }
-        page.waitForTimeout(1000);
-        for (int attempt = 0; attempt < 3 && !onScreen(); attempt++) {
-            expandMenuEntry(null, "^\\s*report\\s*$");
-            waitForAngular(800);
-            Object tagged = page.evaluate("() => {" + JS
-                    + " const top=[...document.querySelectorAll('a')].filter(vis).find(x=>/^\\s*report\\s*$/i.test(norm(x.textContent)));"
-                    + " const li=top&&top.closest('li'); if(!li) return false;"
-                    + " const l=[...li.querySelectorAll('a[href]')].find(x=>(x.getAttribute('href')||'').toLowerCase()==='#/patientanalysisreport'); if(!l) return false;"
-                    + " l.id='__pdrLink'; return true; }");
-            if (Boolean.TRUE.equals(tagged)) {
-                try { page.locator("#__pdrLink").click(new Locator.ClickOptions().setTimeout(6000)); }
-                catch (Exception e) {
-                    System.out.println("Report.PatientDataExtraction.nav: click failed - " + e.getMessage().split("\n")[0]);
-                    page.evaluate("() => { const e=document.getElementById('__pdrLink'); if(e) e.click(); }");
-                }
-                page.evaluate("() => { const e=document.getElementById('__pdrLink'); if(e) e.removeAttribute('id'); }");
-                waitForAngular(2500);
-            }
-        }
-        for (int i = 0; i < 60 && !onScreen(); i++) page.waitForTimeout(250);
-        waitForAngular(1000);
-        return onScreen();
+    public String enterVisitDates(LocalDate from, LocalDate to) {
+        problems.clear();
+        try { page.locator("main label").filter(new Locator.FilterOptions().setHasText("Visit Date")).locator("input[type=checkbox]").first().check(new Locator.CheckOptions().setTimeout(8000)); }
+        catch (Exception e) { problems.add("Visit Date could not be selected"); }
+        page.waitForTimeout(400);
+        return "Visit Date selected, From " + pickDate("pa-vf", from, "From") + " To " + pickDate("pa-vt", to, "To");
     }
 
-    /** Scroll the results grid to the top of the window so a screenshot shows the data. */
-    public void scrollGridIntoView() {
-        page.evaluate("() => { const g=document.querySelector('#grid1'); if(g) g.scrollIntoView({block:'start'}); }");
-        page.waitForTimeout(600);
+    public List<String> search() {
+        problems.clear();
+        if (!click(press("Search").last(), "Search")) return List.of();
+        page.waitForTimeout(2000);
+        return awaitRows(60000);
     }
 
-    /** Which table title the screen shows above the results: "List Of Item Enquiry", "Clinical Filter", or "" when neither is on screen. */
-    public String tableTitle() {
-        Object r = page.evaluate("() => { const t=(document.body.innerText||'').toLowerCase();"
-                + " return t.includes('list of item enquiry') ? 'List Of Item Enquiry' : t.includes('clinical filter') ? 'Clinical Filter' : ''; }");
-        return r == null ? "" : r.toString();
+    /** The MRNs of the patients on this page. */
+    @SuppressWarnings("unchecked")
+    public List<String> mrns() {
+        return (List<String>) page.evaluate("() => { const n = c => c.textContent.replace(/\\s+/g,' ').trim(), t = [...document.querySelectorAll('main table')].find(x => [...x.querySelectorAll('th')].some(h => n(h) === 'MRN'));"
+                + " if (!t) return []; const i = [...t.querySelectorAll('thead tr:first-child th')].findIndex(h => n(h) === 'MRN'); return [...t.querySelectorAll('tbody tr')].filter(r => r.cells.length > 3).map(r => n(r.cells[i])).filter(Boolean); }");
+    }
+
+    public List<String> filterByMrn(String mrn) {
+        problems.clear();
+        try { page.locator("input[aria-label='Filter MRN']").first().fill(mrn, new Locator.FillOptions().setTimeout(8000)); }
+        catch (Exception e) { problems.add("the MRN filter of the table could not be used"); }
+        page.waitForTimeout(2500);
+        return mrns();
     }
 }

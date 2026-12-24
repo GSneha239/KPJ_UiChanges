@@ -96,24 +96,10 @@ public class WasteBagTransaction extends BasePage {
 
     // ---- navigation -------------------------------------------------------------------
 
-    /** Side menu: Toggle menu -&gt; search "Waste" -&gt; Bio Medical Waste -&gt; Waste Bag Transaction. */
+    /** Side menu: Ancillary Services -&gt; Bio Medical Waste -&gt; Waste Bag Transaction. */
     public boolean navigateViaMenu() {
         for (int attempt = 0; attempt < 3 && !onListScreen(); attempt++) {
-            Locator link = page.locator("a[href='" + ROUTE + "']");
-            if (!visible(link)) {
-                Locator search = page.getByPlaceholder("Search menu");
-                if (!visible(search)) {
-                    try { page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Toggle menu")).first().click(new Locator.ClickOptions().setTimeout(6000)); } catch (Exception ignore) { }
-                    waitForAngular(600);
-                }
-                try { search.first().fill("Waste Bag", new Locator.FillOptions().setTimeout(6000)); } catch (Exception ignore) { }
-                waitForAngular(600);
-                if (!visible(link)) {
-                    try { page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName(Pattern.compile("Bio Medical Waste", Pattern.CASE_INSENSITIVE))).first().click(new Locator.ClickOptions().setTimeout(4000)); } catch (Exception ignore) { }
-                    waitForAngular(500);
-                }
-            }
-            try { link.first().click(new Locator.ClickOptions().setTimeout(6000)); }
+            try { com.kpj.pages.SidebarMenu.open(page, "Ancillary Services", "Bio Medical Waste", ROUTE); }
             catch (Exception e) { System.out.println("WasteBagTransaction.navigateViaMenu: " + firstLine(e)); }
             waitForListScreen(20000);
         }

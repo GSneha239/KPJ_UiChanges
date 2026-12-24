@@ -1,29 +1,12 @@
 package com.kpj.tests.ApplicationConfiguration_page.Patient_page;
 
-import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
-
-import java.util.List;
-import java.util.Map;
-
-// The page object is also named EncounterType — referenced by its fully-qualified name.
+import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
 
 /**
- * Application Configuration &gt; Patient &gt; <b>Encounter Type</b>.
- *
- * <ol>
- *   <li>Open <b>Application Configuration</b> → <b>Patient</b> → <b>Encounter Type</b> (an inline screen: no Add button).</li>
- *   <li>Enter a unique <b>Code</b> and <b>Encounter Type</b>.</li>
- *   <li>Select the <b>Store</b>.</li>
- *   <li>Click <b>Submit</b> and verify the success message.</li>
- *   <li>Verify the new record in the table (Code, Encounter Type as Remark, Active).</li>
- * </ol>
- *
- * <p>&#9888; A passing run SAVES one REAL Encounter Type. Pin the store with {@code -Det.store=}.</p>
+ * Application Configuration &gt; Patient &gt; <b>Encounter Type</b>: Add, enter Code, Description and Status,
+ * Submit, verify the success toast, then find the saved record in the table. Saves a real record on every run.
  */
-public class EncounterType extends DevHisBase {
-
-    private static final int MAX_ATTEMPTS = 10;
+public class EncounterType extends MasterSaveFlow {
 
     public EncounterType() { super("ApplicationConfig_Patient_EncounterType"); }
 
@@ -38,83 +21,27 @@ public class EncounterType extends DevHisBase {
     @Override
     protected void body() {
         meta("Application Configuration - Patient - Encounter Type", "Application Configuration > Patient > Encounter Type",
-                "&#9888; SAVES one REAL Encounter Type: enter a unique Code and Encounter Type, select the Store, Submit, verify the success message and the new row in the table.");
-
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
-
-        com.kpj.pages.ApplicationConfiguration_page.Patient_page.EncounterType et =
+                "Enter Code, Description and Status, Submit, verify the success message and the saved record.");
+        signIn();
+        com.kpj.pages.ApplicationConfiguration_page.Patient_page.EncounterType screen =
                 new com.kpj.pages.ApplicationConfiguration_page.Patient_page.EncounterType(page);
-
-        // 1) Navigate
-        boolean on = et.navigateViaMenu();
-        step(page, "Open Encounter Type screen", "Application Configuration -> Patient -> Encounter Type", "The Encounter Type screen is shown",
-                on ? "Opened " + et.currentScreen() : "Did NOT reach the screen (" + et.currentScreen() + ")\n" + et.lastMenu, on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED - screen not reached"); return; }
-
-        // 2) Code + Encounter Type
-        String filled = et.fillCodeAndType(0);
-        Map<String, Object> m = et.model();
-        boolean filledOk = et.lastCode.equals(String.valueOf(m.get("code"))) && et.lastType.equals(String.valueOf(m.get("desc")));
-        byte[] filledPng = null;
-        step(page, "Enter Code and Encounter Type", "Enter a unique Code and Encounter Type",
-                "Both are entered", filledOk ? filled : "FAILED - the form holds " + m + " (" + filled + ")", filledOk ? "PASS" : "FAIL");
-        if (!filledOk) { addSummary("Result", "FAILED - Code / Encounter Type not entered"); return; }
-
-        // 3) Store
-        List<String> stores = et.storeOptions();
-        boolean stOk = et.selectStore(System.getProperty("et.store", ""));
-        step(page, "Select Store", "Select a Store from the dropdown", "A Store is selected",
-                stOk ? "Store '" + et.lastStore + "' selected (storeid " + et.model().get("storeid") + ")"
-                     : "FAILED - no store selected; options " + stores, stOk ? "PASS" : "FAIL");
-        if (!stOk) { addSummary("Result", "FAILED - Store not selected"); return; }
-
-        // 4) Submit + success message — on 'already exists' a new Code / Encounter Type is entered and the store reselected
-        String toast = "";
-        boolean ok = false, exists = false;
-        int used = 0;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            if (attempt > 0) { et.fillCodeAndType(attempt); et.selectStore(System.getProperty("et.store", "")); }
-            used++;
-            toast = et.submitAndGetToast();
-            String tl = toast.toLowerCase();
-            ok = tl.contains("saved") || tl.contains("success") || tl.contains("added") || tl.contains("updated");
-            exists = tl.contains("exist") || tl.contains("already");
-            if (ok || !exists) break;
+        if (!open(screen, "Patient", "Encounter Type")) return;
+        if (!add(screen)) return;
+        String entered = screen.fillDetails() + ", " + screen.fillLocation();
+        step(page, "Enter Code, Description, Status and the Location Details", "Enter Code, Description and Status; select the hospital, Applicable For, Store and Prefix",
+                "All details are entered", screen.ok() ? entered : "Problem — " + screen.problems, screen.ok() ? "PASS" : "FAIL");
+        if (!screen.ok()) { addSummary("Result", "FAILED — " + screen.problems); return; }
+        screen.submit("Submit");
+        boolean withLocation = screen.saveSucceeded();
+        step(screen.toastPng != null ? screen.toastPng : page.screenshot(), "Verify success toast message", "Click Submit; read the message shown", "A success message appears",
+                withLocation ? "Message shown: \"" + screen.lastToast + "\"" : "The Encounter Type cannot be saved when a location is selected. Message shown: \"" + screen.lastToast + "\". Please report this to the development team",
+                withLocation ? "PASS" : "FAIL");
+        if (!withLocation) {
+            // the location is optional, so the rest of the screen is still checked without it
+            screen.clearLocation();
+            if (!fillAndSubmit(screen, "Code, Description and Status, without a location", screen::fillDetails)) return;
         }
-        String actual = toast.isEmpty() ? "No toast appeared | HTTP: " + et.lastSaveHttp
-                : ok ? toast + (used > 1 ? " (saved on attempt " + used + ")" : "")
-                : "Wrong/unexpected message - server returned: \"" + toast + "\" | HTTP: " + et.lastSaveHttp;
-        if (et.toastPng != null && et.toastPng.length > 0) {
-            step(et.toastPng, "Verify the success message", "Click Submit and read the success message", "A '... saved successfully' message",
-                    actual, ok ? "PASS" : "FAIL");
-        } else {
-            step(page, "Verify the success message", "Click Submit and read the success message", "A '... saved successfully' message",
-                    actual, ok ? "PASS" : "FAIL");
-        }
-        if (!ok) { addSummary("Result", "FAILED - not saved: " + toast); return; }
-
-        // 5) The table
-        page.waitForTimeout(1500);
-        List<Map<String, Object>> rows = et.tableRows();
-        Map<String, Object> row = rows.stream().filter(r -> et.lastCode.equals(String.valueOf(r.get("code")))).findFirst().orElse(null);
-        String problems = "";
-        if (row == null) problems = "the new Code " + et.lastCode + " is not among the " + rows.size() + " row(s)";
-        else {
-            if (!et.lastType.equals(String.valueOf(row.get("remark")))) problems += "Encounter Type shows \"" + row.get("remark") + "\" not \"" + et.lastType + "\"; ";
-            String st = String.valueOf(row.get("status"));
-            if (!(st.equalsIgnoreCase("active") || st.equalsIgnoreCase("true") || st.equals("1"))) problems += "Status is \"" + st + "\" not Active; ";
-        }
-        boolean tableOk = problems.isEmpty();
-        step(page, "Verify the table", "Look for the new Code in the table and check its Encounter Type and Status",
-                "The saved record is listed with its Code, Encounter Type and Active status",
-                tableOk ? "Listed: " + et.lastCode + " | " + row.get("remark") + " | " + row.get("status") + " (" + rows.size() + " row(s), columns [" + et.tableHeadings() + "])"
-                        : "FAILED - " + problems.trim() + " (columns [" + et.tableHeadings() + "]; first rows " + rows.subList(0, Math.min(3, rows.size())) + ")",
-                tableOk ? "PASS" : "FAIL");
-
-        addSummary("Code", et.lastCode);
-        addSummary("Encounter Type", et.lastType);
-        addSummary("Store", et.lastStore);
-        addSummary("Result", toast);
+        verifyStored(screen);
+        if (!withLocation) addSummary("Problem", "Saving with a location selected fails; saving without a location works");
     }
 }

@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Admission &gt; <b>Room Type</b> — Page Object, rewritten against the
  * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: the screen is reached via the sidebar's own "Search menu" box (typing "Room Type"
+ * <p>Confirmed live: the screen is reached via the sidebar's Application Configuration, Admission Configuration (typing "Room Type"
  * surfaces a direct link, {@code /ipd/masters/room-type}) rather than by expanding menu groups one at a
  * time as the old AngularJS build did. The list is a plain HTML table ({@code table.tbl}) with Code, Room
  * Type and Status columns; its "Rows per page" selector is set to 100 so every row is read from one page
@@ -43,35 +43,18 @@ public class RoomType extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    /** Open the sidebar's menu search box, type {@code query}, and return the FIRST matching link's href (lower-cased), or "" if none appeared. */
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        // Confirmed live: on a WIDE/maximized window (this suite's real run mode) the sidebar - including its
-        // own Search menu box - is permanently visible, with no toggle needed; clicking the hamburger there
-        // instead CLOSES it. Only toggle when the search box is not already on screen (a genuinely narrow
-        // viewport, where the sidebar starts collapsed).
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { /* menu may already be open */ }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
-        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll('nav a[href]')].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
+    /** Opens Application Configuration, Admission Configuration in the sidebar and returns the address of the Room Type link, or "" when it is not listed. */
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Admission Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Admission Configuration could not be opened in the menu"); return ""; }
+        Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/ipd/masters/room-type']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
-    /** Navigate to Room Type via the sidebar's menu search. Clicks the found link and waits for the list. */
+    /** Navigate to Room Type through the sidebar modules. Clicks the found link and waits for the list. */
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Room Type");
-        if (href.isEmpty()) { problems.add("menu search for \"Room Type\" found no link"); return onList(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Room Type\" is not listed under Admission Configuration for this login"); return onList(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Room Type menu link could not be clicked"); }

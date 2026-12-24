@@ -952,7 +952,7 @@ public class EmergencyListView extends BasePage {
         // (about 10 s): the old code re-clicked Search every ~3 s, which restarted it each time so the grid never filled — click once and wait.
         if (!tickFilter("Closed Admission")) System.out.println("useClosedAdmissionFilter: the 'Closed Admission' filter was not found");
         java.time.format.DateTimeFormatter dmy = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
-        String from = java.time.LocalDate.now().minusMonths(6).format(dmy), to = java.time.LocalDate.now().format(dmy);
+        String from = java.time.LocalDate.now().minusYears(1).format(dmy), to = java.time.LocalDate.now().format(dmy);
         page.evaluate("(a) => { const setVal=(e,v)=>{ const c=angular.element(e).controller('ngModel'); e.value=v; if(c){c.$setViewValue(v);c.$render();} e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); };"
                 + " const q=n=>[...document.querySelectorAll('input')].find(x=>x.getAttribute('ng-model')===n && x.offsetParent!==null);"
                 + " const f=q('AdmissionList.FromDate'), t=q('AdmissionList.ToDate'), m=q('AdmissionList.MRNo'); if(f) setVal(f,a[0]); if(t) setVal(t,a[1]); if(m) setVal(m,''); }",

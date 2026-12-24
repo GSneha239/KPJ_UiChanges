@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Admission &gt; <b>Room</b> ("Room Master") — Page Object, rewritten
  * against the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: reached via the sidebar's own "Search menu" box searching for "Room Master"
+ * <p>Confirmed live: reached via the sidebar's Application Configuration, Admission Configuration
  * ({@code /ipd/masters/room}). The Add form ({@code /ipd/masters/room/new}) has <b>Code</b> ({@code #rm-code})
  * and <b>Remark</b> ({@code #rm-desc}) text fields, ONE PrimeNG {@code p-select} dropdown (<b>Room Type*</b>),
  * an Amenities checklist (same catalogue as the "Room Amenities" common master — checkboxes with only an
@@ -40,29 +40,16 @@ public class Room extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Admission Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Admission Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/ipd/masters/room']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Room Master");
-        if (href.isEmpty()) { problems.add("menu search for \"Room Master\" found no link"); return onScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Room Master\" is not listed under Admission Configuration for this login"); return onScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Room Master menu link could not be clicked"); }

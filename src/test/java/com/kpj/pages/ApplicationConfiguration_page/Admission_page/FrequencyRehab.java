@@ -11,7 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Admission &gt; <b>FrequencyRehab</b> — Page Object, rewritten against the
  * redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: reached via the sidebar's own "Search menu" box ({@code /masters/common/frequency-rehab}),
+ * <p>Confirmed live: reached via the sidebar's Application Configuration, Admission Configuration ({@code /masters/common/frequency-rehab}),
  * the same shared "common master" component as TherapyType/Floor: the Code+Description form is shown
  * directly on the list page ({@code #cm-code}/{@code #cm-desc}) — no separate Add route. The real codes are
  * plain numbers, zero-padded to 3 digits (001-004); many other rows are leftover test data with unrelated
@@ -37,29 +37,16 @@ public class FrequencyRehab extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Admission Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Admission Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/masters/common/frequency-rehab']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Frequency Rehab");
-        if (href.isEmpty()) { problems.add("menu search for \"Frequency Rehab\" found no link"); return onScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Frequency Rehab\" is not listed under Admission Configuration for this login"); return onScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Frequency Rehab menu link could not be clicked"); }

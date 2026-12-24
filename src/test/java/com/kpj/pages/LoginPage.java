@@ -29,6 +29,9 @@ public class LoginPage extends BasePage {
     private static final Pattern SIGN_IN = Pattern.compile("^\\s*(sign in|login|log in)\\s*$", Pattern.CASE_INSENSITIVE);
     private static final Pattern DASHBOARD_URL = Pattern.compile(".*/dashboard(/.*|\\?.*|#.*)?$", Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern TOO_MANY = Pattern.compile("too many", Pattern.CASE_INSENSITIVE);
+    private static final int TOO_MANY_RETRIES = 3;
+
     private Locator loginNameBox() { return page.getByPlaceholder(LOGIN_PLACEHOLDER); }
     private Locator passwordBox() { return page.getByPlaceholder(PASSWORD_PLACEHOLDER); }
     private Locator signInButton() { return page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName(SIGN_IN)); }
@@ -110,9 +113,22 @@ public class LoginPage extends BasePage {
 
         clickSignIn();
         waitForAngular(1500);
-
-        // Some builds ask for a location after the credentials are accepted; this one does not.
+        // Some builds ask for a location after the credentials are accepted.
         chooseLocationIfAsked(counter);
+
+        for (int retry = 1; retry <= TOO_MANY_RETRIES && tooManyAttempts(); retry++) {
+            // the message asks for a minute; the extra seconds keep tests that run together from clicking at the same moment
+            int seconds = 61 + java.util.concurrent.ThreadLocalRandom.current().nextInt(20);
+            System.out.println("login: too many sign-in attempts - waiting " + seconds + " seconds, then clicking Sign in again (" + retry + " of " + TOO_MANY_RETRIES + ")");
+            page.waitForTimeout(seconds * 1000);
+            if (!isLoginFormVisible()) break;
+            // the login name, password and location are still filled in, so only the button is clicked
+            if (loginNameBox().inputValue().isEmpty()) fillAndVerify(loginNameBox(), username, false);
+            if (passwordBox().inputValue().isEmpty()) fillAndVerify(passwordBox(), password, true);
+            clickSignIn();
+            waitForAngular(4000);
+            chooseLocationIfAsked(counter);
+        }
 
         // Success = the URL reached /dashboard AND the form is gone. Poll: the back end can be slow to answer.
         try { page.waitForURL(DASHBOARD_URL, new Page.WaitForURLOptions().setTimeout(30000)); } catch (Exception ignore) { }
@@ -124,6 +140,18 @@ public class LoginPage extends BasePage {
         System.out.println("login: attempt for '" + username + "' failed" + (errorText.isEmpty() ? "" : " - \"" + errorText + "\"")
                 + " (URL=" + page.url() + ")");
         return new AttemptResult(false, errorText);
+    }
+
+    /** Waits for the answer to a sign-in: true when it is "Too many sign-in attempts", false when signed in or refused for another reason. */
+    private boolean tooManyAttempts() {
+        for (int i = 0; i < 40 && isLoginFormVisible(); i++) {
+            String message = readLoginErrorText();
+            if (TOO_MANY.matcher(message).find()) return true;
+            // "Credentials verified. Choose where you are working." is not an answer yet
+            if (!message.isEmpty() && !message.toLowerCase().contains("verified")) return false;
+            page.waitForTimeout(500);
+        }
+        return false;
     }
 
     /**

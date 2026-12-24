@@ -11,8 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Billing &gt; <b>Plan</b> — Page Object, rewritten against the redesigned
  * nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: in this UI the screen is titled "Plan Master" and reached via the sidebar's own
- * "Search menu" box for "Plan" ({@code /billing/plans}). The Add form ({@code /billing/plans/new}, header
+ * <p>Confirmed live: in this UI the screen is titled "Plan Master" and reached via the sidebar's Application Configuration, Billing Configuration ({@code /billing/plans}). The Add form ({@code /billing/plans/new}, header
  * "New plan") has {@code #pl-code} (Plan Code*), {@code #pl-name} (Plan Name*), {@code #pl-copay} (Co-Pay%*),
  * {@code #pl-disc} (Discount%), and SIX PrimeNG {@code p-select} dropdowns in document order: <b>Location</b>
  * (index 0, required, 1 option), <b>Pricing Policy</b> (index 1, required, ~190 options), <b>Group</b>
@@ -43,29 +42,16 @@ public class PlanMaster extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Billing Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Billing Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/plans']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Plan");
-        if (href.isEmpty()) { problems.add("menu search for \"Plan\" found no link"); return onScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Plan\" is not listed under Billing Configuration for this login"); return onScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Plan menu link could not be clicked"); }

@@ -11,8 +11,7 @@ import java.util.List;
  * Application Configuration &gt; Billing &gt; <b>Service Configuration</b> — Page Object, rewritten against
  * the redesigned nHIS UI (nhistestl2.sancyberhad.com, Dec 2026).
  *
- * <p>Confirmed live: in this UI the screen keeps the same title and is reached via the sidebar's own
- * "Search menu" box for "Service Configuration" ({@code /billing/service-configuration}). The Add form
+ * <p>Confirmed live: in this UI the screen keeps the same title and is reached via the sidebar's Application Configuration, Billing Configuration ({@code /billing/service-configuration}). The Add form
  * ({@code /billing/service-configuration/new}, header "Service configuration - add") has ONE PrimeNG
  * {@code p-select} (Service), and one detail row per Registration Location — confirmed live with exactly
  * one location (KPJ DAMANSARA SPECIALIST HOSPITAL) — with its own {@code input[aria-label^='Select ']}
@@ -36,29 +35,16 @@ public class ServiceConfiguration extends BasePage {
 
     // ---- navigation ------------------------------------------------------------------------------------------
 
-    private String searchMenuFor(String query) {
-        Locator search = page.locator("input[aria-label='Search menu'], input[placeholder='Search menu']");
-        boolean searchVisible = Boolean.TRUE.equals(page.evaluate("() => {" + JS
-                + " const e=[...document.querySelectorAll(\"input[aria-label='Search menu'], input[placeholder='Search menu']\")][0]; return !!e && vis(e); }"));
-        if (!searchVisible) {
-            try {
-                Locator toggle = page.locator("button[aria-label='Toggle menu']");
-                if (toggle.count() > 0) toggle.first().click(new Locator.ClickOptions().setTimeout(5000));
-            } catch (Exception ignore) { }
-            page.waitForTimeout(400);
-        }
-        try {
-            search.first().click(new Locator.ClickOptions().setTimeout(5000));
-            search.first().fill(query, new Locator.FillOptions().setTimeout(5000));
-        } catch (Exception e) { problems.add("the sidebar menu search box could not be used"); return ""; }
-        page.waitForTimeout(600);
+    private String menuLink() {
+        try { com.kpj.pages.SidebarMenu.expand(page, "Application Configuration", "Billing Configuration"); }
+        catch (Exception e) { problems.add("Application Configuration, Billing Configuration could not be opened in the menu"); return ""; }
         Object href = page.evaluate("() => {" + JS + " const a=[...document.querySelectorAll(\"nav a[href='/billing/service-configuration']\")].filter(vis)[0]; return a? a.getAttribute('href') : ''; }");
         return href == null ? "" : href.toString().toLowerCase();
     }
 
     public boolean navigateViaMenu() {
-        String href = searchMenuFor("Service Configuration");
-        if (href.isEmpty()) { problems.add("menu search for \"Service Configuration\" found no link"); return onScreen(); }
+        String href = menuLink();
+        if (href.isEmpty()) { problems.add("\"Service Configuration\" is not listed under Billing Configuration for this login"); return onScreen(); }
         try {
             page.locator("nav a[href='" + href + "']").first().click(new Locator.ClickOptions().setTimeout(6000));
         } catch (Exception e) { problems.add("the Service Configuration menu link could not be clicked"); }
