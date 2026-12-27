@@ -369,7 +369,15 @@ public abstract class DevHisBase {
         // Playwright's 800x600, which made headed and headless disagree. That is handled by ensureLargeWindow()
         // at start() rather than by shrinking everything: it maximizes, and only pins a size if the window is
         // still small (headless, or a locked/disconnected desktop).
-        return new Browser.NewContextOptions().setViewportSize(null);
+        Browser.NewContextOptions options = new Browser.NewContextOptions().setViewportSize(null);
+        // Optional: -Ddevhis.timezone=Asia/Kuala_Lumpur runs the browser and the script on the hospital's clock. The screens take "today"
+        // from the browser, so from 21:30 India time until midnight a visit saved by the server is otherwise not "today's visit".
+        String zone = System.getProperty("devhis.timezone", "");
+        if (!zone.isEmpty()) {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(zone));
+            options.setTimezoneId(zone);
+        }
+        return options;
     }
 
     /** Closes the browser only when this test owns it (standalone run). No-op in shared mode. */

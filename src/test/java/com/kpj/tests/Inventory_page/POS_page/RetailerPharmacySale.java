@@ -1,48 +1,18 @@
 package com.kpj.tests.Inventory_page.POS_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.PdfReport;
+import com.kpj.pages.Inventory_page.POS_page.PharmacySale;
+import com.kpj.pages.Inventory_page.POS_page.SettlementPayment;
+import com.kpj.pages.newui.PurchaseUi;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 
-// The page object is also named RetailerPharmacySale — referenced by its fully-qualified name.
-
-/**
- * Inventory &gt; POS &gt; <b>Retailer Pharmacy Sale</b>.
- *
- * <ol>
- *   <li>Enter the <b>Item Code</b> (PH10000000) and choose it from the suggestions.</li>
- *   <li>Enter the <b>Item Name</b> (Panadol Optizorb Caplet 500mg) and choose it from the suggestions.</li>
- *   <li>Enter the <b>Quantity</b>; press Enter (focus moves to Free Qty); enter the <b>Free Qty</b>; press Enter (the line is added).</li>
- *   <li>Verify the row in <b>List of Items</b> and in <b>List of Total Items</b>.</li>
- * </ol>
- *
- * <p><b>Two things the steps do not say, both needed on devhis:</b> the <b>Store</b> (the item search is keyed by it and offers nothing without one —
- * Pharmacy Main Store) and the <b>Batch</b> (the item needs one: Enter on a chosen item opens a Batch List, and a batch is clicked before the Quantity box takes
- * focus — the first batch with enough stock). Nothing is saved: the sale is neither saved nor externally sold, so no stock moves.</p>
- *
- * <p><b>Known application defect (devhis v2026.10.24.288, still present in v2026.11.02.370.1):</b> the screen's item search request carries
- * {@code PsychotropicDrug=undefined&requesttype=undefined} (its controller never sets them; the Pharmacy Sale Order controller does), the server answers HTTP 400,
- * and no suggestion is ever offered — for the code or the name. So that the REST of the flow can be tested, the test repairs those two query values IN TRANSIT
- * ({@code PsychotropicDrug=false&requesttype=0}); the typing, the suggestion list and the click on a suggestion are then all genuine. The two item steps are
- * reported MANUAL (not PASS) and say so: until the screen's own code is fixed a real user still gets no suggestion. Run with {@code -Dretailersale.asShipped=true}
- * to switch the repair off — the test then FAILS at the first item step, saying exactly that — and add {@code -Dretailersale.simulatePick=true} to simulate the
- * suggestion click instead.</p>
- *
- * <p>Pin the store with {@code -Dretailersale.store=}, the item with {@code -Dretailersale.code=} / {@code -Dretailersale.name=}, the quantities with
- * {@code -Dretailersale.qty=} / {@code -Dretailersale.freeqty=} and the batch with {@code -Dretailersale.batch=}.</p>
- */
+/** Inventory &gt; Point Of Sale &gt; Retailer Pharmacy Sale: items per salesman number, their totals, and a REAL sale saved from them. */
 public class RetailerPharmacySale extends DevHisBase {
 
-    static final String STORE = System.getProperty("retailersale.store", "Pharmacy Main Store");
-    static final String CODE = System.getProperty("retailersale.code", "PH10000000");
-    static final String NAME = System.getProperty("retailersale.name", "Panadol Optizorb Caplet 500mg");
-    static final String QTY = System.getProperty("retailersale.qty", "2");
-    static final String FREE = System.getProperty("retailersale.freeqty", "1");
-    static final String BATCH = System.getProperty("retailersale.batch", "");
-    static final boolean SIMULATE = Boolean.getBoolean("retailersale.simulatePick");
-    static final boolean AS_SHIPPED = Boolean.getBoolean("retailersale.asShipped");
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     public RetailerPharmacySale() { super("Inventory_POS_RetailerPharmacySale"); }
 
@@ -54,135 +24,122 @@ public class RetailerPharmacySale extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    private static double num(String s) {
-        try { return Double.parseDouble(s); } catch (Exception e) { return 0; }
+    private boolean check(String name, String action, String expected, boolean ok, String actual) {
+        step(page, name, action, expected, actual == null || actual.isEmpty() ? "Nothing was shown" : actual, ok ? "PASS" : "FAIL");
+        return ok;
+    }
+
+    private void skipped(String name, String action, String expected, String reason) { step(page, name, action, expected, reason, "SKIPPED"); }
+
+    /** Judges the report tab opened by the last click and closes it. */
+    private void report(String name, String action, int tabsBefore, PurchaseUi ui) {
+        PdfReport.Result r = PdfReport.capture(page, tabsBefore, 20000);
+        String expected = "The report opens in a new tab and carries content";
+        if (r.png != null && r.png.length > 0) step(r.png, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        else step(page, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        ui.closeOtherTabs();
     }
 
     @Override
     protected void body() {
-        meta("Inventory - POS - Retailer Pharmacy Sale", "Inventory > POS > Retailer Pharmacy Sale",
-                "Enter the item code (" + CODE + ") and the item name (" + NAME + "), the quantity, Enter, the free quantity, Enter; verify the row in List of Items and "
-                        + "List of Total Items. Nothing is saved."
-                        + (AS_SHIPPED ? " The screen's item search is used AS SHIPPED (-Dretailersale.asShipped=true)." : " The screen's item search sends PsychotropicDrug=undefined (application defect); the test repairs it in transit.")
-                        + (SIMULATE ? " The suggestion click is SIMULATED (-Dretailersale.simulatePick=true)." : ""));
+        String mrn = System.getProperty("mrn", "1100338867");
+        String store = System.getProperty("pos.store", "Pharmacy Main Store");
+        String item = System.getProperty("pos.item", "Panadol"), code = System.getProperty("pos.code", "PH10000000");
+        String today = LocalDate.now().format(DAY), wide = LocalDate.now().minusMonths(2).format(DAY);
 
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
+        meta("Retailer Pharmacy Sale", "Inventory > Point Of Sale > Retailer Pharmacy Sale", "&#9888; Saves a REAL pharmacy sale for a test patient from the items keyed in here.");
+
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
         com.kpj.pages.Inventory_page.POS_page.RetailerPharmacySale rs = new com.kpj.pages.Inventory_page.POS_page.RetailerPharmacySale(page);
-        if (!AS_SHIPPED) rs.repairItemSearch();
+        PurchaseUi ui = rs.ui;
+        if (!check("Open Retailer Pharmacy Sale", "Click Inventory -> Point Of Sale -> Retailer Pharmacy Sale", "The screen is shown", rs.open(), page.url())) return;
+        String chosen = rs.selectStore(store);
+        check("Select Store", "Select " + store, "It is selected", chosen.contains(store), chosen);
+        String supplier = ui.choose("rs-sup", 0);
+        check("Supplier", "Open Supplier, choose the first", "A supplier can be chosen", !supplier.isEmpty() && !supplier.contains("No results"), supplier);
+        String tax = ui.choose("rs-tax", 0);
+        check("Tax Type", "Open Tax Type, choose the first", "A tax type can be chosen", !tax.isEmpty() && !tax.contains("No results"), tax);
+        String noItem = rs.enterIn("main #rs-qty");
+        check("Quantity without an item", "Press Enter in Quantity", "A message asks for an item", noItem.toLowerCase().contains("please"), noItem);
 
-        // 1) Inventory > POS > Retailer Pharmacy Sale
-        boolean on = rs.navigateViaMenu();
-        step("Open Retailer Pharmacy Sale", "Click Inventory -> POS -> Retailer Pharmacy Sale", "The Retailer Pharmacy Sale screen is shown",
-                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED — Retailer Pharmacy Sale not reached"); return; }
-
-        // 2) Store (not in the written steps: the item search is keyed by it)
-        String store = rs.selectStore(STORE);
-        boolean storeOk = !store.isEmpty() && rs.ok();
-        step("Select store", "Select the Store (" + STORE + ") — not in the written steps: the item search is keyed by it and offers nothing without one", "The store is selected",
-                storeOk ? "Selected \"" + store + "\"" : "Not selected — " + rs.problems, storeOk ? "PASS" : "FAIL");
-        if (!storeOk) { addSummary("Result", "FAILED — store: " + rs.problems); return; }
-
-        // 3) Item code
-        boolean pickedByCode = pickItem(rs, true, CODE, "Enter item code", "Type \"" + CODE + "\" in the Item Code box and choose it from the suggestions");
-        if (!pickedByCode) return;
-
-        // 4) Item name
-        boolean pickedByName = pickItem(rs, false, NAME, "Enter item name", "Type \"" + NAME + "\" in the Item Name box and choose it from the suggestions");
-        if (!pickedByName) return;
-
-        // 5) Batch (not in the written steps: the item needs one before the Quantity box takes focus)
-        double need = num(QTY) + num(FREE);
-        String batch = rs.chooseBatch(need, BATCH);
-        boolean batchOk = !batch.isEmpty() && rs.ok();
-        step("Select batch", "Press Enter on the chosen item to open the Batch List and click a batch with at least " + (long) Math.ceil(need) + " available"
-                        + (BATCH.isEmpty() ? "" : " (batch " + BATCH + ")") + " — not in the written steps: the item needs a batch before the quantity can be entered",
-                "A batch is selected; Batch, Expiry, Selling Price and Purchase Rate fill in",
-                batchOk ? "Batch \"" + batch + "\" selected — selling price " + rs.lastSellingPrice + ", available stock " + rs.lastAvailable + (rs.batchNote.isEmpty() ? "" : " (" + rs.batchNote + ")")
-                        : "No batch selected — " + rs.problems, batchOk ? "PASS" : "FAIL");
-        if (!batchOk) { addSummary("Result", "FAILED — batch: " + rs.problems); return; }
-
-        // 6) Quantity
-        boolean qtyOk = rs.enterQuantity(QTY);
-        step("Enter quantity", "Enter the Quantity (" + QTY + ")", "The quantity is accepted", qtyOk ? "Quantity " + rs.lastQty + " entered" : "Problem — " + rs.problems, qtyOk ? "PASS" : "FAIL");
-        if (!qtyOk) { addSummary("Result", "FAILED — quantity: " + rs.problems); return; }
-
-        // 7) Enter -> Free Qty
-        boolean toFree = rs.pressEnterInQuantity();
-        step("Click Enter after the quantity", "Press Enter in the Quantity box", "Focus moves to Free Qty",
-                toFree ? "Focus is on Free Qty" : "Problem — " + rs.problems, toFree ? "PASS" : "FAIL");
-        if (!toFree) { addSummary("Result", "FAILED — Enter in Quantity: " + rs.problems); return; }
-
-        // 8) Free quantity
-        boolean freeOk = rs.enterFreeQty(FREE);
-        step("Enter free qty", "Enter the Free Qty (" + FREE + ")", "The free quantity is accepted", freeOk ? "Free Qty " + rs.lastFree + " entered" : "Problem — " + rs.problems, freeOk ? "PASS" : "FAIL");
-        if (!freeOk) { addSummary("Result", "FAILED — free quantity: " + rs.problems); return; }
-
-        // 9) Enter -> the line is added
-        int before = rs.itemLines();
-        int after = rs.pressEnterToAdd(before);
-        boolean added = rs.ok() && after > before;
-        step("Click Enter after the free qty", "Press Enter in the Free Qty box", "The line is added to List of Items",
-                added ? "List of Items went from " + before + " to " + after + " line(s)" : "Problem — " + rs.problems, added ? "PASS" : "FAIL");
-        if (!added) { addSummary("Result", "FAILED — add line: " + rs.problems); return; }
-
-        // 10) verify both grids
-        boolean verified = rs.verifyAdded(before, CODE, NAME, batch.startsWith("(") ? "" : batch, QTY, FREE);
-        List<String> itemProblems = new ArrayList<>(), totalProblems = new ArrayList<>();
-        for (String p : rs.problems) (p.startsWith("List of Total Items") ? totalProblems : itemProblems).add(p);
-
-        rs.showItemsGrid();
-        step("Verify the row is added in List of Items", "Look at the List of Items grid", "A line for " + CODE + " with the entered quantity and an amount is listed",
-                itemProblems.isEmpty() ? "PASSES because the grid shows: " + rs.lastItemRow + (rs.lastLineFree.isEmpty() ? "" : " (Free Qty " + rs.lastLineFree + " held on the line)")
-                                       : "FAILS because " + String.join("; ", itemProblems),
-                itemProblems.isEmpty() ? "PASS" : "FAIL");
-
-        rs.showTotalsGrid();
-        step("Verify the row is added in List of Total Items", "Look at the List of Total Items grid", "A row whose Total Amount adds up the lines and whose Net Amount is Total + Tax is listed",
-                totalProblems.isEmpty() ? "PASSES because the grid shows: " + rs.lastTotalsRow : "FAILS because " + String.join("; ", totalProblems),
-                totalProblems.isEmpty() ? "PASS" : "FAIL");
-
-        addSummary("Store", rs.lastStore);
-        addSummary("Item", CODE + " — " + NAME + (rs.simulated ? "  (suggestion pick SIMULATED: the screen's item search returns HTTP 400)" : ""));
-        if (rs.repairedCount > 0) addSummary("Application defect", "Item search sends PsychotropicDrug=undefined&requesttype=undefined → server HTTP 400, no suggestion for a real user; repaired in transit "
-                + rs.repairedCount + " time(s) by the test: " + rs.repairedBefore.replaceAll(".*\\?", "?") + "  →  " + rs.repairedAfter.replaceAll(".*\\?", "?"));
-        addSummary("Batch / quantity / free qty", batch + " / " + QTY + " / " + FREE);
-        addSummary("List of Items", rs.lastItemRow);
-        addSummary("List of Total Items", rs.lastTotalsRow);
-        addSummary("Result", verified ? "Line added and listed in List of Items and List of Total Items (not saved)" : "FAILED — " + String.join("; ", rs.problems));
-    }
-
-    /**
-     * Type {@code term} in the code / name box and choose the matching suggestion. Returns false (after recording the failure) when the item could not be chosen.
-     * With {@code -Dretailersale.simulatePick=true} a failed search is followed by a simulated click, and the step is reported MANUAL.
-     */
-    private boolean pickItem(com.kpj.pages.Inventory_page.POS_page.RetailerPharmacySale rs, boolean byCode, String term, String stepName, String desc) {
-        int repairedBefore = rs.repairedCount;
-        List<String> sugg = rs.searchItem(byCode, term);
-        String diagnosis = rs.searchDiagnosis;
-        boolean offered = !sugg.isEmpty();
-        String picked = "";
-        if (offered) picked = rs.pickSuggestion(term);
-        boolean ok = offered && !picked.isEmpty() && rs.ok();
-        boolean repaired = rs.repairedCount > repairedBefore;
-        String shown = ok ? "Chose \"" + picked + "\" -> code " + rs.lastCode + ", name \"" + rs.lastName + "\"" : "";
-        if (ok && repaired) shown += " | APPLICATION DEFECT WORKED AROUND: the screen's own search request carries PsychotropicDrug=undefined&requesttype=undefined, which the server rejects with "
-                + "HTTP 400 (so a real user gets no suggestion); the test sent PsychotropicDrug=false&requesttype=0 instead (what Pharmacy Sale Order sends) and then typed, listed and clicked "
-                + "the suggestion normally. Needs a fix in RetailerPharmacySaleController.js";
-        String status = ok ? (repaired ? "MANUAL" : "PASS") : "FAIL";
-        String actual = ok ? shown : (offered ? "Suggestions appeared but the item could not be chosen — " + rs.problems : "No suggestion appeared — " + diagnosis);
-        if (!ok && !offered && SIMULATE) {
-            String why = rs.simulatePick(NAME, CODE);
-            if (why.isEmpty()) {
-                ok = true;
-                status = "MANUAL";
-                actual = "No suggestion could appear — " + diagnosis + " | the suggestion click was SIMULATED (-Dretailersale.simulatePick=true): code " + rs.lastCode + ", name \"" + rs.lastName + "\"";
-            } else actual += " | the simulated pick failed too — " + why;
+        String byName = rs.pickItem(true, item, code);
+        check("Pick the item by Item Name", "Type " + item + ", pick " + code, "Its Item Code is filled in", ui.value("main #rs-code").contains(code) || byName.contains(code), byName + " / code " + ui.value("main #rs-code"));
+        String byCode = rs.pickItem(false, code.substring(0, code.length() - 1), code);
+        if (!check("Pick the item by Item Code", "Type " + code.substring(0, code.length() - 1) + ", pick " + code, "Its Item Name is filled in", !ui.value("main #rs-name").isEmpty(), byCode + " / name " + ui.value("main #rs-name"))) return;
+        java.util.List<String> batches = rs.openBatches();
+        if (!check("Batch List", "Enter in Item Code", "The batches are listed", !batches.isEmpty(), batches.size() + " batch(es): " + String.join(" // ", batches.subList(0, Math.min(3, batches.size()))))) return;
+        String batch = "";
+        int lines = 0, used = 0;
+        for (; used < Math.min(5, batches.size()) && lines == 0; used++) {
+            if (used > 0) { rs.pickItem(false, code.substring(0, code.length() - 1), code); rs.openBatches(); }
+            batch = rs.chooseBatch(used);
+            lines = rs.addLine("3");
         }
-        step(stepName, desc, "The item is offered as a suggestion and its code and name fill in", actual, status);
-        if (!ok) addSummary("Result", "FAILED — " + stepName.toLowerCase() + ": " + (offered ? rs.problems.toString() : diagnosis));
-        return ok;
+        used--;
+        double price = PharmacySale.number(ui.value("main #rs-mrp"));
+        if (!check("Choose a batch, Quantity 3, Enter", "Click a batch, Quantity 3, Enter, Free Qty Enter", "The item is listed", lines == 1, "Batch " + batch + ", " + lines + " line(s) " + rs.lastMessage)) return;
+        if (Double.isNaN(price)) price = PharmacySale.number(rs.mrp(0));
+        String three = rs.net(0);
+        check("Net Amount of the total", "Look at the total of quantity 3", "3 x " + price + " = " + String.format("%.2f", 3 * price), Math.abs(PharmacySale.number(three) - 3 * price) < 0.011, "Net Amount " + three + " (" + rs.totalsText() + ")");
+        String tooMany = rs.changeQuantity(0, "99999");
+        check("Quantity above the stock", "Quantity 99999 on the line", "A message says the stock is not enough", tooMany.toLowerCase().contains("stock"), tooMany + " Quantity is now " + rs.quantity(0));
+        String before = rs.net(0);
+        String zero = rs.quantity(0).equals("0") ? "" : rs.changeQuantity(0, "0");
+        String zeroSale = rs.send(0, "Sale");
+        check("Sale with quantity 0", "Quantity 0, click Sale", "A message asks for the quantity; Pharmacy Sale does not open", !rs.onSaleScreen(),
+                (rs.onSaleScreen() ? "Pharmacy Sale opened with the item" : "Stayed here") + " " + zero + " " + zeroSale + " (Net Amount was " + before + ")");
+        if (rs.onSaleScreen() || rs.lineCount() == 0) { rs.open(); rs.selectStore(store); }
+        while (rs.lineCount() > 0) if (rs.deleteLine(0) > 5) break;
+        for (int i = 0; i < 5 && rs.totalCount() > 0; i++) rs.deleteTotal(0);
+
+        // ---- two salesman numbers
+        lines = 0;
+        for (int i = 0; i < 2; i++) { rs.pickItem(false, code.substring(0, code.length() - 1), code); rs.openBatches(); rs.chooseBatch(used); lines = rs.addLine("2"); }
+        if (check("Add the item twice", "Quantity 2, twice", "Two lines", lines == 2, lines + " line(s) " + rs.lastMessage)) {
+            String other = String.valueOf((int) PharmacySale.number(rs.salesman(1).isEmpty() ? "1" : rs.salesman(1)) + 1);
+            rs.changeSalesman(1, other);
+            check("Another Salesman number", "Salesman number " + other + " on the second line", "A total for each number", rs.totalCount() == 2, rs.totalCount() + " total(s): " + rs.totalsText());
+            int left = rs.deleteLine(1);
+            check("[Button] Delete line", "Delete the second line", "One line is left", left == 1, left + " line(s)");
+            check("The total of the deleted line goes too", "Look at the totals", "One total is left", rs.totalCount() == 1, rs.totalCount() + " total(s): " + rs.totalsText());
+            if (rs.totalCount() > 1) check("[Button] Delete total", "Delete the second total", "One total is left", rs.deleteTotal(1) == 1, rs.totalCount() + " total(s)");
+        }
+        if (rs.totalCount() == 0) return;
+
+        // ---- External Sale, then Sale
+        String external = rs.send(0, "External Sale");
+        PharmacySale ps = new PharmacySale(page);
+        boolean opened = rs.onSaleScreen();
+        check("Click External Sale", "Click External Sale on the total", "Pharmacy Sale opens with the item", opened && ps.lineCount() > 0, page.url() + ", " + (opened ? ps.lineCount() + " item line(s) " : "") + external);
+        rs.open();
+        rs.selectStore(store);
+        if (rs.totalCount() == 0) { rs.pickItem(false, code.substring(0, code.length() - 1), code); rs.openBatches(); rs.chooseBatch(used); rs.addLine("2"); }
+        if (!check("The item is ready for Sale", "Open the screen again, add the item when it is gone", "A total is listed", rs.totalCount() > 0, rs.totalsText())) return;
+        String sale = rs.send(0, "Sale");
+        opened = rs.onSaleScreen();
+        if (!check("Click Sale", "Click Sale on the total", "Pharmacy Sale opens with the item", opened && ps.lineCount() > 0, page.url() + ", " + (opened ? ps.lineCount() + " item line(s) " : "") + sale)) return;
+        ps.closeMimsBanner();
+        PharmacySale.Outcome patient = ps.searchMrn(mrn);
+        if (patient == PharmacySale.Outcome.MARK_VISIT_CONFIRM && ps.yesToMarkVisit()) { ps.chooseDepartmentWithDoctor("PHYSICIAN", 5); ps.clickMarkVisit(); ps.closeMarkVisit(); ui.pause(2000); }
+        check("[Sale] Enter MRN", "Enter MRN " + mrn + ", Find patient", "The patient loads and the item stays", ps.shows(mrn) && ps.lineCount() > 0, patient + ", " + ps.lineCount() + " item line(s) " + ps.lastMessage);
+        if (!ps.shows(mrn) || ps.lineCount() == 0) return;
+        if (ui.chosen("ps-payor").toLowerCase().contains("select")) ui.choose("ps-payor", 0, "SELFPAY");
+        int tabs = page.context().pages().size();
+        String toast = ps.save();
+        SettlementPayment pay = new SettlementPayment(page, ps.ui);
+        if (check("[Sale] Click Save", "Click Save", "The Payment window opens for this cash sale", pay.opened(), pay.opened() ? "Opened, Amount " + pay.amount() : toast)) {
+            pay.chooseMode("Cash");
+            String added = pay.add();
+            if (check("[Payment] Add a Cash payment", "Payment mode Cash, Add", "The payment is listed", pay.lines() == 1, pay.lines() + " payment(s) " + added)) {
+                toast = pay.ok();
+                if (toast.toLowerCase().matches(".*(till|cash counter).*")) skipped("[Payment] OK; verify success toast message", "Click OK", "The sale is saved", toast + " Open the till in Billing > Cash Desk Management first");
+                else if (check("[Payment] OK; verify success toast message", "Click OK", "The sale is saved", PurchaseUi.isSuccess(toast), toast + " [" + ps.ui.lastHttp + "]")) report("[Sale] Verify the sale report opens", "Look for the report", tabs, ui);
+            }
+        }
+        addSummary("Sale", toast);
+
+        addSummary("Patient", mrn);
     }
 }

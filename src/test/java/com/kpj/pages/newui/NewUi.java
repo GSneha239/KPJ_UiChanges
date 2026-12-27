@@ -10,12 +10,21 @@ public class NewUi {
 
     public NewUi(Page page) { this.page = page; }
 
+    /** Signs in. The server limits sign-ins ("Too many sign-in attempts. Please wait a minute and try again."): the test then waits as asked and tries again. */
     public void login(String base, String user, String pass) {
-        page.navigate(base + "/login");
-        page.getByPlaceholder("Enter your login name").fill(user);
-        page.getByPlaceholder("Case-sensitive").fill(pass);
-        page.locator("button[type=submit]").click();
-        page.waitForURL(u -> !u.contains("/login"), new Page.WaitForURLOptions().setTimeout(60000));
+        for (int attempt = 1; ; attempt++) {
+            page.navigate(base + "/login");
+            page.getByPlaceholder("Enter your login name").fill(user);
+            page.getByPlaceholder("Case-sensitive").fill(pass);
+            page.locator("button[type=submit]").click();
+            Locator refused = page.getByText("Too many sign-in attempts");
+            for (int i = 0; i < 120 && page.url().contains("/login") && refused.count() == 0; i++) page.waitForTimeout(500);
+            if (!page.url().contains("/login")) return;
+            if (refused.count() == 0) throw new IllegalStateException("Sign-in did not finish within 60 seconds; the login page still shows");
+            if (attempt == 5) throw new IllegalStateException("Sign-in refused " + attempt + " times: Too many sign-in attempts");
+            System.out.println("NewUi: too many sign-in attempts, waiting 70 seconds before try " + (attempt + 1));
+            page.waitForTimeout(70000);
+        }
     }
 
     /** Opens a screen without reloading the app, the way a side-menu click does. */
