@@ -1,136 +1,289 @@
 package com.kpj.tests.Inventory_page.Others_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
 
-import java.util.List;
+import java.util.regex.Pattern;
 
-// The page object is also named ItemFactorizationCompounding — referenced by its fully-qualified name.
 
-/**
- * Inventory &gt; Others &gt; <b>Item Factorization Compounding</b>.
- *
- * <ol>
- *   <li>Click <b>New</b>; select the <b>Store</b> (Pharmacy Main Store).</li>
- *   <li><b>Item 1 (Added):</b> enter the item <b>Code</b> (PH10000006) and select the option (smart select) that fills the Item Name; click the item name and press Enter — the
- *       <b>Batch List</b> dialog opens; click a batch row; enter the <b>Quantity</b> (1); select <b>Added</b>; click the <b>+</b> symbol.</li>
- *   <li><b>Item 2 (Deducted):</b> the same with Code PH90000098 and <b>Deducted</b>.</li>
- *   <li>Click <b>Save</b> and verify the success toast.</li>
- * </ol>
- *
- * <p>The batch clicked is the first REAL batch that has stock (the dialog's first row, "New Batch", has none), so the Deducted item always has stock to take from. The store, codes,
- * quantities and modes are {@code -Dcompounding.store=} / {@code .code1=} / {@code .qty1=} / {@code .mode1=} / {@code .code2=} / {@code .qty2=} / {@code .mode2=}.</p>
- *
- * <p>This test SAVES A REAL TRANSACTION on every run: the Added item's stock goes up and the Deducted item's goes down (the list has an Approve action; this test never approves).</p>
- */
+/** Inventory &gt; Others &gt; Item Factorization Compounding on the new UI, now called Compounding / Repacking. SAVES REAL records: one is prepared (stock moves), one is cancelled. */
 public class ItemFactorizationCompounding extends DevHisBase {
 
-    static final String STORE = System.getProperty("compounding.store", "Pharmacy Main Store");
-    static final String CODE1 = System.getProperty("compounding.code1", "PH10000006");
-    static final String QTY1 = System.getProperty("compounding.qty1", "1");
-    static final String MODE1 = System.getProperty("compounding.mode1", "Added");
-    static final String CODE2 = System.getProperty("compounding.code2", "PH90000098");
-    static final String QTY2 = System.getProperty("compounding.qty2", "1");
-    static final String MODE2 = System.getProperty("compounding.mode2", "Deducted");
+    static { InventorySteps.useServerClock(); }
+
+    private InventorySteps s;
+    private PurchaseUi ui;
 
     public ItemFactorizationCompounding() { super("Inventory_Others_ItemFactorizationCompounding"); }
 
-    public static void main(String[] args) {
-        ItemFactorizationCompounding t = new ItemFactorizationCompounding();
-        try { t.run(); } finally { t.stop(); }
-    }
+    public static void main(String[] args) { ItemFactorizationCompounding t = new ItemFactorizationCompounding(); try { t.run(); } finally { t.stop(); } }
 
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    /** Runs one item through the entry strip and records its steps; returns false (after recording the failure) when a step failed. */
-    private boolean addItem(com.kpj.pages.Inventory_page.Others_page.ItemFactorizationCompounding ic, int n, String code, String qty, String mode) {
-        String tag = "Item " + n + " (" + mode + ") — ";
+    @Override
+    protected void body() {
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
+    }
 
-        boolean codeOk = ic.enterCode(code);
-        step(tag + "Enter item code", "Enter the item code (" + code + ")", "The code is accepted and suggestions appear", codeOk ? "Code \"" + ic.lastCode + "\" entered" : "Problem — " + ic.problems, codeOk ? "PASS" : "FAIL");
-        if (!codeOk) { addSummary("Result", "FAILED — item " + n + " code: " + ic.problems); return false; }
+    private static final String ROUTE = "/inventory/compounding";
+    /** The items of the old script: the first is added, the second deducted. */
+    private static final String ADDED = System.getProperty("compounding.code1", "PH10000006"), DEDUCTED = System.getProperty("compounding.code2", "PH90000098");
 
-        List<String> sugg = ic.awaitSuggestions(code, 15000);
-        String picked = sugg.isEmpty() ? "" : ic.pickSuggestion(code);
-        boolean pickOk = !picked.isEmpty() && ic.ok();
-        step(tag + "Select the option (smart select) for Item Name", "Wait for the suggestions and click the one for " + code, "The item name, prices, conversion factor and UOM fill in",
-                pickOk ? "Clicked \"" + picked.replaceAll("\\s+", " ") + "\" — Item Name \"" + ic.lastName + "\"" : sugg.isEmpty() ? "No suggestion appeared — " + ic.searchDiagnosis : "Problem — " + ic.problems,
-                pickOk ? "PASS" : "FAIL");
-        if (!pickOk) { addSummary("Result", "FAILED — item " + n + " option: " + (sugg.isEmpty() ? ic.searchDiagnosis : ic.problems)); return false; }
+    private static final String TEMPLATE = "AUTOCMP", REPACK = "AUTORPK";
 
-        boolean dlg = ic.openBatchList();
-        step(tag + "Click the item name and press Enter", "Click the Item Name box and press Enter", "The Batch List dialog opens",
-                dlg ? "Batch List opened with " + ic.batchRows().size() + " row(s): " + ic.batchRows() : "Problem — " + ic.problems, dlg ? "PASS" : "FAIL");
-        if (!dlg) { addSummary("Result", "FAILED — item " + n + " batch list: " + ic.problems); return false; }
+    private void steps() {
+        meta("Item Factorization Compounding", "Inventory > Others > Compounding/Repacking (" + ROUTE + ")", "&#9888; Plan, approve, prepare and print ONE REAL compounding; a second plan is cancelled. The template it needs is created once.");
+        s.start("Item Factorization Compounding", ROUTE);
+        newPlan("Repacking", "#rl-src0");
+        button("Send for Approval").click();
+        ui.pause(1200);
+        s.check("Send without a source item", "Store and Repacking only, Send for Approval", "Refused with a message about the source item", notice().toLowerCase().contains("source item"), notice());
 
-        String batch = ic.pickBatch();
-        boolean batchOk = !batch.isEmpty() && ic.ok();
-        step(tag + "Click the row for the batch code (Batch List)", "Click a batch row in the Batch List popup", "The dialog closes and the batch, expiry and available stock fill in",
-                batchOk ? "Clicked \"" + batch + "\" — Batch \"" + ic.lastBatch + "\", expiry " + ic.lastExpiry + ", available stock " + ic.lastAvailable : "Problem — " + ic.problems, batchOk ? "PASS" : "FAIL");
-        if (!batchOk) { addSummary("Result", "FAILED — item " + n + " batch: " + ic.problems); return false; }
+        withoutTemplate();
+        repackingTemplate();
+        compoundingTemplate();
+        String number = plan("");
+        double[] before = {stock(product), stock(ingredient)};
+        s.must("Open Approval", "Click the Approval tab", "The pending records are listed", tab("Approval"), PurchaseUi.clean(page.locator("main h2").first().innerText()));
+        ui.choose("ca-store", 0, InventorySteps.MAIN);
+        button("Search").click();
+        ui.pause(2500);
+        Locator mine = record(number);
+        s.must("Select the record to approve", "Click " + number, "It waits for approval", mine.count() > 0, mine.count() > 0 ? PurchaseUi.clean(mine.first().innerText()) : number + " is not listed");
+        mine.first().click();
+        ui.pause(2000);
+        button("Approve").click();
+        ui.pause(4000);
+        String blocked = s.dialogOpen() ? PurchaseUi.clean(s.dialog().innerText()) : notice();
+        s.must("Approve, the source stock is deducted", "Click Approve", "It leaves the pending list without a message", record(number).count() == 0 && blocked.isEmpty(), blocked.isEmpty() ? record(number).count() + " pending row(s) of " + number : blocked);
 
-        boolean qtyOk = ic.enterQuantity(qty);
-        step(tag + "Enter quantity", "Enter the Quantity (" + qty + ")", "The quantity is accepted", qtyOk ? "Quantity " + ic.lastQty + " entered" : "Problem — " + ic.problems, qtyOk ? "PASS" : "FAIL");
-        if (!qtyOk) { addSummary("Result", "FAILED — item " + n + " quantity: " + ic.problems); return false; }
+        String row = find(number);
+        s.must("The approval is kept", "Main Page, Search, look at " + number, "Its status is Approved", row.contains("Approved"), row);
+        record(number).first().locator("button").filter(new Locator.FilterOptions().setHasText("Prepare")).first().click();
+        ui.pause(3000);
+        s.must("Click Prepare", "Click Prepare on " + number, "The record opens with the actual quantities", button("Complete").count() > 0 && page.locator("main input[id^='rc-ap']").count() > 0, PurchaseUi.clean(page.locator("main .txninfo").first().innerText()));
+        button("Complete").click();
+        ui.pause(5000);
+        s.must("Complete, the pack is added to stock", "Keep the planned quantity, Complete", "A success message is shown and the status is Prepared", ok() && status().contains("Prepared"), notice() + " | " + status());
 
-        String m = ic.selectMode(mode);
-        boolean modeOk = !m.isEmpty() && ic.ok();
-        step(tag + "Select " + mode, "Select " + mode + " in the Added/Deducted list", "The option is selected", modeOk ? "Selected \"" + m + "\"" : "Problem — " + ic.problems, modeOk ? "PASS" : "FAIL");
-        if (!modeOk) { addSummary("Result", "FAILED — item " + n + " " + mode + ": " + ic.problems); return false; }
+        double[] after = {stock(product), stock(ingredient)};
+        s.check("The stock has moved", "Compare the stock of both items before Approve and after Complete", product + " goes up by 1 and " + ingredient + " goes down by 1",
+                after[0] - before[0] == 1 && before[1] - after[1] == 1, product + " " + before[0] + " -> " + after[0] + ", " + ingredient + " " + before[1] + " -> " + after[1]);
+        row = find(number);
+        s.check("The prepared record is kept", "Main Page, Search, look at " + number, "Its status is Prepared", row.contains("Prepared"), row);
+        s.selectAndVerify(record(number).first());
+        paper("Print Worksheet", button("Print Worksheet"), number);
+        button("Print Label").click();
+        ui.pause(1500);
+        s.must("Click Print Label", "Click Print Label", "The label popup opens", s.dialogOpen(), s.dialogOpen() ? PurchaseUi.clean(s.dialog().innerText()) : notice());
+        ui.fill(page.locator("#cr-copies"), "1");
+        paper("Print one label", s.dialog().locator("button").filter(new Locator.FilterOptions().setHasText("Print Label")).last(), number);
 
-        String row = ic.clickAdd();
-        boolean addOk = !row.isEmpty() && ic.ok();
-        boolean rowHas = addOk && row.contains(code) && row.contains(ic.lastBatch) && row.toLowerCase().contains(mode.toLowerCase());
-        step(tag + "Click the add (+) symbol", "Click the + symbol", "The item moves into the List of Items table with its batch, quantity and " + mode,
-                addOk ? (rowHas ? "Row added: " + row : "A row was added but it does not show the code, batch and " + mode + ": " + row) : "Problem — " + ic.problems, addOk && rowHas ? "PASS" : "FAIL");
-        if (!addOk || !rowHas) { addSummary("Result", "FAILED — item " + n + " add: " + (addOk ? row : ic.problems)); return false; }
+        String second = extra.isEmpty() ? plan("[Cancel] ") : extra;
+        find(second);
+        record(second).first().locator("button").filter(new Locator.FilterOptions().setHasText("Cancel")).first().click();
+        ui.pause(1500);
+        ui.fill(page.locator("#cr-reason"), "Automated test finished");
+        s.dialog().locator("button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("Cancel Record|Confirm|OK|Yes", Pattern.CASE_INSENSITIVE))).last().click();
+        ui.pause(3500);
+        String said = notice();
+        row = find(second);
+        s.check("Cancel a record with a reason", "Cancel on " + second + ", reason, confirm", "Its status is Cancelled", row.contains("Cancelled"), said + " | " + row);
+    }
+
+    // ---- plan ----------------------------------------------------------------------------------------------------
+
+    private void newPlan(String type, String field) {
+        page.locator("main button:visible").filter(new Locator.FilterOptions().setHasText(Pattern.compile("(^|\\s)New\\s*$"))).first().click();
+        ui.pause(2000);
+        s.choose("Store", "cn-store", InventorySteps.MAIN);
+        s.radio(type).click();
+        ui.pause(1500);
+        s.must("Select " + type, "Choose the transaction type " + type, "Its fields are shown", page.locator(field).count() > 0, page.locator(field).count() + " field(s)");
+    }
+
+    /** The form calls the template optional: a complete line without one is sent. */
+    private void withoutTemplate() {
+        String[] source = pick("Select the source item (deducted)", page.locator("button[aria-label='Select Source Item']").first(), DEDUCTED, true, "");
+        String[] pack = pick("Select the finished pack item (added)", page.locator("button[aria-label='Select Finished Pack Item']").first(), ADDED, false, source[0]);
+        s.enter("Qty to Repack", "#rl-qty0", quantity(pack));
+        ui.pause(1200);
+        extra = send();
+        s.check("Send without a template", "Template (optional) left empty, everything else filled, Send for Approval", "It is sent, because the form says the template is optional", !extra.isEmpty(), notice() + " | " + status());
+    }
+
+    private String extra = "";
+
+    private static String quantity(String[] pack) { return String.valueOf((long) Math.max(1, Math.ceil(num(pack[3])))); }
+
+    private Locator listed(String code) { return page.locator("main table:visible tbody tr").filter(new Locator.FilterOptions().setHasText(code)); }
+
+    /** Opens the Template tab and starts a new template of this type, unless it is there already. */
+    private boolean newTemplate(String code, String name, String type) {
+        s.must("Open Template", "Click the Template tab", "The templates are listed", tab("Template"), PurchaseUi.clean(page.locator("main h2").first().innerText()));
+        if (listed(code).count() > 0) return false;
+        button("New").click();
+        ui.pause(1500);
+        s.enter("Template Code", "#tp-code", code);
+        s.enter("Template Name", "#tp-name", name);
+        s.choose("Template store", "tp-store", InventorySteps.MAIN);
+        s.radio(type).click();
+        ui.pause(1000);
+        ui.fill(page.locator("#tp-proc"), name);
         return true;
     }
 
-    @Override
-    protected void body() {
-        meta("Inventory - Others - Item Factorization Compounding", "Inventory > Others > Item Factorization Compounding",
-                "New; store " + STORE + "; item " + CODE1 + " (code, option, name + Enter, batch row, quantity " + QTY1 + ", " + MODE1 + ", +); item " + CODE2 + " (same, quantity " + QTY2 + ", " + MODE2
-                        + ", +); Save; verify the success toast. SAVES A REAL TRANSACTION.");
+    private Locator searchOf(String id) { return page.locator("#" + id).locator("xpath=following::button[1]"); }
 
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
+    /** A repacking template: source item, quantity, pack item, Submit. */
+    private void repackingTemplate() {
+        if (!newTemplate(REPACK, "Automated repacking", "Repacking")) return;
+        String[] source = pick("[Repacking template] Select the source item", searchOf("tl-src0"), DEDUCTED, true, "");
+        String[] pack = pick("[Repacking template] Select the finished pack item", searchOf("tl-pk0"), ADDED, false, source[0]);
+        s.enter("Template quantity", "#tl-q0", quantity(pack));
+        button("Submit").click();
+        ui.pause(4000);
+        s.check("Submit a repacking template", "Code, name, store, Repacking, source item, quantity, pack item, Submit", "It is saved; a repacking has no Finished Product field", ok(), notice());
+    }
 
-        com.kpj.pages.Inventory_page.Others_page.ItemFactorizationCompounding ic = new com.kpj.pages.Inventory_page.Others_page.ItemFactorizationCompounding(page);
+    /** The compounding template of these tests: finished product, one ingredient, Submit. */
+    private void compoundingTemplate() {
+        if (newTemplate(TEMPLATE, "Automated compounding", "Compounding")) {
+            String[] product = pick("[Template] Select the finished product (added)", searchOf("tp-prod"), ADDED, false, "");
+            s.enter("Makes", "#tp-mk", quantity(product));
+            s.enter("Shelf life (days)", "#tp-sl", "30");
+            pick("[Template] Add the ingredient (deducted)", button("Add ingredient"), DEDUCTED, true, product[0]);
+            s.enter("Ingredient quantity", "main table:visible tbody input[aria-label^='Quantity']", "1");
+            button("Submit").click();
+            ui.pause(4000);
+            s.must("Submit the template", "Click Submit", "A success message is shown", ok(), notice());
+        }
+        s.must("The template is listed", "Look for " + TEMPLATE, "It is in the list", listed(TEMPLATE).count() > 0, listed(TEMPLATE).count() > 0 ? PurchaseUi.clean(listed(TEMPLATE).first().innerText()) : TEMPLATE + " is not listed");
+    }
 
-        boolean on = ic.navigateViaMenu();
-        step("Open Item Factorization Compounding", "Click Inventory -> Others -> Item Factorization Compounding", "The Item Factorization Compounding list is shown",
-                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED — Item Factorization Compounding not reached"); return; }
+    /** Plans one compounding from the template and sends it; returns its transaction number. */
+    private String plan(String p) {
+        s.open(ROUTE);
+        tab("Main Page");
+        newPlan("Compounding", "#cp-prod");
+        s.choose("Template", "cn-tpl", TEMPLATE);
+        for (int i = 0; i < 20 && page.locator("#cp-prod").inputValue().contains("Select"); i++) ui.pause(500);
+        ui.pause(2500);
+        String product = page.locator("#cp-prod").inputValue(), total = page.locator("#cp-tot").inputValue(), expiry = page.locator("#cp-exp").inputValue();
+        s.must(p + "The template fills the plan", "Look at the finished product, total and expiry", "All are filled", !product.isEmpty() && !product.contains("Select") && num(total) > 0 && !expiry.isEmpty(), product + ", total " + total + ", expiry " + expiry);
+        s.enter("New Batch No", "#cp-bn", "AUTOB" + System.currentTimeMillis() % 1000000);
+        ui.fill(page.locator("#cn-rm"), "Automated compounding");
+        String filled = product + " " + page.locator("main").innerText() + " " + page.locator("main input").evaluateAll("all => all.map(e => e.value).join(' ')");
+        this.product = this.ingredient = "";
+        java.util.regex.Matcher codes = Pattern.compile("\\b[A-Z]{2,4}\\d{6,}\\b").matcher(filled);
+        while (codes.find()) { if (this.product.isEmpty()) this.product = codes.group(); else if (this.ingredient.isEmpty() && !codes.group().equals(this.product)) this.ingredient = codes.group(); }
+        String number = send();
+        s.must(p + "Send for Approval", "Click Send for Approval", "A success message and a transaction number are shown", ok() && !number.isEmpty() && status().contains("Pending"), notice() + " | " + status());
+        return number;
+    }
 
-        boolean opened = ic.clickNew();
-        step("Click New", "Click New", "The Item Factorization Compounding form opens", opened ? "Form opened (" + page.url() + ")" : "Problem — " + ic.problems, opened ? "PASS" : "FAIL");
-        if (!opened) { addSummary("Result", "FAILED — New: " + ic.problems); return; }
+    /** The items of the last plan. */
+    private String product = "", ingredient = "";
 
-        String store = ic.selectStore(STORE);
-        boolean storeOk = !store.isEmpty() && ic.ok();
-        step("Select store", "Select the Store (" + STORE + ")", "The store is selected", storeOk ? "Selected \"" + store + "\"" : "Not selected — " + ic.problems, storeOk ? "PASS" : "FAIL");
-        if (!storeOk) { addSummary("Result", "FAILED — store: " + ic.problems); return; }
+    /** The stock of an item in the main store, read from the item search of a new, unsaved plan. */
+    private double stock(String code) {
+        s.open(ROUTE);
+        tab("Main Page");
+        button("New").click();
+        ui.pause(1500);
+        ui.choose("cn-store", 0, InventorySteps.MAIN);
+        s.radio("Repacking").click();
+        ui.pause(1200);
+        page.locator("button[aria-label='Select Source Item']").first().click();
+        ui.pause(1000);
+        s.dialog().locator("input").first().fill(code);
+        s.dialogButton("Search").click();
+        ui.pause(2500);
+        Locator row = s.dialog().locator("tbody tr").filter(new Locator.FilterOptions().setHasText(code));
+        double left = code.isEmpty() || row.count() == 0 ? Double.NaN : num(row.first().locator("td").nth(4).innerText());
+        page.keyboard().press("Escape");
+        ui.pause(800);
+        return left;
+    }
 
-        if (!addItem(ic, 1, CODE1, QTY1, MODE1)) return;
-        String row1 = ic.lastRow, batch1 = ic.lastBatch;
-        if (!addItem(ic, 2, CODE2, QTY2, MODE2)) return;
-        String row2 = ic.lastRow, batch2 = ic.lastBatch;
+    /** Clicks Send for Approval; returns the transaction number, "" when it was not sent. */
+    private String send() {
+        button("Send for Approval").click();
+        ui.pause(4500);
+        java.util.regex.Matcher m = Pattern.compile("Transaction Number:\\s*(\\S+)").matcher(status());
+        return m.find() && !m.group(1).startsWith("Generated") ? m.group(1) : "";
+    }
 
-        String toast = ic.saveAndGetToast();
-        boolean ok = ic.ok() && ic.saveSucceeded();
-        step("Click Save", "Click Save" + (ic.lastDialog.isEmpty() ? "" : " and answer the confirmation \"" + ic.lastDialog + "\""), "The transaction is saved",
-                ic.lastDialog.isEmpty() ? "Save went straight through (no confirmation)" : "Confirmation: \"" + ic.lastDialog + "\" — answered", ic.problems.isEmpty() ? "PASS" : "FAIL");
-        step("Verify success toast message", "Read the toast shown after the save", "A success toast appears",
-                ok ? "PASSES because the toast is a success message: \"" + toast + "\"" + (ic.lastSaveMessage.isEmpty() ? "" : " and the server answered \"" + ic.lastSaveMessage + "\"")
-                   : toast.isEmpty() ? "FAILS because no toast appeared — " + ic.saveDiagnosis()
-                                     : "FAILS because the toast is not a success message: \"" + toast + "\" — " + ic.saveDiagnosis(),
-                ok ? "PASS" : "FAIL");
+    /** Picks the item by code, else the first usable one of the search; returns code, name, uom, item size, stock. */
+    private String[] pick(String name, Locator open, String code, boolean needStock, String not) {
+        open.click();
+        ui.pause(1200);
+        String[] found = null;
+        for (String term : new String[]{code, "Panadol", "tab", "a"}) {
+            s.dialog().locator("input").first().fill(term);
+            s.dialogButton("Search").click();
+            ui.pause(2500);
+            Locator rows = s.dialog().locator("tbody tr").filter(new Locator.FilterOptions().setHas(page.locator("td:nth-child(5)")));
+            for (int i = 0; i < Math.min(rows.count(), 40) && found == null; i++) {
+                String[] c = rows.nth(i).locator("td").allInnerTexts().stream().map(PurchaseUi::clean).toArray(String[]::new);
+                if (c[0].equals(not) || num(c[3]) <= 0 || needStock && num(c[4]) < 20) continue;
+                found = c;
+                rows.nth(i).click();
+            }
+            if (found != null) break;
+        }
+        ui.pause(2500);
+        s.must(name, "Search " + code + " (or the first usable item), click it", "The item is on the line", found != null && !s.dialogOpen(), found == null ? "No usable item was found" : String.join(" | ", found));
+        return found;
+    }
 
-        addSummary("Store", ic.lastStore);
-        addSummary("Item 1 (" + MODE1 + ")", CODE1 + " batch " + batch1 + " x " + QTY1 + " — " + row1);
-        addSummary("Item 2 (" + MODE2 + ")", CODE2 + " batch " + batch2 + " x " + QTY2 + " — " + row2);
-        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast));
+    private static double num(String t) { String n = t.replace(",", "").replaceFirst("^[^0-9.-]*(-?[0-9.]*).*$", "$1"); try { return Double.parseDouble(n); } catch (Exception e) { return 0; } }
+
+    // ---- screen ---------------------------------------------------------------------------------------------------
+
+    private Locator button(String text) { return page.locator("main button:visible").filter(new Locator.FilterOptions().setHasText(Pattern.compile("(^|\\s)" + text + "(\\s|$)"))).last(); }
+
+    private boolean tab(String text) {
+        page.locator("main [role=tablist] button").filter(new Locator.FilterOptions().setHasText(text)).first().click();
+        ui.pause(1000);
+        // leaving a filled plan asks "Discard this plan?"
+        if (s.dialogOpen() && s.dialogButton("Discard").count() > 0) s.dialogButton("Discard").click();
+        ui.pause(2000);
+        return page.locator("main [role=tablist] button.on, main [role=tablist] button[aria-selected=true]").filter(new Locator.FilterOptions().setHasText(text)).count() > 0;
+    }
+
+    /** The worksheet and the label are written into a new window; it has to show the record's number. */
+    private void paper(String name, Locator print, String number) {
+        int tabs = page.context().pages().size();
+        print.click();
+        for (int i = 0; i < 20 && page.context().pages().size() == tabs; i++) ui.pause(500);
+        ui.pause(1500);
+        String text = "";
+        if (page.context().pages().size() > tabs)
+            try { text = PurchaseUi.clean(page.context().pages().get(page.context().pages().size() - 1).locator("body").innerText()); } catch (Exception e) { text = PurchaseUi.firstLine(e); }
+        s.check(name, "Click " + name, "A print window opens and shows " + number, text.contains(number), text.isEmpty() ? "No print window. " + notice() : text.substring(0, Math.min(300, text.length())));
+        ui.closeOtherTabs();
+    }
+
+    private String notice() { return page.locator("main .notice:visible").count() == 0 ? "" : PurchaseUi.clean(page.locator("main .notice:visible").first().innerText()); }
+
+    private boolean ok() { return page.locator("main .notice.ok:visible").count() > 0; }
+
+    private String status() { return PurchaseUi.clean(page.locator("main .txninfo").first().innerText()); }
+
+    private Locator record(String number) { return s.rows(0).filter(new Locator.FilterOptions().setHasText(number)); }
+
+    /** Main Page, main store, Search; returns the row of the record. */
+    private String find(String number) {
+        tab("Main Page");
+        ui.choose("cr-store", 0, InventorySteps.MAIN);
+        button("Search").click();
+        ui.pause(3000);
+        return record(number).count() == 0 ? number + " is not listed" : PurchaseUi.clean(record(number).first().innerText());
     }
 }

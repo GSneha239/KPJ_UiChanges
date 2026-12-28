@@ -71,10 +71,15 @@ public class CompanyPatient extends BasePage {
 
     /** The first Visit Type ("Elective") is refused for a new patient as a cross consultation: chooses the wanted one, in a department that offers it. */
     private void chooseVisitType(String wanted) {
-        for (String department : new String[]{"", "ALLIED HEALTH"}) {
+        for (String department : new String[]{"ALLIED HEALTH", ""}) {
             if (!department.isEmpty()) {
                 page.locator("#rv-dept").selectOption(new SelectOption().setLabel(department));
-                if (filled("rv-doc")) page.locator("#rv-doc").selectOption(new SelectOption().setIndex(1));
+                // the first doctor of the list can be one without any visit type; Doctor 172 has them all
+                Locator doctor = page.locator("#rv-doc option").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*Doctor 172\\s*$")));
+                for (int i = 0; i < 30 && doctor.count() == 0; i++) ui.pause(400);
+                if (doctor.count() == 0) continue;
+                page.locator("#rv-doc").selectOption(new SelectOption().setLabel("Doctor 172"));
+                ui.pause(1500);
             }
             if (!filled("rv-vt")) continue;
             Locator type = page.locator("#rv-vt option").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*" + wanted + "\\s*$")));
@@ -87,6 +92,22 @@ public class CompanyPatient extends BasePage {
             if (fee.count() == 0) System.out.println("CompanyPatient: no registration fee is listed for the visit type " + wanted);
             return;
         }
+    }
+
+    /** Queue No is emptied some time after the department or the doctor changed (when the cabins arrive), so it is entered last and must stay for 4 seconds. */
+    private void queueNumber() {
+        Locator box = page.locator("#rv-tok");
+        String number = String.valueOf(100 + (int) (Math.random() * 900));
+        for (int i = 0, kept = 0; i < 40 && kept < 8; i++) {
+            if (box.inputValue().isEmpty()) { box.fill(number); kept = 0; } else kept++;
+            ui.pause(500);
+        }
+    }
+
+    /** Clicks Save; false when the button stays locked. */
+    private boolean clickSave() {
+        try { reg.clickSave(); return true; }
+        catch (RuntimeException e) { said = "The Save button stays locked. " + reg.missingFields() + " " + reg.popups(); return false; }
     }
 
     /** Waits for a list that depends on another one. */
@@ -119,10 +140,12 @@ public class CompanyPatient extends BasePage {
         }
         if (!payor.isEmpty() && !addPayor(type, payor)) { said = "The payor was not added: " + said; return ""; }
         if (!payor.isEmpty() && !attachDocument(payor, photo)) return "";
-        reg.fillVisitInformation();
         java.util.Iterator<String> types = java.util.List.of("New", "No Information").iterator();
+        reg.fillVisitInformation();
         chooseVisitType(types.next());
-        reg.clickSave();
+        queueNumber();
+        System.out.println("CompanyPatient: visit " + reg.selected("rv-dept") + " / " + reg.selected("rv-doc") + " / " + reg.selected("rv-vt") + ", queue " + reg.value("rv-tok"));
+        if (!clickSave()) return "";
         // answers every question and keeps every message: an error message is only shown for a few seconds
         java.util.Set<String> seen = new java.util.LinkedHashSet<>();
         Matcher mrn = Pattern.compile("Saved: MRN ([A-Za-z0-9][A-Za-z0-9-]*)").matcher("");
@@ -135,7 +158,8 @@ public class CompanyPatient extends BasePage {
             if (shown.contains("Visit Type Not Allowed") && types.hasNext()) {
                 chooseVisitType(types.next());
                 for (int i = 0; i < 20 && reg.popups().contains("Visit Type Not Allowed"); i++) ui.pause(500);
-                reg.clickSave();
+                queueNumber();
+                if (!clickSave()) return "";
                 end = System.currentTimeMillis() + 60000;
                 continue;
             }

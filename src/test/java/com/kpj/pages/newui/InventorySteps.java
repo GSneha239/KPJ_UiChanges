@@ -135,7 +135,7 @@ public class InventorySteps {
         if (covered && !coveredReported) {
             coveredReported = true;
             check("Search button can be clicked with the mouse", "Point at the Search button", "Nothing lies on top of it", false,
-                    "The Search button is hidden behind the Status options; a mouse click there picks a status. The script presses Enter on the button to carry on.");
+                    "On " + java.net.URI.create(page.url()).getPath() + " the Search button is hidden behind the Status options; a mouse click there picks a status. The script presses Enter on the button to carry on.");
         }
         try {
             Response r = page.waitForResponse(x -> x.url().contains("/api/") && !x.url().contains("notification"),
@@ -157,7 +157,7 @@ public class InventorySteps {
 
     public int searchStep() {
         int n = clickSearch();
-        must("Click Search", "Click Search", "The records are listed", n > 0, n + " record(s); " + lastSearch + (ui.toastNow().isEmpty() ? "" : "; " + ui.toastNow()));
+        must("Click Search", "Click Search", "The records are listed", n > 0 && !lastSearch.matches("[45].*"), n + " record(s); " + lastSearch + (ui.toastNow().isEmpty() ? "" : "; " + ui.toastNow()));
         return n;
     }
 
@@ -263,7 +263,9 @@ public class InventorySteps {
         answerYes();
         // some screens also want the batch ticked in the "Selected Item" table below
         Locator chosen = dialog().locator("table").nth(2).locator("tbody input[type=checkbox]:enabled");
-        if (chosen.count() > 0 && !chosen.first().isChecked()) { chosen.first().click(); ui.pause(700); closeAlert(); }
+        if (dialog().innerText().contains("Selected Item"))   // its row comes a moment after the first tick
+            for (int i = 0; i < 20 && chosen.count() == 0; i++) ui.pause(500);
+        for (int i = 0; i < 3 && chosen.count() > 0 && !chosen.first().isChecked(); i++) { chosen.first().click(); ui.pause(900); closeAlert(); }
         dialogButton("OK").click();
         ui.pause(800);
         closeAlert();
@@ -310,7 +312,7 @@ public class InventorySteps {
     /** Clicks Save (or Approve), answers the confirmation and checks the success message; a report tab is checked when one opens. */
     public boolean save(String name, String button, boolean expectReport) {
         int tabs = page.context().pages().size();
-        String toast = pressAndRead(ui.button(button));
+        String toast = savedMessage = pressAndRead(ui.button(button));
         // the screen spells it "sucessfully" in places, so that counts as success too
         boolean ok = PurchaseUi.isSuccess(toast) || (toast.toLowerCase().matches(".*suc+es+ful+y.*") && !toast.toLowerCase().contains("error"));
         check(name, "Click " + button + " and confirm", "A success message is shown", ok,
@@ -323,6 +325,8 @@ public class InventorySteps {
 
     /** What the server answered to the writes of the last {@link #pressAndRead}. */
     public String serverSaid = "";
+    /** The message of the last {@link #save}. */
+    public String savedMessage = "";
 
     /** Clicks a button that writes, answers Yes to a confirmation and returns whatever message the screen then shows. */
     public String pressAndRead(Locator button) {
@@ -372,7 +376,7 @@ public class InventorySteps {
             n = clickSearch();
             if (n > 0) break;
         }
-        must("Select stores and click Search", "Requesting and Issuing store, Search", "Items are listed", n > 0, n + " item(s) for " + used + "; " + lastSearch + " " + ui.toastNow());
+        must("Select stores and click Search", "Requesting and Issuing store, Search", "Items are listed", n > 0 && !lastSearch.matches("[45].*"), n + " item(s) for " + used + "; " + lastSearch + " " + ui.toastNow());
         Locator first = rows(0).first();
         Locator box = first.locator("input[type=checkbox]").first();
         box.click();
@@ -429,6 +433,7 @@ public class InventorySteps {
                 System.out.println("[api] " + r.status() + " " + r.request().method() + " " + r.url().replaceFirst("^https?://[^/]+", "") + " " + body.substring(0, Math.min(200, body.length())));
             });
         }
+        for (int i = 0; i < 16 && !ui.toastNow().isEmpty(); i++) ui.pause(500);   // the message about the previous MRN
         Locator box = page.locator("#" + p + "-mrn");
         box.click();
         box.press("Control+a");
@@ -438,6 +443,7 @@ public class InventorySteps {
             ui.pause(700);
             if (!page.locator("#" + p + "-fn").inputValue().isEmpty()) return;
             if (page.locator("[role=alertdialog]:visible, [role=dialog]:visible").filter(new Locator.FilterOptions().setHasText("Visit of this Patient")).count() > 0) return;
+            if (ui.toastNow().toLowerCase().matches(".*(patient not found|mark today).*")) return;
         }
     }
 
@@ -480,11 +486,36 @@ public class InventorySteps {
                 sale.dismissConfirm();
             }
         }
+        if (name.isEmpty()) {      // this screen only says "Please Mark Today's Visit": the visit is marked in Pharmacy Sale
+            String route = java.net.URI.create(page.url()).getPath();
+            if (sale.navigateViaMenu()) {
+                sale.selectStore(MAIN);
+                String marked = sale.loadAnyPatient(MAIN, "1100338867");
+                System.out.println("[" + test.testId + "] visit marked in Pharmacy Sale for: " + marked + " " + sale.lastMessage);
+                open(route);
+                choose("Store", p + "-store", MAIN);
+                if (!marked.isEmpty()) {
+                    findPatient(p, marked);
+                    name = openPatient(p, marked);
+                    tried += marked + " ";
+                    if (!name.isEmpty()) mrn = marked;
+                }
+            }
+        }
         if (name.isEmpty()) {
             String route = java.net.URI.create(page.url()).getPath();
+            com.kpj.pages.Inventory_page.POS_page.CompanyPatient registration = new com.kpj.pages.Inventory_page.POS_page.CompanyPatient(page, ui);
             com.kpj.pages.Op_page.RegistrationPage.PatientProfile who = com.kpj.pages.Op_page.RegistrationPage.PatientProfile.random();
-            mrn = new com.kpj.pages.Inventory_page.POS_page.CompanyPatient(page, ui).register(who, DevHisBase.ATTACH, "", "");
-            must("Register a patient, none has a visit today", "OP -> Registration, " + who.patientLine() + ", Save", "The patient is saved", !mrn.isEmpty(), mrn);
+            mrn = registration.register(who, DevHisBase.ATTACH, "", "");
+            String refusal = mrn.isEmpty() ? registration.said : "";
+            if (mrn.isEmpty()) {      // the save sometimes ends in a server error: once more with another patient
+                System.out.println("[" + test.testId + "] registration failed: " + refusal);
+                open(route);
+                who = com.kpj.pages.Op_page.RegistrationPage.PatientProfile.random();
+                mrn = registration.register(who, DevHisBase.ATTACH, "", "");
+                if (mrn.isEmpty()) refusal += "; second try: " + registration.said;
+            }
+            must("Register a patient, none has a visit today", "OP -> Registration, " + who.patientLine() + ", Save", "The patient is saved", !mrn.isEmpty(), mrn.isEmpty() ? "Not saved: " + refusal : mrn + (refusal.isEmpty() ? "" : " (the first try failed: " + refusal + ")"));
             open(route);
             choose("Store", p + "-store", MAIN);
             findPatient(p, mrn);
@@ -568,6 +599,68 @@ public class InventorySteps {
         if (page.locator("#" + form + "-rem").count() > 0) enter("Remarks", "#" + form + "-rem", "Automated receive remarks");
         fillReceivedQuantities();
         save("Click Save and verify the success message", "Save", true);
+    }
+
+    // ---- stock adjustment through its approval levels ---------------------------------------------------------------------
+
+    private static final String[] ADJUSTMENT = { "", "/inventory/stock-adjustment", "/inventory/stock-adjustment-level2", "/inventory/stock-adjustment-level3" };
+
+    /** Saves an adjustment of one unit with this remark and approves it on every level below {@code level}; returns its number. */
+    public String adjustmentFor(int level, String remark) {
+        must("[Prepare] Open Stock Adjustment", "Open " + ADJUSTMENT[1], "The list is shown", open(ADJUSTMENT[1]), page.url());
+        clickNew("[Prepare] Click New", "New", ADJUSTMENT[1] + "/new", "The entry form opens");
+        choose("Store", "sn-store", MAIN);
+        pickItem("Get items", "PH10000000");
+        enter("Adjustment quantity", "main tbody input[aria-label^='Adjustment quantity' i]", "1");
+        String reason = lineChoice(page.locator("main tbody p-select[aria-label^='Reason for']"), "");
+        must("[Prepare] Select the reason", "Choose the first reason", "A reason is selected", !reason.isEmpty(), reason);
+        enter("Remark", "#sn-rem", remark);
+        if (!save("[Prepare] Save the adjustment", "Save", false)) throw new Stop();
+        String number = "";
+        for (int i = 1; i < level; i++) {
+            Locator row = adjustment(i, "All", remark);
+            must("[Prepare] Find the adjustment on level " + i, "Today, All, Search", "It is listed", row.count() > 0, row.count() > 0 ? PurchaseUi.clean(row.first().innerText()) : "Not among " + rows(0).count() + " record(s); " + lastSearch);
+            if (number.isEmpty()) number = PurchaseUi.clean(row.first().locator("td").nth(1).innerText());
+            String said = approveAdjustment(row.first());
+            must("[Prepare] Approve " + number + " at level " + i, "Approve, Approve", "A success message is shown", PurchaseUi.isSuccess(said), said);
+        }
+        return number;
+    }
+
+    /** Opens the list of a level for today with this status and returns the rows that show the text (number or remark). */
+    public Locator adjustment(int level, String status, String text) {
+        open(ADJUSTMENT[level]);
+        String day = today().format(DAY);
+        ui.pickDate("sa-from", day);
+        ui.pickDate("sa-to", day);
+        radio(status).click();
+        clickSearch();
+        return rows(0).filter(new Locator.FilterOptions().setHasText(text));
+    }
+
+    /** Clicks Approve on the row and confirms it; returns the message, or why it could not be clicked. */
+    public String approveAdjustment(Locator row) {
+        Locator approve = row.locator("button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*Approve\\s*$")));
+        if (approve.count() == 0) return "No Approve button on the row: " + PurchaseUi.clean(row.innerText());
+        approve.first().click();
+        ui.pause(1500);
+        Locator yes = page.locator("[role=alertdialog]:visible button, [role=dialog]:visible button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*Approve\\s*$")));
+        return yes.count() == 0 ? "No confirmation opened. " + ui.toastNow() : pressAndRead(yes.last());
+    }
+
+    /** Dates, status filters, details and Print of a level's list. */
+    public void adjustmentList(String... statuses) {
+        refused("Print without selecting a record", "Print", "select");
+        dates("sa-from", "sa-to", 12);
+        for (String status : statuses) {
+            radio(status).click();
+            int n = clickSearch();
+            check("Status filter " + status, "Select " + status + ", Search", "The server answers and the list is shown", lastSearch.startsWith("200"), n + " record(s); " + lastSearch);
+        }
+        radio("All").click();
+        searchStep();
+        selectAndVerify(rows(0).first());
+        report("Click Print and verify the PDF", "Print");
     }
 
     // ---- validation and records of this run ------------------------------------------------------------------------------
@@ -771,5 +864,128 @@ public class InventorySteps {
         for (int i = 0; i < 20 && dialogOpen(); i++) ui.pause(500);
         ui.pause(1200);
         return !dialogOpen();
+    }
+
+    // ---- stock taking (Freeze Stock, UnFreeze, Stock Take, Stock Take Approval) ----------------------------------------------
+
+    public static final String FREEZE = "/inventory/freeze-stock", RELEASE = "/inventory/unfreeze-stock", TAKE = "/inventory/physical-stock";
+    /** Only this scope is frozen or counted, so the rest of the store keeps working. */
+    public static final String SCOPE = "Pharmacy,Oral Solids/None";
+
+    /** The text under the column that starts with this heading in the n-th table. */
+    public String cell(int table, Locator row, String head) {
+        java.util.List<String> heads = page.locator("main table:visible").nth(table).locator("thead th").allInnerTexts();
+        for (int i = 0; i < heads.size(); i++)
+            if (PurchaseUi.clean(heads.get(i)).toLowerCase().startsWith(head.toLowerCase())) return PurchaseUi.clean(row.locator("td").nth(i).innerText());
+        return "";
+    }
+
+    /** Clicks Get items and checks that every row names an item and a numeric quantity; returns the number of rows. */
+    public int getItems(String p, String quantityHead) {
+        for (int i = 0; i < 12 && !ui.toastNow().isEmpty(); i++) ui.pause(500);
+        ui.button("Get items").click();
+        for (int i = 0; i < 60 && rows(0).count() == 0 && ui.toastNow().isEmpty(); i++) ui.pause(500);
+        ui.pause(1000);
+        int n = rows(0).count(), good = 0;
+        for (int i = 0; i < Math.min(n, 20); i++)
+            if (!cell(0, rows(0).nth(i), "Item Name").isEmpty() && cell(0, rows(0).nth(i), quantityHead).replace(",", "").matches("-?\\d+(\\.\\d+)?.*")) good++;
+        must(p + "Click Get items", "Click Get items", "Rows are listed, each with an item name and a numeric quantity", n > 0 && good == Math.min(n, 20),
+                n + " row(s), " + good + " complete" + (n > 0 ? "; first: " + PurchaseUi.clean(rows(0).first().innerText()) : "") + " " + ui.toastNow());
+        return n;
+    }
+
+    /** Lists today's freezes (or releases) of the main store and returns the rows that show the text. */
+    public Locator freezes(String route, String text) {
+        open(route);
+        ui.choose("fz-store", 0, MAIN);
+        String day = today().format(DAY);
+        ui.pickDate("fz-from", day);
+        ui.pickDate("fz-to", day);
+        clickSearch();
+        return rows(0).filter(new Locator.FilterOptions().setHasText(text));
+    }
+
+    /** Freezes the small scope of the main store from the freeze list; returns the freeze number. Always release it afterwards. */
+    public String freezeOneItem(String p, String remark) {
+        clickNew(p + "Click New", "New", FREEZE + "/new", "The Freeze Stock form opens");
+        choose("Store", "fn-store", MAIN);
+        choose("Category", "fn-cat", "Pharmacy");
+        choose("Stock take category", "fn-stc", SCOPE);
+        getItems(p, "Available");
+        enter("Remarks", "#fn-rem", remark);
+        if (!save(p + "Click Save and verify the success message", "Save", false)) throw new Stop();
+        // the number comes from the message, so the freeze can be released even when the list does not show it
+        java.util.regex.Matcher no = Pattern.compile("\\bFRN\\d+\\b").matcher(savedMessage);
+        String number = no.find() ? no.group() : "";
+        Locator mine = freezes(FREEZE, remark);
+        String row = mine.count() > 0 ? PurchaseUi.clean(mine.first().innerText()) : "";
+        if (number.isEmpty() && mine.count() > 0) number = cell(0, mine.first(), "Freeze N");
+        check(p + "The freeze is in the list", "Freeze Stock list, today, " + MAIN + ", Search", "It is listed with its number and status Frozen",
+                !number.isEmpty() && row.contains(number) && cell(0, mine.first(), "Status").equalsIgnoreCase("Frozen"), row.isEmpty() ? "Not among " + rows(0).count() + " record(s); " + lastSearch : row);
+        return number;
+    }
+
+    /** Releases the freeze of this run, with a second try when the first one stops, so that no stock stays frozen. */
+    public boolean release(String p, String number, String remark) {
+        boolean released = false;
+        for (int i = 0; i < 2 && !released; i++)
+            try { released = open(RELEASE) && releaseFreeze(i == 0 ? p : p + "[Second try] ", number, remark); }
+            catch (Stop | com.microsoft.playwright.PlaywrightException e) { System.out.println("[" + test.testId + "] release of " + number + " stopped: " + PurchaseUi.firstLine(e)); }
+        test.addSummary("Freeze " + number, released ? "Released again" : "STILL FROZEN - release it on UnFreeze");
+        return released;
+    }
+
+    private boolean releaseFreeze(String p, String number, String remark) {
+        clickNew(p + "Click New", "New", RELEASE + "/new", "The UnFreeze form opens");
+        choose("Store", "fn-store", MAIN);
+        ui.pause(1500);
+        String doc = ui.chosen("fn-doc");
+        if (!doc.contains(number)) doc = ui.choose("fn-doc", 0, number);
+        must(p + "Select the Freeze Number", "Choose " + number, number + " is selected", !number.isEmpty() && doc.contains(number), doc.isEmpty() ? "the number could not be picked" : doc);
+        getItems(p, "Available");
+        enter("Remarks", "#fn-rem", remark);
+        return save(p + "Click Save and verify the success message", "Save", false);
+    }
+
+    /** Lists today's stock takes of the main store on the given screen and returns the rows that show the text. */
+    public Locator stockTakes(String route, String text) {
+        open(route);
+        ui.choose("st-store", 0, MAIN);
+        String day = today().format(DAY);
+        ui.pickDate("st-from", day);
+        ui.pickDate("st-to", day);
+        clickSearch();
+        return rows(0).filter(new Locator.FilterOptions().setHasText(text));
+    }
+
+    /** Saves a stock take of the small scope; the first item is counted as available quantity + difference. Returns its number. */
+    public String stockTake(String p, String remark, int difference) {
+        clickNew(p + "Click New", "New", TAKE + "/new", "The Stock Take form opens");
+        radio("Without Freeze").click();
+        ui.pause(800);
+        choose("Store", "ps-store", MAIN);
+        choose("Stock take category", "ps-stc", SCOPE);
+        getItems(p, "Available");
+        Locator row = rows(0).first();
+        for (int i = 0; i < Math.min(rows(0).count(), 30); i++) {
+            String q = cell(0, rows(0).nth(i), "Available").replace(",", "").replaceFirst("[^0-9.].*$", "");
+            if (!q.isEmpty() && Double.parseDouble(q) >= 1) { row = rows(0).nth(i); break; }
+        }
+        long system = (long) Double.parseDouble("0" + cell(0, row, "Available").replace(",", "").replaceFirst("[^0-9.].*$", ""));
+        String wanted = String.valueOf(system + difference);
+        String got = ui.fill(row.locator("input[aria-label^='Physical quantity']").first(), wanted);
+        ui.pause(800);
+        String line = PurchaseUi.clean(row.innerText()), adjusted = cell(0, row, "Variance").replace("\u2212", "-").replace(" ", "");
+        check(p + "Enter the physical quantity", "Available " + system + ", enter " + wanted, "It is accepted and the variance is " + (difference == 0 ? "empty or 0" : difference),
+                got.replaceFirst("\\.0+$", "").equals(wanted) && adjusted.replaceFirst("\\.0+$", "").replace("+", "").equals(difference == 0 && adjusted.isEmpty() ? "" : String.valueOf(difference)), "Entered " + got + ", variance \"" + adjusted + "\": " + line);
+        enter("Remarks", "#ps-rem", remark);
+        if (!save(p + "Click Save and verify the success message", "Save", false)) throw new Stop();
+        // only this run's own record is used afterwards: by its number from the message, else by its remark
+        java.util.regex.Matcher no = Pattern.compile("\\b[A-Z]{2,}[-/]?\\d{4,}\\b").matcher(savedMessage);
+        Locator mine = stockTakes(TAKE, no.find() ? no.group() : remark);
+        String shown = mine.count() > 0 ? PurchaseUi.clean(mine.first().innerText()) : "";
+        String number = mine.count() > 0 ? cell(0, mine.first(), "Stock") : "";
+        must(p + "The stock take is in the list", "Stock Take list, today, " + MAIN + ", Search", "It is listed", !number.isEmpty(), shown.isEmpty() ? "No record; " + lastSearch : shown);
+        return number;
     }
 }

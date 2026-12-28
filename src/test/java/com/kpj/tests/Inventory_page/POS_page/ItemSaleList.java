@@ -59,6 +59,19 @@ public class ItemSaleList extends DevHisBase {
         check("Save a pharmacy sale to work with", "Pharmacysale: store " + store + ", MRN " + mrn + ", " + code + " x 2, Save", "The sale is saved", saved,
                 sold + " " + ps.saleNo + " [" + ps.ui.lastHttp + "]");
 
+        String chargeNo = ps.saleNo;
+        // ---- a cash sale: it makes a bill at once, a Credit In Bill sale is only a charge
+        com.kpj.pages.Inventory_page.POS_page.CashDesk desk = new com.kpj.pages.Inventory_page.POS_page.CashDesk(page, ps.ui);
+        boolean till = desk.open() && desk.isOpen();
+        String opened = "";
+        if (!till) { opened = desk.openTill("", "Afternoon Shift", 10); till = desk.isOpen(); }
+        check("The till is open", "Billing -> Cash Desk Management" + (opened.isEmpty() ? "" : ", Afternoon Shift, 10 notes of RM10, Open Till"), "Open", till, desk.status() + " " + opened);
+        String cash = till ? ps.cashSale(store, mrn, code, "2") : "The till is closed";
+        boolean paid = PurchaseUi.isSuccess(cash);
+        String cashNo = ps.saleNo;
+        check("Save a cash sale and take the payment", "Retailer Pharmacy Sale: " + code + " x 2, Sale, MRN " + mrn + ", Save, Cash, Add, OK", "The sale is saved", paid,
+                cash + " " + cashNo + " [" + ps.ui.lastHttp + "]");
+
         com.kpj.pages.Inventory_page.POS_page.ItemSaleList list = new com.kpj.pages.Inventory_page.POS_page.ItemSaleList(page);
         PurchaseUi ui = list.ui;
         if (!check("Open Item Sale List", "Click Inventory -> Point Of Sale -> Item Sale List", "The list is shown", list.open(), page.url())) return;
@@ -79,13 +92,20 @@ public class ItemSaleList extends DevHisBase {
         String found = ui.findPatient("#is-mrn", mrn);
         check("Enter MRN and click Find Patient", "Enter MRN " + mrn + ", Find Patient", "No error is shown", found.isEmpty() || PurchaseUi.isSuccess(found), found.isEmpty() ? "No error" : found);
         list.search();
-        String own = list.rowWith(ps.saleNo.isEmpty() ? mrn : ps.saleNo);
-        if (saved) check("Find the sale saved above", "Today, " + store + ", MRN " + mrn + ", Search", "Sale " + ps.saleNo + " is listed", !own.isEmpty(),
+        String own = list.rowWith(chargeNo.isEmpty() ? mrn : chargeNo);
+        if (saved) check("Find the sale saved above", "Today, " + store + ", MRN " + mrn + ", Search", "Sale " + chargeNo + " is listed", !own.isEmpty(),
                 own.isEmpty() ? "Not listed: " + list.rows().count() + " sale(s) shown, server answered " + ui.searchStatus : own);
         else skipped("Find the sale saved above", "Search", "The sale is listed", "No sale could be saved");
 
-        // ---- everything of the last two months
         page.locator("#is-mrn").fill("");
+        if (paid) {
+            int n = list.search();
+            own = list.rowWith(cashNo.isEmpty() ? mrn : cashNo);
+            check("Find the cash sale saved above", "Today, " + store + ", no MRN, Search", "Sale " + cashNo + " is listed", !own.isEmpty(),
+                    own.isEmpty() ? "Not listed: " + n + " sale(s) shown, server answered " + ui.searchStatus : own);
+        } else skipped("Find the cash sale saved above", "Search", "The sale is listed", "No cash sale could be saved");
+
+        // ---- everything of the last two months
         String from = ui.pickDate("is-from", wide);
         check("Pick From date two months back", "Pick " + wide + " in the calendar", "It is shown", from.equals(wide), from);
         for (String type : new String[]{"OPD", "IPD", "External", "All"}) {

@@ -59,6 +59,18 @@ public class ListOfBills extends DevHisBase {
         check("Save a pharmacy sale to work with", "Pharmacysale: store " + store + ", MRN " + mrn + ", " + code + " x 2, Save", "The sale is saved", saved,
                 sold + " " + ps.saleNo + " [" + ps.ui.lastHttp + "]");
 
+        // ---- a cash sale: it makes a bill at once, a Credit In Bill sale is only a charge
+        com.kpj.pages.Inventory_page.POS_page.CashDesk desk = new com.kpj.pages.Inventory_page.POS_page.CashDesk(page, ps.ui);
+        boolean till = desk.open() && desk.isOpen();
+        String opened = "";
+        if (!till) { opened = desk.openTill("", "Afternoon Shift", 10); till = desk.isOpen(); }
+        check("The till is open", "Billing -> Cash Desk Management" + (opened.isEmpty() ? "" : ", Afternoon Shift, 10 notes of RM10, Open Till"), "Open", till, desk.status() + " " + opened);
+        String cash = till ? ps.cashSale(store, mrn, code, "2") : "The till is closed";
+        boolean paid = PurchaseUi.isSuccess(cash);
+        String cashNo = ps.saleNo;
+        check("Save a cash sale and take the payment", "Retailer Pharmacy Sale: " + code + " x 2, Sale, MRN " + mrn + ", Save, Cash, Add, OK", "The sale is saved", paid,
+                cash + " " + cashNo + " [" + ps.ui.lastHttp + "]");
+
         com.kpj.pages.Inventory_page.POS_page.ListOfBills bl = new com.kpj.pages.Inventory_page.POS_page.ListOfBills(page);
         PurchaseUi ui = bl.ui;
         if (!check("Open Bill List", "Click Inventory -> Point Of Sale -> Bill List", "The list is shown", bl.open(), page.url())) return;
@@ -92,6 +104,14 @@ public class ListOfBills extends DevHisBase {
         else if (saved) check("Find the bill of the sale saved above", from + " - " + today + ", MRN " + mrn + ", Search", "A bill of MRN " + mrn + " is listed", !own.isEmpty(),
                 own.isEmpty() ? "Not listed: " + mine + " bill(s), server answered " + ui.searchStatus : own);
         else skipped("Find the bill of the sale saved above", "Search", "The bill is listed", "No sale could be saved");
+
+        if (paid) {
+            boolean chosen = ui.option("Bill kind", "Pharmacy Bills") && ui.option("Pharmacy bill patient type", "OPD");
+            int n = bl.search();
+            own = bl.rowWith(mrn);
+            check("Find the bill of the cash sale saved above", "Pharmacy Bills, OPD, " + from + " - " + today + ", MRN " + mrn + ", Search", "The bill of sale " + cashNo + " is listed", chosen && !own.isEmpty(),
+                    own.isEmpty() ? "Not listed: " + n + " bill(s), server answered " + ui.searchStatus : own);
+        } else skipped("Find the bill of the cash sale saved above", "Search", "The bill is listed", "No cash sale could be saved");
 
         // ---- every kind of bill
         page.locator("#bl-mrn").fill("");

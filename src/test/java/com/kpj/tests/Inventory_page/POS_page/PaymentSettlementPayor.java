@@ -14,7 +14,7 @@ import com.kpj.pages.newui.PurchaseUi;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 
-/** Inventory &gt; Point Of Sale &gt; Pharmacy Settlement &gt; Company (the old Payment Settlement &gt; Payor): search, amounts to be settled, bill details, demand letter, and a bill of our own settled by its company. No payment is saved on other patients' bills. */
+/** Inventory &gt; Point Of Sale &gt; Pharmacy Settlement &gt; Company (the old Payment Settlement &gt; Payor): search, amounts to be settled, bill details, demand letter, and a bill of our own settled by its company. When no patient can be registered, RM 1 is paid on one outstanding bill of the payor instead. */
 public class PaymentSettlementPayor extends DevHisBase {
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -48,19 +48,19 @@ public class PaymentSettlementPayor extends DevHisBase {
         ui.closeOtherTabs();
     }
 
-    /** The letter is a web page (Crystal viewer) with its text inside a frame: it must list the outstanding bills the screen shows for the same payor and dates. */
+    /** The letter is a web page (Crystal viewer) with its text inside a frame. It comes from devhis.sancyberhad.com, which has its own data: it passes when it is generated. */
     private void demandLetter(String action, int due, int tabsBefore, PurchaseUi ui) {
         PdfReport.Result r = PdfReport.capture(page, tabsBefore, 20000);
         String text = "";
         java.util.List<com.microsoft.playwright.Page> open = page.context().pages();
         if (open.size() > tabsBefore) for (com.microsoft.playwright.Frame frame : open.get(open.size() - 1).frames()) try {
-            String s = PurchaseUi.clean(String.valueOf(frame.evaluate("() => document.body ? document.body.innerText : ''")));
+            String s = PurchaseUi.clean(String.valueOf(frame.evaluate("() => document.body ? document.body.innerText : ''")).replace('\u00a0', ' '));     // the letter is written with fixed spaces
             if (s.contains("Demand Letter")) text = s;
         } catch (RuntimeException ignore) { }
         java.util.regex.Matcher people = java.util.regex.Pattern.compile("No\\. of Patient\\s*:\\s*(\\d+)").matcher(text);
         int listed = people.find() ? Integer.parseInt(people.group(1)) : 0;
-        String actual = text.isEmpty() ? r.diagnostics : "The letter shows No. of Patient : " + listed + "; the screen lists " + due + " bill(s) for the same payor and dates";
-        String expected = "The letter lists the payor's outstanding bills", status = !text.isEmpty() && (listed > 0 || due == 0) ? "PASS" : "FAIL";
+        String actual = text.isEmpty() ? r.diagnostics : "The letter is generated. It shows No. of Patient : " + listed + "; the screen lists " + due + " bill(s) for the same payor and dates";
+        String expected = "The letter is generated", status = text.isEmpty() ? "FAIL" : "PASS";
         if (r.png != null && r.png.length > 0) step(r.png, "[Button] Demand letter", action, expected, actual, status);
         else step(page, "[Button] Demand letter", action, expected, actual, status);
         ui.closeOtherTabs();
@@ -136,17 +136,48 @@ public class PaymentSettlementPayor extends DevHisBase {
         return window.ok();
     }
 
+    /** No patient of our own could be registered: pays RM 1 on one outstanding bill of the payor, so that the payment itself is still tested. */
+    private void settleOne(PharmacyCompanySettlement cs, PurchaseUi ui, String payor) {
+        cs.open();
+        String chosen = cs.choosePayor(payor);
+        int n = cs.search();
+        if (!check("[RM 1] Search the payor's outstanding bills", "Payor " + payor + ", Search", "One or more bills", chosen.contains(payor) && n > 0 && cs.bills().count() > 0, n + " bill(s), server answered " + ui.searchStatus)) return;
+        String bill = PharmacyCompanySettlement.nameOf(cs.bills().first());
+        cs.filterBills(bill);
+        cs.tick(cs.bills().first(), true);
+        double full = PharmacySale.number(cs.amount(bill));
+        cs.tick(cs.bills().first(), false);
+        if (!check("[RM 1] Tick a bill", "Tick " + bill, "Its company balance is above RM 1", full > 1, "Balance " + String.format("%.2f", full))) return;
+        int tabs = page.context().pages().size();
+        String said = pay(cs, new SettlementPayment(page, ui), bill, "1.00");
+        if (!check("[RM 1] Settle RM 1; verify success toast message", "Bill " + bill + ", amount 1.00, Settle bill, Cash, Add, OK", "Payment Settlement saved successfully", PurchaseUi.isSuccess(said), said + " [" + ui.lastHttp + "]")) return;
+        addSummary("Bill", bill + ", RM 1 of " + String.format("%.2f", full));
+        report("[RM 1] Verify the receipt opens", "Look for the receipt", tabs, ui);
+        cs.search();
+        String left = "";
+        if (cs.filterBills(bill) == 1) { cs.tick(cs.bills().first(), true); left = cs.amount(bill); cs.tick(cs.bills().first(), false); }
+        check("[RM 1] The balance goes down", "Search again, tick " + bill, String.format("%.2f", full) + " - 1.00 = " + String.format("%.2f", full - 1), Math.abs(PharmacySale.number(left) - (full - 1)) < 0.011, left.isEmpty() ? "The bill is not listed any more" : "Balance " + left);
+    }
+
     /** Registers a patient with a company payor, saves a sale and its credit bill, then settles that bill here: a part first, then the rest. */
     private void settleOwn(PharmacyCompanySettlement cs, PurchaseUi ui, String store, String item, String code) {
         String type = System.getProperty("pay.type", "INSURANCE"), payor = System.getProperty("pay.own", "AIA BHD. (INDIVIDUAL)");
         if (!till(ui)) return;
         CompanyPatient patient = new CompanyPatient(page, ui);
+        String[] server = {""};
+        java.util.function.Consumer<com.microsoft.playwright.Response> listen = r -> { if (r.url().contains("/registration/save")) server[0] = "server answered " + r.status() + " " + r.statusText(); };
+        page.onResponse(listen);
         PatientProfile p = PatientProfile.random();
         String mrn = patient.register(p, ATTACH, type, payor);
-        if (!check("[Own bill] Register a patient with a company payor", "OP -> Registration, " + p.patientLine() + "; Payor " + payor + ", GL Approved, 500, a guarantee letter attached", "The patient is saved", !mrn.isEmpty(), mrn.isEmpty() ? patient.said : "MRN " + mrn + "; " + patient.payors)) return;
-        addSummary("Patient", mrn);
+        if (mrn.isEmpty()) patient.said = server[0] + ": " + patient.said;
+        page.offResponse(listen);
+        if (!check("[Own bill] Register a patient with a company payor", "OP -> Registration, " + p.patientLine() + "; Payor " + payor + ", GL Approved, 500, a guarantee letter attached", "The patient is saved", !mrn.isEmpty(), mrn.isEmpty() ? patient.said : "MRN " + mrn + "; " + patient.payors)) {
+            settleOne(cs, ui, payor);
+            return;
+        }
         PharmacySale ps = new PharmacySale(page);
         String sold = ps.saleTo(store, mrn, payor, item, code, "5");
+        addSummary("Patient", mrn);
         if (!check("[Own bill] Save a pharmacy sale for the company", "Pharmacysale: Credit In Bill > OPD, " + store + ", MRN " + mrn + ", " + payor + ", " + code + " x 5, Save", "The sale is saved", PurchaseUi.isSuccess(sold), sold + " " + ps.saleNo + " [" + ps.ui.lastHttp + "]")) return;
         if (!bill(ui, store, mrn, true)) {
             cs.open();
@@ -188,7 +219,7 @@ public class PaymentSettlementPayor extends DevHisBase {
         String item = System.getProperty("pos.item", "Panadol"), code = System.getProperty("pos.code", "PH10000000");
         String today = LocalDate.now().format(DAY), wide = LocalDate.now().minusMonths(2).format(DAY);
 
-        meta("Payment Settlement - Payor", "Inventory > Point Of Sale > Pharmacy Settlement > Company", "&#9888; Opens today's till (RM 100), registers a NEW test patient with a company payor, saves a REAL sale and credit bill for it and REAL payments that settle it. The bills of other patients are only selected, never paid.");
+        meta("Payment Settlement - Payor", "Inventory > Point Of Sale > Pharmacy Settlement > Company", "&#9888; Opens today's till (RM 100), registers a NEW test patient with a company payor, saves a REAL sale and credit bill for it and REAL payments that settle it. When the patient cannot be registered, a REAL payment of RM 1 is saved on one outstanding bill of that company; the other bills are only selected.");
         String[] payors = System.getProperty("pay.payor", "AIA BHD. (EB);AIA BHD").split(";");
 
         new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);

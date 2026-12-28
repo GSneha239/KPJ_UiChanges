@@ -380,6 +380,57 @@ public class PharmacySale extends BasePage {
         return saveSale();
     }
 
+    /**
+     * Retailer Pharmacy Sale &gt; Sale: sells one item for cash and takes the money in the Payment window, which makes a bill at once
+     * (Pharmacysale itself only offers Credit In Bill here). The till must be open. Returns the message shown.
+     */
+    public String cashSale(String store, String mrn, String code, String qty) {
+        saleNo = "";
+        RetailerPharmacySale retailer = new RetailerPharmacySale(page);
+        if (!retailer.open()) return "Retailer Pharmacy Sale did not open";
+        retailer.selectStore(store);
+        String typed = code.substring(0, code.length() - 1);
+        int batches = 1;
+        String batch = "";
+        for (int i = 0; i < Math.min(12, batches) && retailer.totalCount() == 0; i++) {
+            retailer.pickItem(false, typed, code);
+            batches = retailer.openBatches().size();
+            if (batches == 0) return "No batch is listed for " + code;
+            batch = retailer.chooseBatch(i);
+            if (!(number(ui.value("main #rs-mrp")) > 0)) continue;      // a batch without a selling price cannot be sold
+            retailer.addLine(qty);
+        }
+        if (retailer.totalCount() == 0) return "No batch of " + code + " with a selling price could be added: " + retailer.lastMessage;
+        System.out.println("PharmacySale: cash sale from batch " + batch);
+        String sent = retailer.send(0, "Sale");
+        if (!retailer.onSaleScreen() || lineCount() == 0) return "Pharmacy Sale did not open with the item: " + sent;
+        closeMimsBanner();
+        if (!loadForSale(mrn)) return "MRN " + mrn + " could not be loaded: " + lastMessage;
+        if (ui.chosen("ps-payor").toLowerCase().contains("select")) ui.choose("ps-payor", 0, "SELFPAY");
+        List<com.microsoft.playwright.Response> answers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.function.Consumer<com.microsoft.playwright.Response> listen = r -> { if (r.url().contains("/api/pharmacy/sale/save")) answers.add(r); };
+        page.onResponse(listen);
+        String toast;
+        try {
+            toast = save();
+            SettlementPayment window = new SettlementPayment(page, ui);
+            if (!window.opened()) return "The Payment window did not open: " + toast;
+            window.chooseMode("Cash");
+            String added = window.add();
+            if (window.lines() == 0) { window.cancel(); return "The payment was not added: " + added; }
+            toast = window.ok();
+            ui.pause(3000);
+        } finally { page.offResponse(listen); }
+        for (com.microsoft.playwright.Response r : answers) try {
+            String text = r.text();
+            System.out.println("PharmacySale: cash sale -> " + r.status() + " " + text.substring(0, Math.min(400, text.length())));
+            Matcher m = Pattern.compile("SALE\\d{6,}").matcher(text);
+            if (m.find()) saleNo = m.group();
+        } catch (Exception ignore) { }
+        ui.closeOtherTabs();
+        return toast;
+    }
+
     /** Saves the sale on the screen and keeps its number in {@link #saleNo}; the report tab is closed. */
     public String saveSale() {
         saleNo = "";

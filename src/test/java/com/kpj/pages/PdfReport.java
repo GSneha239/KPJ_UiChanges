@@ -28,6 +28,8 @@ public final class PdfReport {
         public int bytes, pdfPages, streams;
         /** The PDF's first page rendered to PNG (null when it could not be rendered) — the screenshot a PDF viewer tab cannot give. */
         public byte[] png;
+        /** The words printed on the PDF ("" when it is not a PDF or could not be read). */
+        public String text = "";
     }
 
     /**
@@ -153,6 +155,9 @@ public final class PdfReport {
                 try {
                     byte[] pdf = java.util.Base64.getDecoder().decode(String.valueOf(m.get("b64")));
                     r.png = com.kpj.core.PdfUtil.firstPageToPng(pdf);
+                    try (org.apache.pdfbox.pdmodel.PDDocument doc = org.apache.pdfbox.pdmodel.PDDocument.load(pdf)) {
+                        r.text = new org.apache.pdfbox.text.PDFTextStripper().getText(doc).replaceAll("\\s+", " ").trim();
+                    }
                 } catch (Exception e) {
                     System.out.println("PdfReport: could not render the PDF to an image — " + e.getMessage());
                 }
