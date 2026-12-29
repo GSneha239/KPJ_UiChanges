@@ -13,6 +13,6 @@ public class AreaTownUiTest extends GeneralMasterUiBase {
         String code = type("#ge-Code", "AT" + stamp), name = type("#ge-Description", "Auto Area " + stamp);
         check("Enter code and area/town", "Type the Code and Area / Town", "Both are entered", code + " / " + name, !code.isEmpty() && !name.isEmpty());
         submit();
-        verifyListed(name);
+        verifyStored("Code", code, "Code", code, "Area / Town", name, "City / District", city == null ? "" : city.get(0));
     }
 }

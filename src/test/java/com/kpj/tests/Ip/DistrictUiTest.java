@@ -13,6 +13,6 @@ public class DistrictUiTest extends GeneralMasterUiBase {
         String code = type("#ge-Code", "DS" + stamp), name = type("#ge-Description", "Auto District " + stamp);
         check("Enter code and district", "Type the Code and District", "Both are entered", code + " / " + name, !code.isEmpty() && !name.isEmpty());
         submit();
-        verifyListed(name);
+        verifyStored("Code", code, "Code", code, "District", name, "Country", where == null ? "" : where.get(0), "State", where == null ? "" : where.get(1));
     }
 }

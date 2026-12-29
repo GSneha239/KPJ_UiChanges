@@ -16,6 +16,7 @@ public class DmsFolderUiTest extends GeneralMasterUiBase {
         page.locator("main input[type=radio]:visible").first().check();
         check("Select OPD / IPD", "Choose OPD", "OPD is selected", "OPD", page.locator("main input[type=radio]:visible").first().isChecked());
         submit();
-        verifyListed(name);
+        // this master has no Code: its key is the folder name
+        verifyStored("Folder Name", name, "Folder Name", name, "Colour", colour, "OPD / IPD", "OPD");
     }
 }

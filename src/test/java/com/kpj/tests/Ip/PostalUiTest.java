@@ -13,6 +13,6 @@ public class PostalUiTest extends GeneralMasterUiBase {
         String postal = type("#ge-PostalCode", stamp);
         check("Enter postal code", "Type the Postal Code", "It is entered", postal, !postal.isEmpty());
         submit();
-        verifyListed(postal);
+        verifyStored("Postal Code", postal, "Postal Code", postal, "Country", where == null ? "" : where.get(0), "State", where == null ? "" : where.get(1), "City / District", where == null ? "" : where.get(2));
     }
 }

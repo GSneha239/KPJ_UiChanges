@@ -20,6 +20,6 @@ public class QualityIndicatorUiTest extends GeneralMasterUiBase {
             return;
         }
         submit();
-        verifyListed(code);
+        verifyStored("Code", code, "Code", code, "Remark", name);
     }
 }

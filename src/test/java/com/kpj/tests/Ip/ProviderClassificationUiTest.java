@@ -13,6 +13,6 @@ public class ProviderClassificationUiTest extends GeneralMasterUiBase {
         java.util.List<String> service = cascade("Service");
         check("Select service", "Choose the Service", "A service is selected", service == null ? "No service to choose" : service.get(0), service != null);
         submit();
-        verifyListed(name);
+        verifyStored("Code", code, "Code", code, "Provider Classification", name, "Service", service == null ? "" : service.get(0));
     }
 }

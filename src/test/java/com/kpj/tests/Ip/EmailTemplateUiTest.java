@@ -17,6 +17,6 @@ public class EmailTemplateUiTest extends GeneralMasterUiBase {
         String body = editor.innerText().trim();
         check("Enter the message", "Type into the Message editor", "The message holds the text", body, body.contains("Automated test message " + stamp));
         submit("Save");
-        verifyListed(code);
+        verifyStored("Code", code, "Code", code, "Template Name", name, "Subject", subject);
     }
 }
