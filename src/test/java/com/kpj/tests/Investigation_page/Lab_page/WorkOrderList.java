@@ -1,40 +1,38 @@
 package com.kpj.tests.Investigation_page.Lab_page;
 
-import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
-import com.kpj.pages.Op_page.Appointment.ExistingPatientAppointmentPage;
-import com.microsoft.playwright.Page;
+import com.kpj.tests.Op_Page.Appointment.BookingBase;
+import com.kpj.pages.newui.NewUi;
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.options.SelectOption;
 
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.util.List;
-
-// The page object is also named WorkOrderList — referenced by its fully-qualified name.
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Investigation &gt; Lab &gt; <b>Work Order List</b> ({@code #/DoctorWorkOrderL}).
+ * Investigation &gt; Lab &gt; <b>Work Order List</b> (/investigation/lab-order/lab-work-order).
  *
  * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists); open <b>Investigation</b> → <b>Lab</b> → <b>Work Order List</b>.</li>
- *   <li>Check what the screen opens with (Date Range ticked, Group Laboratory, Order Status Pending, the Accept / Reject / Print buttons).</li>
- *   <li>Enter the <b>From Date</b> and <b>To Date</b> — a one-month range ending today — and click <b>Search</b>.</li>
- *   <li>Check the records in <b>Test Details</b> (columns, every order dated inside the range, Pending).</li>
- *   <li>Take the first record's MRN: <b>Find Patient</b> puts that patient's order in <b>List of Orders</b>; <b>Search</b> then lists only that patient's tests, as many as the range search showed for the MRN.</li>
- *   <li><b>Appointment</b>: tick that patient's test in Test Details, click <b>Appointment</b> — the Book Appointment form ({@code #/New}) opens with the patient and the ordered test loaded — fill it with the
- *       Book Appointment page methods (Payor Type, Booking Type, Appointment Type, Department, Doctor, tomorrow's date, a free slot), <b>Add</b>, <b>Save</b>, check the success toast and the appointment report.</li>
+ *   <li>Default filters; From / To date (two months); Search; Test Details.</li>
+ *   <li>One patient: MRN, Find Patient, Search lists only this patient's tests; List of Orders.</li>
+ *   <li>Tick the test (when the app closes Appointment for this order, only the patient is used), Appointment: the Book Appointment form opens with the patient; book tomorrow; Save; report (shared steps in {@link BookingBase}).</li>
  * </ol>
  *
- * <p><b>Accept</b> / <b>Reject</b> are never clicked (the BillingOP / BillingIP flows accept a lab order they finalized themselves). The records are the Pending lab orders the environment holds for
- * the range; when there are none the checks fail saying so (data, not a defect). Pin another range with {@code -Dwol.months=} (months back, default 1).</p>
- *
- * <p>&#9888; The Appointment steps BOOK A REAL APPOINTMENT (tomorrow, first free slot) for the first patient of the list on every run; the earlier steps only read.</p>
+ * <p>&#9888; Each run BOOKS ONE REAL APPOINTMENT for tomorrow. No SMS, e-mail or WhatsApp is sent.</p>
  */
-public class WorkOrderList extends DevHisBase {
+public class WorkOrderList extends BookingBase {
 
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    static { InventorySteps.useServerClock(); }
 
-    private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    static final String ROUTE = "/investigation/lab-order/lab-work-order";
+    private static final int TESTS = 0;
+    private static final Pattern MRN = Pattern.compile("PRN-\\d+-\\d+|\\b1\\d{9}\\b");
+
+    private InventorySteps s;
+    private PurchaseUi ui;
 
     public WorkOrderList() { super("Investigation_Lab_WorkOrderList"); }
 
@@ -43,160 +41,128 @@ public class WorkOrderList extends DevHisBase {
         try { t.run(); } finally { t.stop(); }
     }
 
-    @org.junit.jupiter.api.Test
-    void execute() { try { run(); } finally { stop(); } }
-
     @Override
     protected void body() {
-        meta("Investigation - Lab - Work Order List", "Investigation > Lab > Work Order List",
-                "Open the screen, enter a one-month date range, Search, check the records in Test Details, find one patient by MRN, then select the patient and book an appointment from the Appointment button (creates a real appointment).");
-
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        int months = Integer.getInteger("wol.months", 1);
-        String to = LocalDate.now().format(DMY), from = LocalDate.now().minusMonths(months).format(DMY);
-        String tests = com.kpj.pages.Investigation_page.Lab_page.WorkOrderList.TESTS, orders = com.kpj.pages.Investigation_page.Lab_page.WorkOrderList.ORDERS;
-
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
-
-        com.kpj.pages.Investigation_page.Lab_page.WorkOrderList wl = new com.kpj.pages.Investigation_page.Lab_page.WorkOrderList(page);
-
-        // 1) Navigate
-        boolean on = wl.navigateViaMenu();
-        step(page, "Open Work Order List screen", "Click Investigation -> Lab -> Work Order List", "The Work Order List screen is shown",
-                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED - Work Order List not reached"); return; }
-
-        // 2) What the screen opens with
-        boolean ticked = wl.dateRangeTicked();
-        String group = wl.group(), status = wl.orderStatus();
-        List<String> buttons = wl.actionButtons();
-        int today = wl.rowCount(tests);
-        boolean defaults = ticked && group.equalsIgnoreCase("Laboratory") && status.equalsIgnoreCase("Pending") && buttons.containsAll(List.of("Accept", "Reject", "Print"));
-        step(page, "Check the screen's default filters", "Read the filters and buttons the screen opens with", "Date Range ticked, Group Laboratory, Order Status Pending; Accept, Reject and Print buttons shown",
-                "Date Range " + (ticked ? "ticked" : "NOT ticked") + ", Group " + group + ", Order Status " + status + ", buttons " + buttons + "; Test Details already lists " + today + " test(s) for today",
-                defaults ? "PASS" : "FAIL");
-
-        // 3) Dates
-        String dates = wl.enterDateRange(from, to);
-        boolean datesOk = wl.ok();
-        step(page, "Enter from date and to date", "Enter the From Date " + from + " and the To Date " + to + " (a " + months + "-month range)", "Both dates are entered",
-                datesOk ? "From Date " + wl.lastFrom + ", To Date " + wl.lastTo + " (" + dates + ")" : "FAILED - " + wl.problems, datesOk ? "PASS" : "FAIL");
-        if (!datesOk) { addSummary("Result", "FAILED - dates: " + wl.problems); return; }
-
-        // 4) Search
-        int n = wl.clickSearch();
-        boolean searched = wl.lastSearchStatus > 0 && wl.lastSearchStatus < 400;
-        step(page, "Click search", "Click Search", "The search is answered",
-                searched ? "Search answered HTTP " + wl.lastSearchStatus : "FAILED - " + wl.problems, searched ? "PASS" : "FAIL");
-        if (!searched) { addSummary("Result", "FAILED - Search: " + wl.problems); return; }
-
-        // 5) Test Details
-        List<String> heads = wl.headers(tests);
-        List<String> outside = wl.recordsOutsideRange(tests, from, to);
-        List<String> statuses = wl.statuses(tests);
-        boolean cols = heads.containsAll(List.of("Sample No", "Order Date & Time", "Patient Name", "MRN No.", "Service"));
-        boolean shown = n > 0 && cols && outside.isEmpty();
-        step(page, "Verify records are displayed in Test Details", "Read Test Details after Search",
-                "The pending lab tests are listed with their patient, service and order date, every one ordered inside the date range",
-                shown ? n + " test(s) of " + wl.mrns(tests).size() + " patient(s), all ordered between " + from + " and " + to + "; order status " + statuses + "; first: " + wl.sample(tests)
-                      : n == 0 ? "FAILED - Test Details shows 0 tests for " + from + " - " + to + " (no pending lab order in that window on this environment)"
-                               : "FAILED - " + n + " test(s) listed but " + (!cols ? "columns are missing (found " + heads + ")" : "these lie outside " + from + " - " + to + ": " + outside),
-                shown ? "PASS" : "FAIL");
-        addSummary("Test Details", n + " test(s), " + from + " - " + to);
-        if (n == 0) return;
-
-        // 6) One patient: List of Orders
-        String mrn = wl.mrns(tests).get(0);
-        int inRange = wl.recordsOf(tests, mrn);
-        int o = wl.findPatient(mrn);
-        List<String> orderMrns = wl.orderMrns();
-        int drawn = o > 0 ? wl.showOrders() : 0;
-        boolean found = wl.ok() && o > 0 && drawn > 0 && orderMrns.stream().allMatch(mrn::equals);
-        step(page, "Find the patient and verify List of Orders", "Enter the MRN " + mrn + " (first record of Test Details), click Find Patient and open List of Orders",
-                "List of Orders shows that patient's order",
-                found ? o + " order(s) listed for MRN " + mrn + "; columns " + wl.headers(orders) : "FAILED - " + (!wl.ok() ? wl.problems : o == 0 ? "List of Orders is empty for MRN " + mrn : drawn == 0 ? "List of Orders holds " + o + " order(s) but draws no row on screen" : "List of Orders holds other MRNs " + orderMrns),
-                found ? "PASS" : "FAIL");
-        addSummary("List of Orders", o + " order(s), MRN " + mrn);
-        if (!found) return;
-
-        // 7) One patient: Search lists only that patient's tests
-        int m = wl.clickSearch();
-        List<String> mine = wl.mrns(tests);
-        boolean only = m > 0 && mine.size() == 1 && mine.get(0).equals(mrn) && m == inRange && wl.recordsOutsideRange(tests, from, to).isEmpty();
-        step(page, "Search the patient's tests", "Click Search with MRN " + mrn, "Test Details lists only that patient's tests, as many as the range search showed for the MRN",
-                only ? m + " test(s), all for MRN " + mrn + " (the range search showed " + inRange + "); first: " + wl.sample(tests)
-                     : "FAILED - " + (!wl.ok() ? wl.problems : "Test Details holds " + m + " test(s) for MRN(s) " + mine + " while the range search showed " + inRange + " for MRN " + mrn),
-                only ? "PASS" : "FAIL");
-        addSummary("Patient search", m + " test(s), MRN " + mrn);
-        if (!only) return;
-
-        // 8) Appointment: select the patient
-        int sel = wl.selectPatient(mrn);
-        boolean selected = wl.ok() && sel > 0;
-        step(page, "Select the patient", "Click the tick symbol of the patient's test in Test Details (MRN " + mrn + ")", "The patient's test is selected",
-                selected ? sel + " test(s) of MRN " + mrn + " selected" : "FAILED - " + wl.problems, selected ? "PASS" : "FAIL");
-        if (!selected) { addSummary("Result", "FAILED - patient not selected"); return; }
-
-        // 9) Appointment: open the Book Appointment form
-        String patient = wl.records(tests).get(0).get(2), service = wl.records(tests).get(0).get(3);
-        boolean opened = wl.clickAppointment(mrn);
-        String formMrn = opened ? wl.formValue("txtMRNo") : "", formName = opened ? wl.formValue("txtFirstName") : "", formService = opened ? wl.serviceName() : "";
-        boolean loaded = opened && formMrn.equals(mrn) && formName.equalsIgnoreCase(patient) && !formService.isEmpty();
-        step(page, "Click Appointment", "Click Appointment", "The Book Appointment form opens with the selected patient and the ordered test loaded",
-                loaded ? "Book Appointment (" + page.url() + ") opened with MRN " + formMrn + ", Name " + formName + ", Service " + formService
-                       : "FAILED - " + (!wl.ok() ? wl.problems : "the form holds MRN \"" + formMrn + "\", Name \"" + formName + "\", Service \"" + formService + "\" instead of " + mrn + " / " + patient + " / " + service),
-                loaded ? "PASS" : "FAIL");
-        if (!loaded) { addSummary("Result", "FAILED - Appointment: " + wl.problems); return; }
-
-        // 10) Appointment: fill the page with the Book Appointment methods
-        ExistingPatientAppointmentPage appt = new ExistingPatientAppointmentPage(page);
-        appt.attachToOpenForm();
-        String config = appt.fillAppointmentConfig();
-        String nric = appt.fillNricIfEmpty();
-        String tomorrow = appt.setAppointmentDateTomorrow();
-        String slot = appt.selectFreeSlot();
-        String mandatory = appt.checkAndFillMandatoryFields();
-        boolean configOk = !config.contains("no-opt") && !config.contains("no-select") && !config.contains("no-real-opt");
-        boolean filled = configOk && !tomorrow.isEmpty() && slot != null && !mandatory.contains("STILL EMPTY");
-        page.evaluate("() => window.scrollTo(0, 0)");
-        step(page, "Fill the appointment page", "Select Payor Type, Booking Type, Appointment Type, Department and Doctor; set the Appointment Date to tomorrow; pick a free slot; check the mandatory fields",
-                "Every mandatory field holds a value and a free slot is selected",
-                filled ? config + (nric.isEmpty() ? "" : " | NRIC " + nric + " (the patient had none and the form requires one)") + " | Appointment Date " + tomorrow + " | slot " + slot + (mandatory.isEmpty() ? "" : " | " + mandatory)
-                       : "FAILED - " + (!configOk ? "a select took no value: " + config : tomorrow.isEmpty() ? "the Appointment Date was not set" : slot == null ? "no free slot in the schedule (" + config + ")" : mandatory),
-                filled ? "PASS" : "FAIL");
-        if (!filled) { addSummary("Result", "FAILED - appointment page not filled"); return; }
-
-        // 11) Appointment: Add, Save and the success toast
-        wl.watchMessages();
-        int listSize = appt.clickAdd();
-        int tabsBefore = page.context().pages().size();
-        Page reportTab = listSize > 0 ? appt.saveAndCaptureReport() : null;
-        List<String> alerts = appt.capturedMessages();
-        List<String> seen = wl.messagesSeen();
-        String said = alerts.isEmpty() ? "(none captured)" : String.join(" | ", alerts);
-        List<String> successToasts = seen.stream().filter(s -> s.startsWith("success toast: ")).map(s -> s.substring("success toast: ".length())).collect(java.util.stream.Collectors.toList());
-        List<String> errorToasts = seen.stream().filter(s -> s.startsWith("error toast: ")).map(s -> s.substring("error toast: ".length())).collect(java.util.stream.Collectors.toList());
-        boolean toastShown = successToasts.stream().anyMatch(s -> s.toLowerCase().matches(".*(success|saved|booked).*"));
-        boolean success = listSize > 0 && ExistingPatientAppointmentPage.saveSucceeded(alerts) && toastShown;
-        step(page, "Save and verify the success toast", "Click Add, then Save and confirm \"Do You Want To Save\"", "The appointment is saved and a success toast message is shown",
-                listSize == 0 ? "FAILED - Add did not register (the booking list is empty)"
-                        : success ? "Success toast: \"" + String.join(" | ", successToasts) + "\""
-                                + (errorToasts.isEmpty() ? "" : " | a red error toast \"" + String.join(" | ", errorToasts) + "\" was shown as well, with no detail")
-                        : "FAILED - no success toast; the screen said: " + said + " | toasts: " + (seen.isEmpty() ? "(nothing recorded)" : seen),
-                success ? "PASS" : "FAIL");
-        if (!errorToasts.isEmpty()) addSummary("Also shown", "red toast \"" + String.join(" | ", errorToasts) + "\" beside the success toast");
-        addSummary("Appointment toast", said);
-
-        // 12) Appointment: the report
-        com.kpj.pages.PdfReport.Result rep = com.kpj.pages.PdfReport.capture(page, tabsBefore, reportTab != null ? 8000 : 3000);
-        boolean reportOk = !rep.blank;
-        byte[] png = rep.png;
-        if (png != null && png.length > 0) step(png, "Verify the report", "Read the appointment report the save opened in a new tab", "The appointment report is generated and carries content",
-                (reportOk ? "" : "FAILED - ") + rep.diagnostics, reportOk ? "PASS" : "FAIL");
-        else step(page, "Verify the report", "Read the appointment report the save opened in a new tab", "The appointment report is generated and carries content",
-                (reportOk ? "" : "FAILED - ") + rep.diagnostics, reportOk ? "PASS" : "FAIL");
-        addSummary("Appointment", "MRN " + mrn + ", " + tomorrow + ", slot " + slot);
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
     }
+
+    private void steps() {
+        meta("Investigation - Lab - Work Order List", "Investigation > Lab > Work Order List (" + ROUTE + ")", "&#9888; BOOKS A REAL APPOINTMENT for tomorrow from a lab test.");
+        s.start("Work Order List", ROUTE);
+        String group = chosen("#woGr"), status = chosen("#woSt");
+        s.check("Check the screen's default filters", "Read Group and Order Status", "Group Laboratory, Order Status Pending", group.equalsIgnoreCase("Laboratory") && status.equalsIgnoreCase("Pending"), "Group " + group + ", Order Status " + status);
+        s.dates("woFrom", "woTo", 2);
+        s.clickSearch();
+        s.must("Click Search and verify Test Details", "Two months, Pending, Search", "The pending tests are listed", count() > 0 && s.lastSearch.startsWith("200"), count() + " test(s) on the page; first: " + first());
+        Set<String> listed = new LinkedHashSet<>();
+        for (int i = 0; i < count(); i++) { Matcher m = MRN.matcher(row(i)); if (m.find()) listed.add(m.group()); }
+        s.must("Read the patients of Test Details", "Read the MRN of each test", "Each test shows an MRN", !listed.isEmpty(), listed.toString());
+
+        // ---- one patient
+        String mrn = System.getProperty("wol.mrn", listed.iterator().next());
+        ui.fill(page.locator("#woMrn"), mrn);
+        page.locator("main button[aria-label='Find Patient']:visible").first().click();
+        ui.pause(3000);
+        String found = ui.toastNow();
+        s.clickSearch();
+        int others = 0;
+        for (int i = 0; i < count(); i++) if (!row(i).contains(mrn)) others++;
+        s.must("Find the patient and search the patient's tests", "MRN " + mrn + ", Find Patient, Search", "Only this patient's tests are listed", count() > 0 && others == 0, count() + " test(s), " + others + " of another patient; first: " + first() + " " + found);
+        String test = row(0);
+        Locator orders = page.locator("main button:visible, main summary:visible, main [role=button]:visible").filter(new Locator.FilterOptions().setHasText(Pattern.compile("List of Orders", Pattern.CASE_INSENSITIVE))).first();
+        orders.click();
+        ui.pause(2000);
+        String all = PurchaseUi.clean(String.join(" | ", page.locator("main ag-grid-angular").first().locator(".ag-row").allInnerTexts()));
+        boolean two = page.locator("main ag-grid-angular").count() > 1;
+        s.check("Open List of Orders", "Click List of Orders", "The patient's order is listed", two && all.contains(mrn), two ? all.substring(0, Math.min(250, all.length())) : "The list does not open");
+        if (two) { orders.click(); ui.pause(1500); }
+
+        // ---- appointment
+        page.locator("main ag-grid-angular").last().locator(".ag-row[row-index='0'] input[type=checkbox]").first().click();
+        ui.pause(1000);
+        s.closeAlert();   // "Urgent Sample"
+        s.must("Select the test", "Tick the test of MRN " + mrn, "The test is ticked", page.locator("main ag-grid-angular").last().locator(".ag-row[row-index='0'] input[type=checkbox]").first().isChecked(), test);
+        ui.pause(1500);
+        boolean closed = !ui.button("Appointment").isEnabled();
+        if (closed) {   // the app closes the buttons for an order that is expired or waits for approval: Appointment then uses the patient found above
+            page.locator("main ag-grid-angular").last().locator(".ag-row[row-index='0'] input[type=checkbox]").first().click();
+            ui.pause(1500);
+            s.closeAlert();   // "Urgent Sample"
+        }
+        s.must("Appointment can be clicked", closed ? "The app closes Appointment for the ticked order (expired or waiting for approval), so untick it and use the patient of Find Patient" : "Read the button", "Appointment is enabled", ui.button("Appointment").isEnabled(), "MRN " + mrn + (closed ? ", without a ticked test" : ", with the ticked test"));
+        String name = book(mrn);
+        s.must("Click Appointment", "Click Appointment", "The Book Appointment form opens with the patient of the test", !name.isEmpty(), page.url() + "; Name " + name + " " + ui.toastNow());
+        if (passportLocked()) {
+            s.check("The required Passport No. can be entered", "Read Passport No. on the form", "A required field is filled or can be filled", false, "MRN " + mrn + ": Passport No. is required and empty, but the box is locked, so this appointment cannot be saved");
+            name = "";
+            String not = "";
+            Set<String> patients = new LinkedHashSet<>(java.util.List.of(System.getProperty("wol.appointmentMrn", "1200009214"), "1100338959"));   // the patients the appointment tests use
+            patients.addAll(listed);
+            patients.remove(mrn);
+            for (String other : patients) if (name.isEmpty()) {
+                s.open(ROUTE);
+                ui.pause(1500);
+                ui.fill(page.locator("#woMrn"), other);
+                page.locator("main button[aria-label='Find Patient']:visible").first().click();
+                ui.pause(3000);
+                String found2 = ui.toastNow();
+                s.closeAlert();
+                String who = book(other);
+                if (!who.isEmpty() && !passportLocked()) { name = who; mrn = other; }
+                else not += other + ": " + (who.isEmpty() ? "no patient on the form " + found2 + " " + page.url().replaceFirst("^.*/", "") : "Passport No. locked") + "; ";
+            }
+            if (name.isEmpty()) {
+                s.skipped("Book the appointment", "Fill the form, select a slot, Save", "The appointment is booked", "No patient can be used because of the locked Passport No.: " + not);
+                return;
+            }
+            s.must("Use another patient", "Work Order List, MRN, Find Patient, Appointment", "The Book Appointment form opens with the patient", true, "MRN " + mrn + ", Name " + name + (not.isEmpty() ? "" : "; not used: " + not));
+        }
+
+        NewUi form = new NewUi(page);
+        if (page.locator("#b-email").inputValue().isEmpty()) form.type("b-email", "test" + mrn.replaceAll("\\D", "") + "@example.com");
+        form.pickFirst("b-btype");
+        form.select("b-type", "Doctor");
+        String department = System.getProperty("appt.department", "GENERAL SURGERY");
+        form.select("b-dept", department);
+        String doctor = pickDoctor(form);
+        s.must("Select Appointment Type, Department, Doctor, Booking Type", "Doctor / " + department, "A doctor is selected", !doctor.isEmpty(), department + " / " + doctor);
+        String on = "";
+        for (String box : new String[]{"b-ssms", "b-semail", "b-swa"}) {   // nothing is sent to the patient
+            Locator b = page.locator("#" + box);
+            if (b.count() > 0 && b.isChecked()) b.click();
+            if (b.count() > 0 && b.isChecked()) on += box + " ";
+        }
+        s.must("Send SMS, E-mail and WhatsApp are off", "Untick the three boxes", "No message will be sent", on.isEmpty(), on.isEmpty() ? "All off" : "Still on: " + on);
+        bookSlotAndSave(form);
+        addSummary("Appointment for", "MRN " + mrn + " (" + name + ")");
+    }
+
+    /** Clicks Appointment; returns the patient's name on the Book Appointment form ("" when it does not open with a patient). */
+    private String book(String mrn) {
+        ui.button("Appointment").click();
+        for (int i = 0; i < 24 && page.locator("#b-first:visible").count() == 0; i++) ui.pause(500);
+        ui.pause(4000);
+        boolean open = page.locator("#b-first:visible").count() > 0 && page.url().contains("mrno=" + mrn);
+        return open ? page.locator("#b-first").inputValue().trim() : "";
+    }
+
+    /** True when the form requires a Passport No., has none, and does not let anyone enter it. */
+    private boolean passportLocked() {
+        return Boolean.TRUE.equals(page.evaluate("() => { const l = [...document.querySelectorAll('main label')].find(x => x.getClientRects().length && x.innerText.trim().startsWith('Passport No'));"
+                + " if (!l || !(l.innerText.includes('*') || l.classList.contains('req'))) return false; const b = document.getElementById(l.htmlFor); return !!b && !b.value.trim() && (b.disabled || b.readOnly); }"));
+    }
+
+    private String chosen(String css) { return String.valueOf(page.locator(css).evaluate("e => e.selectedIndex < 0 ? '' : e.options[e.selectedIndex].text.trim()")); }
+
+    // ---- list ----------------------------------------------------------------------------------------------------
+
+    private Locator cells(int index) { return page.locator("main ag-grid-angular").nth(TESTS).locator(".ag-row[row-index='" + index + "'] .ag-cell"); }
+
+    private String row(int index) { return PurchaseUi.clean(String.join(" ", cells(index).allInnerTexts())); }
+
+    private int count() { int n = 0; while (cells(n).count() > 0) n++; return n; }
+
+    private String first() { return count() == 0 ? "no test; " + s.lastSearch + " " + ui.toastNow() : row(0); }
 }

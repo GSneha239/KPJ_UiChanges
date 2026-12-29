@@ -1,45 +1,31 @@
 package com.kpj.tests.Investigation_page.Lab_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
-
-// The page object is also named LabResultEntry — referenced by its fully-qualified name.
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.options.SelectOption;
 
 /**
- * Investigation &gt; Lab &gt; <b>Lab Result Entry</b>.
+ * Investigation &gt; Lab &gt; <b>Lab Result Entry</b> (/investigation/lab/result-entry).
  *
  * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists).</li>
- *   <li>Open <b>Investigation</b> → <b>Lab</b> → <b>Lab Result Entry</b>.</li>
- *   <li>Enter the <b>From Date</b> and <b>To Date</b> — the From Date is <b>15 days before</b> the To Date.</li>
- *   <li>Click <b>Search</b>.</li>
- *   <li>Click <b>List of Orders</b>.</li>
- *   <li>Select an order by clicking the <b>tick symbol</b> in its row, and verify the row is populated in
- *       <b>Test Details</b>.</li>
- *   <li>In <b>Test Details</b>, click the <b>tick symbol</b> on the row, then tick its <b>checkbox</b> as well.</li>
- *   <li>Click <b>Result Entry Report</b> and verify the PDF report is generated.</li>
+ *   <li>From Date 15 days back, IPD, Pending, Search; tick a test; Result Entry Report.</li>
+ *   <li>Edit an accepted Full Blood Count (-Dlab.test); enter a result for each parameter, the Pathologist and an Internal Remark; Save; success message.</li>
+ *   <li>Search the order again and open it: the saved results are shown.</li>
  * </ol>
  *
- * <p>The screen carries TWO grids and each has its own tick, so every selection is scoped to its grid — an
- * unscoped lookup ticks the wrong one. The menu label is matched in full: Lab also carries <b>Lab Result Entry
- * Admin Auth</b>, and a loose match would open that screen instead.</p>
- *
- * <p>Pin values with {@code -Dfrom=}, {@code -Dto=} (dd/MM/yyyy). By default the To Date is today and the From Date
- * is the To Date minus 15 days. The default status filter is <b>Pending</b>, so the run needs pending tests in the
- * range — it is DATA-DEPENDENT.</p>
- *
- * <p>Read-only apart from the report it prints: nothing is saved by this flow.</p>
+ * <p>&#9888; Each run SAVES ONE REAL RESULT (not authenticated).</p>
  */
 public class LabResultEntry extends DevHisBase {
 
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    static { InventorySteps.useServerClock(); }
 
-    /** The From Date sits this many days before the To Date. */
-    public static final int RANGE_DAYS = 15;
+    static final String ROUTE = "/investigation/lab/result-entry";
+    private static final int TESTS = 0;
 
-    private static final java.time.format.DateTimeFormatter DTF =
-            java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private InventorySteps s;
+    private PurchaseUi ui;
 
     public LabResultEntry() { super("Investigation_LabResultEntry"); }
 
@@ -53,127 +39,154 @@ public class LabResultEntry extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Investigation - Lab - Lab Result Entry", "Investigation > Lab > Lab Result Entry",
-                "Search a 15-day range, open List of Orders, tick an order and check Test Details fills, tick a "
-                        + "test (tick symbol and checkbox) and print the Result Entry Report. Nothing is saved.");
-
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        // To Date = today, From Date = 15 days before it — unless pinned with -Dto= / -Dfrom=.
-        String to = System.getProperty("to", java.time.LocalDate.now().format(DTF));
-        String from = System.getProperty("from",
-                java.time.LocalDate.parse(to, DTF).minusDays(RANGE_DAYS).format(DTF));
-
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
-
-        com.kpj.pages.Investigation_page.Lab_page.LabResultEntry lre =
-                new com.kpj.pages.Investigation_page.Lab_page.LabResultEntry(page);
-
-        // 1) Navigate
-        boolean rendered = lre.navigateViaMenu(BASE);
-        if (!rendered) addSummary("Lab submenu offered", lre.lastMenu);
-        step(page, "Open Lab Result Entry screen",
-                "Click Investigation -> Lab -> Lab Result Entry",
-                "The Lab Result Entry screen is shown",
-                rendered ? "Opened " + page.url()
-                           + (lre.lastRoute.isEmpty() ? "" : " (menu route " + lre.lastRoute + ")")
-                           + ". The label is matched in full — Lab also has Lab Result Entry Admin Auth."
-                         : "Did NOT reach the screen (" + page.url() + ")",
-                rendered ? "PASS" : "FAIL");
-        if (!rendered) { addSummary("Result", "FAILED — screen not reached"); return; }
-
-        // 2) Dates — From = To - 15 days
-        String dates = lre.enterDateRange(from, to);
-        boolean datesOk = lre.datesEntered(from, to);
-        long span = java.time.temporal.ChronoUnit.DAYS.between(
-                java.time.LocalDate.parse(from, DTF), java.time.LocalDate.parse(to, DTF));
-        step(page, "Enter from date and to date",
-                "Enter the To Date " + to + " and set the From Date " + RANGE_DAYS + " days before it (" + from + ")",
-                "Both dates are entered, the From Date " + RANGE_DAYS + " days before the To Date",
-                (datesOk
-                    ? "PASSES because both boxes KEPT their value: " + dates + ". The From Date is " + span
-                      + " day(s) before the To Date" + (span == RANGE_DAYS ? "." : " — NOT the " + RANGE_DAYS
-                      + " asked for, because the range was pinned with -Dfrom/-Dto.")
-                      + " " + lre.lastDateRange + "."
-                    : "FAILS — a date did not stay in its box: " + dates),
-                datesOk ? "PASS" : "FAIL");
-
-        // 3) Search
-        String search = lre.clickSearch();
-        int tests = lre.testRows();
-        step(page, "Click Search", "Click Search",
-                "The screen returns tests for the date range",
-                (tests > 0 ? "PASSES because the search returned tests: " + search
-                           : "FAILS because the search returned nothing: " + search),
-                tests > 0 ? "PASS" : "FAIL");
-        if (tests == 0) { addSummary("Result", "FAILED — no pending tests in " + from + " to " + to); return; }
-
-        // 4) List of Orders
-        String orders = lre.openListOfOrders();
-        int orderRows = lre.orderRows();
-        step(page, "Click List of Orders",
-                "Click the List of Orders header (fnSearchResultEntry) and read the orders grid",
-                "The List of Orders opens and lists the orders",
-                (orderRows > 0 ? "PASSES because the orders grid holds " + orders
-                               : "FAILS because the orders grid is empty: " + orders),
-                orderRows > 0 ? "PASS" : "FAIL");
-        if (orderRows == 0) { addSummary("Result", "FAILED — List of Orders is empty"); return; }
-
-        // 5) Tick an order
-        String orderTick = lre.tickFirstOrder();
-        step(page, "Select a row in List of Orders by clicking its tick symbol",
-                "Click the tick symbol on the first order",
-                "The order is selected",
-                (lre.orderTicked ? "PASSES because the tick read back as selected: " + orderTick
-                                 : "FAILS because the order did not select: " + orderTick),
-                lre.orderTicked ? "PASS" : "FAIL");
-
-        // 6) Test Details populated
-        int detailRows = lre.testRows();
-        String detail = lre.describeTests();
-        step(page, "Verify the selected row is populated in Test Details",
-                "Read the Test Details grid after the order is ticked",
-                "Test Details lists the selected order's test(s)",
-                (detailRows > 0 ? "PASSES because Test Details holds " + detail
-                                : "FAILS because Test Details is empty: " + detail),
-                detailRows > 0 ? "PASS" : "FAIL");
-        if (detailRows == 0) { addSummary("Result", "FAILED — Test Details empty for the ticked order"); return; }
-
-        // 7) Tick in Test Details
-        String testTick = lre.tickFirstTest();
-        step(page, "In Test Details, click the tick symbol to select the row",
-                "Click the tick symbol on the first test row",
-                "The test row is selected",
-                (lre.testTicked ? "PASSES because the tick read back as selected: " + testTick
-                                : "FAILS because the test row did not select: " + testTick),
-                lre.testTicked ? "PASS" : "FAIL");
-
-        // 8) Tick the checkbox
-        String check = lre.tickFirstTestCheckbox();
-        step(page, "Tick the checkbox in that row",
-                "Tick the row's checkbox (IsChecked)",
-                "The checkbox is ticked",
-                (lre.testCheckboxTicked() ? "PASSES because the box read back as set: " + check
-                                          : "FAILS because the box did not tick: " + check),
-                lre.testCheckboxTicked() ? "PASS" : "FAIL");
-
-        // 9) Result Entry Report
-        String report = lre.clickReportAndVerify();
-        boolean reportOk = !lre.reportBlank;
-        addSummary("Result Entry Report", report);
-        step(lre.reportPng, "Click Result Entry Report and verify the PDF report is generated",
-                "Click Result Entry Report",
-                "A PDF report is produced and carries content",
-                (reportOk ? "PASSES because a report was produced with content in it: " + report
-                          : "FAILS — " + report),
-                reportOk ? "PASS" : "FAIL");
-
-        addSummary("Date range", from + " to " + to + " (" + span + " days)");
-        addSummary("Selected order", lre.lastOrderTick);
-        addSummary("Test Details", lre.lastTests);
-        addSummary("Selected test", lre.lastTestTick);
-        addSummary("Test checkbox", lre.lastTestCheck);
-        addSummary("Result", reportOk ? "Report generated" : "Report not confirmed");
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
     }
+
+    private void steps() {
+        meta("Investigation - Lab - Lab Result Entry", "Investigation > Lab > Lab Result Entry (" + ROUTE + ")", "&#9888; SAVES A REAL RESULT (not authenticated) on one accepted test.");
+        s.start("Lab Result Entry", ROUTE);
+        String from = InventorySteps.today().minusDays(14).format(InventorySteps.DAY);
+        String shown = ui.pickDate("lrFrom", from);
+        s.must("Enter From date and To date", "Pick From Date " + from + " in the calendar (the screen allows 15 days)", "Both dates are shown", shown.equals(from), shown + " - " + page.locator("#lrTo").inputValue());
+        String type = "IPD";
+        s.radio(type).click();
+        s.clickSearch();
+        if (count() == 0) { type = "OPD"; s.radio(type).click(); s.clickSearch(); }
+        s.must("Click Search and verify Test Details", type + ", Pending, Search", "The accepted tests are listed", count() > 0 && s.lastSearch.startsWith("200"), count() + " test(s) on the page; first: " + first());
+        tick(0);
+        s.must("Select a test", "Tick the first test", "The test stays listed and is ticked", count() > 0 && page.locator("main ag-grid-angular .ag-row[row-index='0'] input[aria-label='Select test']").first().isChecked(), first());
+        com.kpj.pages.PdfReport.Result paper = null;
+        for (int i = 0; i < 3 && (paper == null || paper.url.isEmpty() || paper.blank); i++) {   // the report server answers with an error page now and then
+            if (paper != null) ui.pause(5000);
+            ui.closeOtherTabs();
+            int tabs = page.context().pages().size();
+            ui.button("Result Entry Report").click();
+            paper = com.kpj.pages.PdfReport.capture(page, tabs, 25000);
+        }
+        s.check("Click Result Entry Report and verify it is generated", "Click Result Entry Report", "The report is generated", !paper.url.isEmpty() && !paper.blank, paper.diagnostics);
+        ui.closeOtherTabs();
+
+        // ---- an accepted test with result parameters
+        String wanted = System.getProperty("lab.test", "Full Blood Count"), orderNo = "", test = "";
+        for (String t : new String[]{"OPD", "IPD"}) if (orderNo.isEmpty()) {
+            test = open(t, "Pending", wanted, "");
+            if (!test.isEmpty()) { orderNo = numbers(test).split(" ")[0]; type = t; }
+        }
+        if (orderNo.isEmpty()) {
+            s.skipped("Enter and save a result", "OPD and IPD, Pending, Search, a " + wanted + " test, Edit", "An accepted " + wanted + " test waits for its result",
+                    "No accepted " + wanted + " test of the last 15 days waits for its result (SampleAcceptReject accepts one when it can)");
+            String saved = open("OPD", "Completed", wanted, "Auto result");
+            if (saved.isEmpty()) saved = open("IPD", "Completed", wanted, "Auto result");
+            if (!saved.isEmpty()) s.check("A result saved before is shown", "Status Completed, Search, open the result this script saved", "The result and the Internal Remark are shown", results().count() > 0 && !results().first().inputValue().isBlank(),
+                    "Result " + results().first().inputValue() + ", Internal Remark " + page.locator("#lreSug").inputValue() + "; " + saved);
+            return;
+        }
+        s.must("Select a test and click Edit", "Tick the " + wanted + " test, Edit", "The result form shows the parameters of the test", results().count() > 0, results().count() + " result box(es); " + test);
+        int parameters = results().count();
+        String value = "5." + System.currentTimeMillis() % 10, remark = "Auto result " + System.currentTimeMillis() % 100000;
+        for (int i = 0; i < parameters; i++) ui.fill(results().nth(i), value);
+        String pathologist = "";
+        for (String o : page.locator("#lrePa option").allInnerTexts()) if (pathologist.isEmpty() && !o.isBlank() && !o.contains("Select")) pathologist = o.trim();
+        if (!pathologist.isEmpty()) page.locator("#lrePa").selectOption(new SelectOption().setLabel(pathologist));
+        ui.fill(page.locator("#lreSug"), remark);
+        s.must("Enter the results", "Result " + value + " for each parameter, Pathologist " + pathologist + ", Internal Remark " + remark, "All are entered",
+                entered(value) == parameters && page.locator("#lreSug").inputValue().equals(remark), entered(value) + " of " + parameters + " result(s), " + page.locator("#lreSug").inputValue());
+        String said = s.pressAndRead(ui.button("Save"));
+        s.must("Click Save and verify the success message", "Click Save", "The result is saved", PurchaseUi.isSuccess(said), (said.isEmpty() ? "No message" : said) + "; server: " + s.serverSaid);
+
+        for (int i = 0; i < 24 && page.url().endsWith("/edit"); i++) ui.pause(500);   // Save goes back to the list by itself
+        ui.pause(2500);
+        // ---- the saved result
+        list(type, "Completed", orderNo);   // Edit is closed for Status All
+        int again = find(numbers(test));
+        s.must("Search the order again", type + ", Status Completed, Order No " + orderNo + ", Search", "The test is listed", again >= 0, first() + "; Order No box: " + page.locator("#lrOn").inputValue() + ", Status " + page.locator("#lrSt").inputValue());
+        String line = row(again);
+        boolean open = edit(again);
+        s.check("The saved results are shown again", "Tick the test, Edit", parameters + " result(s) " + value + ", Internal Remark " + remark,
+                open && entered(value) >= parameters && page.locator("#lreSug").inputValue().equals(remark), entered(value) + " result(s) " + value + " shown, remark: " + page.locator("#lreSug").inputValue() + "; " + line);
+        addSummary("Result saved", "Order " + orderNo + ": " + value + " (" + test + ")");
+    }
+
+    /** Opens the first test of this name that has result boxes, and whose Internal Remark starts so; returns its row ("" when there is none). */
+    private String open(String patientType, String status, String name, String remark) {
+        list(patientType, status, "");
+        only(name);
+        java.util.List<String> samples = new java.util.ArrayList<>();
+        for (int k = 0; k < count(); k++) if (row(k).contains(name)) samples.add(numbers(row(k)));
+        for (int k = 0; k < Math.min(samples.size(), 4); k++) {
+            if (k > 0) { list(patientType, status, ""); only(name); }
+            int at = find(samples.get(k));
+            String line = at < 0 ? "" : row(at);
+            if (at >= 0 && edit(at) && results().count() > 0 && page.locator("#lreSug").inputValue().startsWith(remark)) return line;
+        }
+        return "";
+    }
+
+    /** Shows only the tests with this name: the list draws just the rows on the screen, so a test further down would be missed. */
+    private void only(String name) {
+        ui.pause(1500);
+        ui.fill(page.locator("main input[aria-label='Search the Test Details']").first(), name);
+        ui.pause(1000);
+    }
+
+    /** Order number and sample number of a row. */
+    private static String numbers(String line) { return line.replaceFirst("^.*?(40\\d{8} 40\\d{8}).*$", "$1"); }
+
+    private Locator results() { return page.locator("main textarea[aria-label*=' result ']:visible, main input[aria-label*=' result ']:visible"); }
+
+    private int entered(String value) { int n = 0; for (int i = 0; i < results().count(); i++) if (results().nth(i).inputValue().equals(value)) n++; return n; }
+
+    /** Opens the list again and searches: last 15 days, this patient type and status, one order ("" = all). */
+    private int list(String patientType, String status, String orderNo) {
+        s.open(ROUTE);
+        ui.pause(2500);   // the list loads by itself first
+        ui.pickDate("lrFrom", InventorySteps.today().minusDays(14).format(InventorySteps.DAY));
+        s.radio(patientType).click();
+        page.locator("#lrSt").selectOption(new SelectOption().setLabel(status));
+        if (!orderNo.isEmpty()) ui.fill(page.locator("#lrOn"), orderNo);
+        s.clickSearch();
+        for (int i = 0; i < 20 && !orderNo.isEmpty() && find(orderNo) != 0; i++) {
+            ui.pause(500);
+            if (!page.locator("#lrOn").inputValue().equals(orderNo)) {   // the screen reloads once after Save and clears the filters: enter them again
+                System.out.println("[" + testId + "] filters were cleared, entered again");
+                ui.pause(2000);
+                ui.pickDate("lrFrom", InventorySteps.today().minusDays(14).format(InventorySteps.DAY));
+                s.radio(patientType).click();
+                page.locator("#lrSt").selectOption(new SelectOption().setLabel(status));
+                ui.fill(page.locator("#lrOn"), orderNo);
+                s.clickSearch();
+            }
+        }
+        return count();
+    }
+
+    private void tick(int index) {
+        page.locator("main ag-grid-angular").nth(TESTS).locator(".ag-row[row-index='" + index + "'] input[aria-label='Select test']").first().click();
+        ui.pause(700);
+    }
+
+    /** Ticks the test and clicks Edit; true when the result form is open. */
+    private boolean edit(int index) {
+        tick(index);
+        ui.button("Edit").click();
+        for (int i = 0; i < 24 && !page.url().endsWith("/edit"); i++) ui.pause(500);
+        ui.pause(2500);
+        return page.url().endsWith("/edit");
+    }
+
+    private String form() { return PurchaseUi.clean(page.locator("main").innerText()); }
+
+    // ---- list ----------------------------------------------------------------------------------------------------
+
+    private Locator cells(int index) { return page.locator("main ag-grid-angular").nth(TESTS).locator(".ag-row[row-index='" + index + "'] .ag-cell"); }
+
+    private String row(int index) { return PurchaseUi.clean(String.join(" ", cells(index).allInnerTexts())); }
+
+    private int count() { int n = 0; while (cells(n).count() > 0) n++; return n; }
+
+    private String first() { return count() == 0 ? "no test; " + s.lastSearch + " " + ui.toastNow() : row(0); }
+
+    private int find(String text) { for (int i = 0; i < count(); i++) if (row(i).contains(text)) return i; return -1; }
 }

@@ -1,54 +1,44 @@
 package com.kpj.tests.Investigation_page.Lab_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.options.SelectOption;
 
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-
-// The page object is named LaboratoryWorkOrder - referenced by its fully-qualified name.
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Investigation &gt; Lab &gt; <b>Laboratory Work Order</b> — the WRITING flow (same layout as Inventory_Transfer_ReceiveIssueItemFlow).
+ * Investigation &gt; Lab &gt; <b>Laboratory Work Order</b> (menu: Pathology Work Order, /investigation/lab-order/pathology-work-order).
  *
  * <ol>
- *   <li><b>Flow 1 (list):</b> open Investigation &rarr; Lab &rarr; Laboratory Work Order; Sub Group, Test Status All, From Date / To Date;
- *       Search &rarr; the tests are listed; open List of Orders &rarr; the orders are listed; tick a test &rarr; it is selected.</li>
- *   <li><b>Flow 2 (New):</b> click <b>New</b>; MRN of an admitted patient + Enter &rarr; the admission loads; Services &rarr; search a lab
- *       service by code, tick, Add (the next code is tried if the screen refuses one); Priority Regular; <b>Submit</b> &rarr; "Do you want
- *       to save charges ?" Yes &rarr; "Order Saved Successfully"; back on the list the NEW order is listed today.</li>
- *   <li><b>Flow 3 (Reschedule the new order):</b> Search today; tick the test of the order just created; <b>Reschedule</b>; Reschedule Date
- *       tomorrow; Remark; <b>Save</b> &rarr; success; the test is now dated tomorrow.</li>
+ *   <li><b>List:</b> From / To date (two months), Sub Group, Order Status All, Search; List Of Order; tick a test.</li>
+ *   <li><b>New:</b> MRN of an admitted patient, Find; Services: name, Search, tick, Add; Test Type and Priority; Submit, Yes; "Order Saved Successfully"; the new order is listed today.</li>
+ *   <li><b>Reschedule the new order:</b> select its test, Reschedule, tomorrow from the calendar, Remark, Save; success message.</li>
  * </ol>
  *
- * <p>Options: {@code -Dlwo.subGroup=} (Lab-Biochemistry), {@code -Dlwo.from=} (dd/MM/yyyy, default one year ago), {@code -Dlwo.ipdMrn=} (an
- * admitted patient, default 1100339329), {@code -Dlwo.serviceCodes=} (tried in order), {@code -Dcounter=}.</p>
+ * <p>Pin values with {@code -Dlwo.subGroup=}, {@code -Dlwo.ipdMrn=}, {@code -Dlwo.services=} (names tried in order, separated by ";").</p>
  *
- * <p>&#9888; A successful run CREATES a real lab order (with its charge) for the admitted patient and reschedules its test to tomorrow.
- * Flow 1 only reads. No SMS / e-mail is sent.</p>
- *
- * <pre>
- *   mvn test "-Dtest=com.kpj.tests.Investigation_page.Lab_page.LaboratoryWorkOrder" -Ddevhis.postrun=off
- * </pre>
+ * <p>&#9888; Each run CREATES ONE REAL LAB ORDER for an admitted patient and RESCHEDULES its test.</p>
  */
 public class LaboratoryWorkOrder extends DevHisBase {
 
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    static { InventorySteps.useServerClock(); }
 
-    private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-    private static final DateTimeFormatter GRID_DATE = DateTimeFormatter.ofPattern("dd-MMM-yy", Locale.ENGLISH);
+    static final String ROUTE = "/investigation/lab-order/pathology-work-order";
+    static final String MRN = System.getProperty("lwo.ipdMrn", "1100340054");
+    private static final int ORDERS = 0;
+    private static final Pattern ORDER_NO = Pattern.compile("\\b40\\d{8}\\b");
 
-    private final String subGroup = System.getProperty("lwo.subGroup", "Lab-Biochemistry");
-    private final String ipdMrn = System.getProperty("lwo.ipdMrn", "1100339329");
-    private final List<String> serviceCodes = Arrays.asList(System.getProperty("lwo.serviceCodes", "LAB1082,LAB1083,LAB1087,LAB1056,LAB1023,LAB1072").split("\\s*,\\s*"));
-    private final String remark = "Tangguh ke esok - ujian automasi";
+    private InventorySteps s;
+    private PurchaseUi ui;
 
-    public LaboratoryWorkOrder() { super("Investigation_Lab_LaboratoryWorkOrder"); }
+    public LaboratoryWorkOrder() { super("Investigation_LaboratoryWorkOrder"); }
 
     public static void main(String[] args) {
         LaboratoryWorkOrder t = new LaboratoryWorkOrder();
@@ -58,159 +48,217 @@ public class LaboratoryWorkOrder extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    /** A step whose screenshot is taken here with a 40 s limit (the framework's 10 s one times out now and then on the grid screens). */
-    private void stepL(String name, String desc, String expected, String actual, String status) {
-        byte[] png;
-        try { png = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(40000)); } catch (Exception e) { png = null; }
-        if (png != null) step(png, name, desc, expected, actual, status);
-        else step(name, desc, expected, actual, status);
-    }
-
-    private static String gridDate(String d) {
-        try { return LocalDate.parse(d.trim(), GRID_DATE).format(DMY); } catch (Exception e) { return ""; }
-    }
-
     @Override
     protected void body() {
-        LocalDate todayD = LocalDate.now();
-        String today = todayD.format(DMY), tomorrow = todayD.plusDays(1).format(DMY);
-        String from = System.getProperty("lwo.from", todayD.minusYears(1).format(DMY));
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
+    }
 
-        meta("Investigation - Lab - Laboratory Work Order", "Investigation > Lab > Laboratory Work Order (#/PathologyWorkOrder, #/add-PathologyWorkOrder/1)",
-                "&#9888; CREATES a real lab order for MRN " + ipdMrn + " and reschedules its test to tomorrow. Flow 1 (list): Sub Group, dates, Search, "
-                        + "List of Orders, tick a test. Flow 2 (New): MRN, Services, Priority, Submit (Yes) - the new order is listed. Flow 3: Reschedule the new test.");
+    private void steps() {
+        meta("Investigation - Lab - Laboratory Work Order", "Investigation > Lab > Laboratory Work Order (" + ROUTE + ")",
+                "&#9888; CREATES ONE REAL LAB ORDER for an admitted patient and RESCHEDULES its test.");
+        s.start("Laboratory Work Order", ROUTE);
+        String subGroup = System.getProperty("lwo.subGroup", "Lab-Biochemistry");
 
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
+        // ---- list
+        s.dates("pwFrom", "pwTo", 2);
+        filters("OPD", subGroup);
+        s.clickSearch();
+        s.must("Click Search", "Two months, OPD, Sub Group " + subGroup + ", Order Status All, Search", "The tests are listed", count(tests()) > 0 && s.lastSearch.startsWith("200"),
+                count(tests()) + " test(s) on the page; " + s.lastSearch + " " + ui.toastNow() + (count(tests()) > 0 ? "; first: " + row(tests(), 0) : ""));
+        openOrders();
+        s.must("Open List of Orders", "Click List Of Order", "The orders are listed", count(ORDERS) > 0, count(ORDERS) + " order(s) on the page; first: " + row(ORDERS, 0));
+        cells(tests(), 0).first().click();
+        ui.pause(800);
+        s.check("Select a test", "Click the first test", "The test is selected", selected(tests(), 0), row(tests(), 0));
 
-        com.kpj.pages.Investigation_page.Lab_page.LaboratoryWorkOrder lw = new com.kpj.pages.Investigation_page.Lab_page.LaboratoryWorkOrder(page);
-        lw.installMonitors();
+        // ---- new order
+        List<String> made = order(System.getProperty("lwo.services", "Urea;Creatinine;Potassium;Sodium;Glucose;Albumin;Uric Acid;").split(";", -1));
+        String orderNo = made.get(0), saved = made.get(1);
 
-        // ======================================================= Flow 1: list — Sub Group, dates, Search, List of Orders, tick a test
-        boolean opened = lw.open();
-        stepL("Open Laboratory Work Order", "Click Investigation -> Lab -> Laboratory Work Order", "The Laboratory Work Order screen is shown",
-                opened ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", opened ? "PASS" : "FAIL");
-        if (!opened) { addSummary("Result", "FAILED — Laboratory Work Order not reached"); return; }
-
-        String sg = lw.chooseSubGroup(subGroup);
-        lw.chooseTestStatus("All");
-        lw.setDateRange(true);
-        lw.typeDate(lw.M_FROM, from);
-        lw.typeDate(lw.M_TO, today);
-        stepL("Select Sub Group, Test Status and dates", "Sub Group \"" + subGroup + "\"; Test Status All; From Date " + from + "; To Date " + today,
-                "The filters are accepted", sg.isEmpty() ? "FAILED — Sub Group \"" + subGroup + "\" not offered " + lw.subGroups() : "Sub Group \"" + sg + "\", " + from + " - " + today,
-                sg.isEmpty() ? "FAIL" : "PASS");
-        if (sg.isEmpty()) { addSummary("Result", "FAILED — Sub Group " + subGroup + " not offered"); return; }
-
-        int st = lw.search();
-        List<Map<String, String>> tests = lw.tests();
-        stepL("Click Search", "Click Search", "Test Details lists the tests of the period",
-                tests.isEmpty() ? "No tests listed (HTTP " + st + ", messages " + lw.alerts() + ")" : tests.size() + " test(s) listed (HTTP " + st + ")",
-                tests.isEmpty() ? "FAIL" : "PASS");
-        if (tests.isEmpty()) { addSummary("Result", "FAILED — no " + subGroup + " test between " + from + " and " + today); return; }
-
-        lw.openListOfOrders();
-        int orders = lw.orders().size();
-        stepL("Open List of Orders", "Click the List of Orders header", "The orders of the listed tests are shown",
-                orders > 0 ? orders + " order row(s) listed" : "No orders listed", orders > 0 ? "PASS" : "FAIL");
-
-        Map<String, String> first = tests.get(0);
-        boolean ticked = lw.selectTest(first.get("odid"));
-        stepL("Tick a test", "Tick the first test (" + first.get("order") + " " + first.get("test") + ", MRN " + first.get("mrn") + ")",
-                "The test is selected; Show EMR becomes available",
-                ticked ? "Selected " + first.get("order") + " " + first.get("test") + "; Show EMR " + lw.buttonState("Show EMR") : "Could not select " + first.get("odid"),
-                ticked ? "PASS" : "FAIL");
-        addSummary("Flow 1 - tests listed", tests.size() + " (" + subGroup + ", " + from + " - " + today + ")");
-        addSummary("Flow 1 - orders listed", String.valueOf(orders));
-
-        // ======================================================= Flow 2: New — patient, service, priority, Submit (Yes)
-        boolean newOpen = lw.openNew();
-        stepL("Click New", "Click New", "The New order screen opens", newOpen ? "Opened " + page.url() : "FAILED — still at " + page.url(), newOpen ? "PASS" : "FAIL");
-        if (!newOpen) { addSummary("Result", "FAILED — New did not open"); return; }
-
-        String va = lw.loadPatientOnNew(ipdMrn);
-        boolean admitted = !va.isEmpty() && !"0".equals(va);
-        stepL("Enter MRN and press Enter", "MRN " + ipdMrn + " + Enter", "The patient's admission loads",
-                admitted ? "Admission " + va + " loaded" : "FAILED — no admission for " + ipdMrn + " (messages " + lw.alerts() + "); use -Dlwo.ipdMrn=",
-                admitted ? "PASS" : "FAIL");
-        if (!admitted) { addSummary("Result", "FAILED — MRN " + ipdMrn + " has no admission"); return; }
-
-        String code = "";
-        List<String> tried = new ArrayList<>();
-        for (String c : serviceCodes) {
-            if (!lw.servicesOpen() && !lw.openServices()) { tried.add("Services popup did not open"); break; }
-            List<String> rows = lw.searchServices(c, true);
-            if (rows.stream().noneMatch(r -> r.contains(c))) { tried.add(c + " not found"); continue; }
-            List<String> msg = lw.tickAndAdd(List.of(c));
-            if (lw.orderLines().stream().anyMatch(l -> l.contains(c))) { code = c; break; }
-            tried.add(c + " refused " + msg);
+        // ---- reschedule its test; when the list does not show it, a pending test of the last two months
+        if (orderNo.isEmpty()) {
+            s.dates("pwFrom", "pwTo", 2);
+            filters("OPD", subGroup);
+            page.locator("#pwCo").selectOption(new SelectOption().setLabel("Pending"));
+            s.clickSearch();
+            Matcher m = ORDER_NO.matcher(count(tests()) > 0 ? row(tests(), 0) : "");
+            s.must("Reschedule: Find a pending test", "The new order is not listed: two months, OPD, " + subGroup + ", Pending, Search", "A pending test is listed", m.find(), count(tests()) > 0 ? row(tests(), 0) : "No test; " + s.lastSearch);
+            orderNo = m.group();
         }
-        final String added = code;
-        String line = added.isEmpty() ? "" : lw.orderLines().stream().filter(l -> l.contains(added)).findFirst().orElse(added);
-        stepL("Add a service", "Services -> search by Code (" + serviceCodes + ", the next is tried if refused) -> tick -> Add",
-                "The service is added to the order", added.isEmpty() ? "FAILED — no service could be added " + tried : "Added " + line + (tried.isEmpty() ? "" : "; skipped " + tried),
-                added.isEmpty() ? "FAIL" : "PASS");
-        if (added.isEmpty()) { addSummary("Result", "FAILED — no service could be added " + tried); return; }
+        int test = find(tests(), orderNo);
+        cells(tests(), test).first().click();
+        ui.pause(800);
+        ui.button("Reschedule").click();
+        for (int i = 0; i < 20 && page.locator("#pwResD:visible").count() == 0; i++) ui.pause(300);
+        s.must("Reschedule: Select the test and click Reschedule", "Click the test of order " + orderNo + ", Reschedule", "The Reschedule popup opens", page.locator("#pwResD:visible").count() > 0,
+                page.locator("#pwResD:visible").count() > 0 ? "Popup open for " + row(tests(), test) : ui.toastNow());
+        LocalDate day = InventorySteps.today().plusDays(1);
+        String date = day.format(InventorySteps.DAY), remark = "Auto reschedule " + System.currentTimeMillis() % 100000;
+        String shown = ui.pickDate("pwResD", date);
+        ui.fill(page.locator("#pwResR"), remark);
+        s.must("Reschedule: Pick the date and enter the Remark", "Pick " + date + " in the calendar, Remark " + remark, "Both are entered",
+                shown.equals(date) && remark.equals(page.locator("#pwResR").inputValue()), shown + ", " + page.locator("#pwResR").inputValue());
+        String said = s.pressAndRead(s.dialogButton("Save"));
+        s.must("Reschedule: Click Save and verify the success message", "Click Save", "Test Rescheduled Successfully", PurchaseUi.isSuccess(said), (said.isEmpty() ? "No message" : said) + "; server: " + s.serverSaid);
+        shown = ui.pickDate("pwTo", date);
+        s.clickSearch();
+        test = find(tests(), orderNo);
+        s.check("Reschedule: The test is listed on the new date", "To Date " + date + ", Search", "Order " + orderNo + " is listed with the date " + date, test >= 0 && row(tests(), test).contains(date),
+                "To Date " + shown + "; " + (test >= 0 ? row(tests(), test) : orderNo + " is not listed"));
+        addSummary("Order saved", saved);
+        addSummary("Test rescheduled", "Order " + orderNo + " to " + date);
+    }
 
-        lw.setLinePriority("Regular");
-        lw.setOrderPriority("Regular");
-        stepL("Select Priority", "Priority Regular on the service line and on the order", "Priority is set", "Regular / Regular", "PASS");
+    /** New order: patient, the first of these services that is accepted ("" = any), Submit. Returns its number in today's list ("" when it is not listed) and what was saved. */
+    private List<String> order(String[] wanted) {
+        s.clickNew("Click New", "New", ROUTE + "/new", "The New Pathology Work Order form opens");
+        s.radio("IPD").click();
+        ui.pause(600);
+        String mrn = MRN;
+        findPatient(mrn);
+        List<String> tried = new ArrayList<>(List.of(mrn));
+        if (!attached()) for (String other : admitted()) {
+            if (tried.size() > 8 || attached()) break;
+            tried.add(other);
+            findPatient(other);
+        }
+        s.must("Enter the MRN and click Find", "IPD, MRN " + mrn + ", Find (another admitted patient when this one was discharged)", "The patient is on the form", attached(),
+                attached() ? banner() : "No patient. Tried " + tried + " " + ui.toastNow());
+        String patient = page.locator("#pe-mrn").inputValue();
 
-        com.kpj.pages.Investigation_page.Lab_page.LaboratoryWorkOrder.Outcome o = lw.submitNewOrder();
-        boolean saved = o.sent() && o.status == 200 && "1".equals(o.resultStatus());
-        stepL("Click Submit and answer Yes", "Click Submit; \"Do you want to save charges ?\" -> Yes", "'Order Saved Successfully'; back on the list",
-                (saved ? "Saved - order id " + o.responseId() : "FAILED") + " - " + o, saved ? "PASS" : "FAIL");
-        if (!saved) { addSummary("Result", "FAILED — the order was not saved: " + o); return; }
+        String subGroup = System.getProperty("lwo.subGroup", "Lab-Biochemistry"), service = "";
+        List<String> refused = new ArrayList<>();
+        for (String name : wanted) {
+            String said = addService(subGroup, name);
+            if (said.isEmpty()) { service = picked; break; }
+            refused.add((name.isEmpty() ? "any other" : name) + ": " + said);
+        }
+        s.must("Services: search, tick and Add", "Services, Sub Group " + subGroup + ", name, Search, tick, Add", "The service is on the order", !service.isEmpty(), service + (refused.isEmpty() ? "" : "; not added: " + refused));
 
-        int sgId = lw.subGroupId(subGroup);
-        Map<String, String> created = null;
-        for (Map<String, String> r : lw.fetchTests(today, today, 1, sgId))
-            if (ipdMrn.equals(r.get("mrn")) && r.get("test").contains(added) && (created == null || o.responseId().equals(r.get("orderid")))) created = r;
-        boolean listed = created != null && lw.isOnRoute(lw.ROUTE);
-        stepL("The new order is listed", "Back on Laboratory Work Order; tests of today for MRN " + ipdMrn, "The new order is listed today (IPD)",
-                listed ? "Listed: order " + created.get("order") + " " + created.get("test") + " (" + created.get("priority") + ")"
-                        : "FAILED — " + (created == null ? "order id " + o.responseId() + " not in today's list" : "not back on the list (" + page.url() + ")"),
-                listed ? "PASS" : "FAIL");
-        addSummary("Flow 2 - order created", created == null ? "order id " + o.responseId() + " (not listed)" : created.get("order") + " - " + line + ", MRN " + ipdMrn);
-        if (created == null) { addSummary("Result", "FAILED — the saved order is not listed"); return; }
+        List<String> lists = new ArrayList<>();
+        for (String label : new String[]{"Pathologist for", "Test Type for", "Priority for"}) {
+            Locator boxes = page.locator("main table tbody select[aria-label^='" + label + "']");
+            for (int i = 0; i < boxes.count(); i++) lists.add(label.replace(" for", "") + " " + pick(boxes.nth(i)));
+        }
+        String priority = pick(page.locator("#pe-pri"));
+        s.must("Select Test Type and Priority", "Choose the first value in the lists of the row and in Priority", "They are selected", !priority.isEmpty(), lists + ", form priority " + priority);
+        String said = s.pressAndRead(ui.button("Submit"));
+        s.must("Click Submit and verify the success message", "Submit, answer Yes to \"Do you want to save charges ?\"", "Order Saved Successfully", PurchaseUi.isSuccess(said),
+                (said.isEmpty() ? "No message" : said) + "; server: " + s.serverSaid);
 
-        // ======================================================= Flow 3: Reschedule the new test to tomorrow
-        boolean reopened = lw.reopen();
-        lw.chooseSubGroup(subGroup);
-        lw.chooseTestStatus("All");
-        lw.setDateRange(true);
-        lw.typeDate(lw.M_FROM, today);
-        lw.typeDate(lw.M_TO, today);
-        lw.regType("1");   // the new order is IPD; the work list searches OPD by default
-        lw.search();
-        final String newOdid = created.get("odid");
-        boolean inGrid = lw.tests().stream().anyMatch(t -> newOdid.equals(t.get("odid")));
-        boolean picked = reopened && inGrid && lw.selectTest(created.get("odid"));
-        stepL("Search today (IPD) and tick the new test", "Sub Group " + subGroup + "; Reg. Type IPD; From/To " + today + "; Search; tick " + created.get("order") + " " + created.get("test"),
-                "The new test is listed and selected", picked ? "Selected " + created.get("order") + " " + created.get("test")
-                        : "FAILED — detail " + created.get("odid") + (inGrid ? " is listed but could not be selected" : " is not among the " + lw.tests().size() + " test(s) listed"),
-                picked ? "PASS" : "FAIL");
-        if (!picked) { addSummary("Result", "FAILED — the new test could not be selected for Reschedule"); return; }
+        s.open(ROUTE);
+        s.dates("pwFrom", "pwTo", 0);
+        filters("IPD", subGroup);
+        s.clickSearch();
+        int mine = find(tests(), patient);
+        String line = mine >= 0 ? row(tests(), mine) : "";
+        Matcher m = ORDER_NO.matcher(line);
+        boolean listed = m.find();
+        s.check("The new order is in the list", "Today, IPD, Sub Group " + subGroup + ", Order Status All, Search, MRN " + patient, "The saved order is listed with its test", listed,
+                listed ? line : "The order was saved (" + s.serverSaid.replaceFirst("^.*(\"responseId\":\\d+).*$", "$1") + ") but its test is not listed: " + count(tests()) + " test(s); " + s.lastSearch);
+        return List.of(listed ? m.group() : "", "MRN " + patient + ", " + service);
+    }
 
-        boolean dlg = lw.openReschedule();
-        stepL("Click Reschedule", "Click Reschedule", "The Reschedule dialog opens", dlg ? "Opened" : "FAILED — messages " + lw.alerts(), dlg ? "PASS" : "FAIL");
-        if (!dlg) { addSummary("Result", "FAILED — the Reschedule dialog did not open"); return; }
+    // ---- list ----------------------------------------------------------------------------------------------------
 
-        com.kpj.pages.Investigation_page.Lab_page.LaboratoryWorkOrder.Outcome r = lw.saveReschedule(tomorrow, remark);
-        boolean resOk = r.sent() && r.status == 200 && "1".equals(r.resultStatus());
-        java.util.regex.Matcher sm = java.util.regex.Pattern.compile("\"ResheduleDate\"\\s*:\\s*\"(\\d{2}/\\d{2}/\\d{4})").matcher(r.request);
-        String sentDate = sm.find() ? sm.group(1) : "";
-        String newDate = "";
-        for (Map<String, String> t : lw.fetchTests(today, tomorrow, 1, sgId)) if (created.get("odid").equals(t.get("odid"))) newDate = gridDate(t.get("date"));
-        boolean moved = resOk && tomorrow.equals(sentDate) && tomorrow.equals(newDate);
-        stepL("Enter Reschedule Date and Remark; click Save", "Reschedule Date " + tomorrow + " (typed); Remark \"" + remark + "\"; Save",
-                "Success message; the save sends " + tomorrow + " and the test is dated " + tomorrow,
-                (resOk ? "Saved" : "FAILED") + " - " + r + "; date sent '" + sentDate + "'; test now dated " + (newDate.isEmpty() ? "?" : newDate),
-                moved ? "PASS" : "FAIL");
+    private void filters(String patientType, String subGroup) {
+        s.radio(patientType).click();
+        page.locator("#pwSg").selectOption(new SelectOption().setLabel(subGroup));
+        page.locator("#pwCo").selectOption(new SelectOption().setLabel("All"));
+        ui.pause(400);
+    }
 
-        addSummary("Flow 3 - reschedule", created.get("order") + " " + created.get("test") + " -> " + (newDate.isEmpty() ? "?" : newDate));
-        addSummary("Write calls sent", lw.writeCalls.isEmpty() ? "none" : String.join(" ; ", lw.writeCalls));
-        addSummary("Result", moved ? "Order " + created.get("order") + " created and rescheduled to " + tomorrow : "Not confirmed (" + r + ")");
+    private void openOrders() {
+        if (page.locator("main ag-grid-angular").count() < 2) ui.button("List Of Order").click();
+        for (int i = 0; i < 20 && page.locator("main ag-grid-angular").count() < 2; i++) ui.pause(300);
+        ui.pause(1000);
+    }
+
+    /** The place of the Test Details grid: the last one; List Of Order is above it once it is opened. */
+    private int tests() { return page.locator("main ag-grid-angular").count() - 1; }
+
+    /** The cells of a row; a row is split over the fixed and the moving part of the grid. */
+    private Locator cells(int grid, int index) { return page.locator("main ag-grid-angular").nth(grid).locator(".ag-row[row-index='" + index + "'] .ag-cell"); }
+
+    private String row(int grid, int index) { return PurchaseUi.clean(String.join(" ", cells(grid, index).allInnerTexts())); }
+
+    private int count(int grid) { int n = 0; while (cells(grid, n).count() > 0) n++; return n; }
+
+    private int find(int grid, String text) {
+        for (int i = 0; cells(grid, i).count() > 0; i++) if (row(grid, i).contains(text)) return i;
+        return -1;
+    }
+
+    private boolean selected(int grid, int index) { return page.locator("main ag-grid-angular").nth(grid).locator(".ag-row-selected[row-index='" + index + "']").count() > 0; }
+
+    // ---- patient and services --------------------------------------------------------------------------------------
+
+    private void findPatient(String mrn) {
+        ui.fill(page.locator("#pe-mrn"), mrn);
+        for (int i = 0; i < 12 && !ui.toastNow().isEmpty(); i++) ui.pause(400);
+        ui.button("Find").click();
+        for (int i = 0; i < 30 && !attached() && ui.toastNow().isEmpty(); i++) ui.pause(400);
+        ui.pause(500);
+    }
+
+    private boolean attached() { return page.locator("main .banner:visible").count() > 0; }
+
+    private String banner() { return PurchaseUi.clean(page.locator("main .banner").first().innerText()); }
+
+    /** The MRNs that the Search Patient popup lists for IPD. */
+    private List<String> admitted() {
+        List<String> out = new ArrayList<>();
+        ui.button("Search Patient").click();
+        ui.pause(2500);
+        if (!s.dialogOpen()) return out;
+        s.dialogButton("Search").click();
+        Locator hits = s.dialog().locator("tbody tr").filter(new Locator.FilterOptions().setHas(page.locator("td:nth-child(3)")));
+        for (int i = 0; i < 40 && hits.count() == 0; i++) ui.pause(500);
+        for (String line : hits.allInnerTexts()) {
+            Matcher m = Pattern.compile("PRN-\\d+-\\d+|\\b\\d{9,12}\\b").matcher(line);
+            if (m.find()) out.add(m.group());
+        }
+        s.dialogButton("Close").click();
+        ui.pause(900);
+        return out;
+    }
+
+    private String picked = "";
+
+    /** Adds the first service of this sub group and name that the popup accepts; returns "" or the reason why none was added. */
+    private String addService(String subGroup, String name) {
+        ui.button("Services").click();
+        for (int i = 0; i < 30 && page.locator("#sv-n:visible").count() == 0; i++) ui.pause(400);
+        ui.pause(1500);
+        page.locator("#sv-s").selectOption(new SelectOption().setLabel(subGroup));
+        ui.fill(page.locator("#sv-n"), name);
+        try { page.waitForResponse(r -> r.url().endsWith("/services/search"), () -> s.dialogButton("Search").click()); }
+        catch (com.microsoft.playwright.PlaywrightException e) { System.out.println("[" + testId + "] services: " + PurchaseUi.firstLine(e)); }
+        ui.pause(1500);
+        Locator rows = s.dialog().locator("tbody tr").filter(new Locator.FilterOptions().setHas(page.locator("input[type=checkbox]")));
+        String said = "not found";
+        int most = Math.min(rows.count(), name.isEmpty() ? 14 : 2);
+        for (int i = 0; i < most && s.dialogOpen(); i++) {
+            for (int k = 0; k < rows.count(); k++) { Locator box = rows.nth(k).locator("input[type=checkbox]"); if (box.isChecked() != (k == i)) box.click(); }
+            picked = PurchaseUi.clean(rows.nth(i).locator("td").nth(2).innerText());
+            for (int k = 0; k < 12 && !ui.toastNow().isEmpty(); k++) ui.pause(400);
+            s.dialogButton("Add").click();
+            said = "";
+            for (int k = 0; k < 25 && s.dialogOpen() && said.isEmpty(); k++) { ui.pause(400); said = ui.toastNow(); }
+        }
+        if (!s.dialogOpen()) { ui.pause(700); return ""; }
+        s.dialogButton("Close").click();
+        ui.pause(900);
+        return said.isEmpty() ? "no message" : said;
+    }
+
+    /** Keeps the value a list already shows, otherwise chooses its first real option; "" when it has none. */
+    private String pick(Locator list) {
+        String js = "e => e.selectedIndex < 0 ? '' : e.options[e.selectedIndex].text.trim()";
+        String text = String.valueOf(list.evaluate(js));
+        if (text.matches("(?i)-*select-*|") && list.locator("option").count() > 1 && list.isEnabled()) { list.selectOption(new SelectOption().setIndex(1)); ui.pause(500); text = String.valueOf(list.evaluate(js)); }
+        return text.matches("(?i)-*select-*") ? "" : text;
     }
 }
