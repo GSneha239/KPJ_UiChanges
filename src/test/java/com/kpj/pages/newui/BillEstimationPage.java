@@ -60,6 +60,28 @@ public class BillEstimationPage {
         page.waitForTimeout(500);
     }
 
+    /** Search Patient popup by MRN only. Returns the MRNs found. */
+    public List<String> searchMrn(String mrn) {
+        page.locator("main button[aria-label='Search Patient']").click();
+        popup().waitFor();
+        page.waitForTimeout(1500);
+        return narrow(mrn);
+    }
+
+    /** Next page of the popup's results; the MRNs on it, empty when there is no further page. */
+    public List<String> nextPatients() {
+        Locator next = popup().locator("button[aria-label='Next Page'], button.p-paginator-next").first();
+        if (next.count() == 0 || !next.isEnabled()) return List.of();
+        next.click();
+        page.waitForTimeout(2500);
+        return popup().locator("button[aria-label^='Select ']").all().stream().map(b -> b.getAttribute("aria-label").substring(7).trim()).toList();
+    }
+
+    public void closePopup() {
+        if (popup().count() > 0 && popup().isVisible()) popup().locator("button[aria-label='Close']").first().click();
+        page.waitForTimeout(1000);
+    }
+
     /** Narrows the open popup to one MRN. */
     public List<String> narrow(String mrn) {
         popup().locator("#ps-mrn").fill(mrn);
@@ -170,7 +192,7 @@ public class BillEstimationPage {
     }
 
     /** Runs {@code click} and returns the messages that then appear; "" if none. */
-    private String messagesAfter(Runnable click, int seconds) {
+    String messagesAfter(Runnable click, int seconds) {
         page.evaluate("() => { const q = 'div.toast, .p-toast-message, [role=alert]'; document.querySelectorAll(q).forEach(e => e.dataset.seen = '1'); window.__msgs = []; window.__obs?.disconnect(); window.__obs = new MutationObserver(() => document.querySelectorAll(q).forEach(e => { if (e.dataset.seen) return; const t = e.innerText.replace(/\\s+/g,' ').trim(); if (t && !window.__msgs.includes(t)) window.__msgs.push(t); })); window.__obs.observe(document.body, {childList:true, subtree:true, characterData:true}); }");
         click.run();
         String messages = "";
