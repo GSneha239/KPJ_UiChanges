@@ -3,201 +3,225 @@ package com.kpj.pages.Finance_page;
 import com.kpj.pages.BasePage;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
+import com.microsoft.playwright.options.AriaRole;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Finance &gt; <b>Sap Integration</b> — Page Object ({@code #/sapintegration}).
+ * Finance &gt; <b>Sap Integration</b> on the redesigned nHIS UI ({@code /billing/sap-integration}).
  *
- * <p>Checked by hand and against SapIntegrationController.js / Billing/Load/SapIntegration (build v2026.11.17.488):</p>
+ * <p>Healed on 30 Dec 2026 from the AngularJS version (kept beside this file as {@code .bak}). Seen live on nhistestl2:</p>
  * <ul>
- *   <li>Filters: <b>Location</b> ({@code SapIntegrationData.LocationID}), <b>From Date</b> (today by default; changing it copies
- *       the date into To Date), <b>To Date</b> (always disabled — one day at a time), <b>Store</b>
- *       ({@code SapIntegrationData.StoreID}); Patient Type is hidden.</li>
- *   <li><b>Search</b> ({@code Searchsapintegration()}) posts {@code /api/SapIntegration/Fetch} and fills the
- *       <b>Sap Integration Detail List</b> grid ({@code gridOptions}, ~30 SAP columns, server paging 25–125) and the
- *       <b>Error Log</b> tab's two grids: <b>Cr-Dr Mismatch</b> ({@code gridErrorOptions}) and <b>Blank GL Code/Posting Key</b>
- *       ({@code gridErrorDetailOptions}).</li>
- *   <li><b>Save</b> ({@code fnSaveData()}) — found broken by hand: it calls {@code AccountingDataFactory}, which this screen does not
- *       load ("AccountingDataFactory is not defined"). <b>Clear</b> ({@code resetForm()}) resets {@code BillData}, an object this
- *       screen does not use, so nothing is cleared.</li>
+ *   <li>Tabs Finance / Inventory log; filters Location, From date, To date (locked, follows From date). No Store filter.</li>
+ *   <li>Search posts {@code /api/billing/finance/sap-integration/search}. Tabs Sap Integration Detail List / Error Log
+ *       (grids Cr-Dr Mismatch and Blank GL Code).</li>
+ *   <li>Save on an empty grid says "No records to save." and sends nothing.</li>
  * </ul>
  */
 public class SapIntegration extends BasePage {
 
-    private static final String HREF = "#/sapintegration";
-    private static final String FORM = "#frmAccountingInterface";
-    private final java.util.List<String> consoleErrors = new java.util.ArrayList<>();
+    private static final String ROUTE = "/billing/sap-integration";
+    private static final String API = "/api/billing/finance/sap-integration/";
+    private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    private final List<String> consoleErrors = new CopyOnWriteArrayList<>();
+    private final List<String> writeCalls = new CopyOnWriteArrayList<>();
 
     public SapIntegration(Page page) {
         super(page);
         page.onConsoleMessage(m -> { if ("error".equals(m.type())) consoleErrors.add(m.text()); });
+        // Nothing on this test may write: only the two searches (and plain reads) are let through.
+        page.route("**" + API + "**", route -> {
+            String method = route.request().method().toUpperCase();
+            String url = route.request().url().replaceAll("\\?.*$", "");
+            if ("GET".equals(method) || "OPTIONS".equals(method) || url.endsWith("/search") || url.endsWith("/inventory")) {
+                route.resume();
+            } else {
+                writeCalls.add(method + " " + url);
+                route.abort();
+            }
+        });
     }
 
     // ---- navigation -------------------------------------------------------
 
-    /** Finance &gt; Sap Integration through the sidebar. True only when the screen is really on view. */
+    /** Finance &gt; Sap Integration through the sidebar (a typed address signs the user out). */
     public boolean navigateViaMenu() {
-        try { page.waitForFunction("() => window.angular", null, new Page.WaitForFunctionOptions().setTimeout(30000)); } catch (Exception ignore) { }
-        for (int attempt = 1; attempt <= 3 && !onScreen(); attempt++) {
-            expandMenuEntry(null, "^\\s*finance\\s*$");
-            Object tagged = page.evaluate("(h) => { const norm=s=>(s||'').replace(/\\s+/g,' ').trim(); const vis=e=>!!e && !!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
-                    + " const top=[...document.querySelectorAll('a')].find(x=>/^\\s*finance\\s*$/i.test(norm(x.textContent)) && vis(x));"
-                    + " const root=top ? top.closest('li') : document;"
-                    + " const a=[...root.querySelectorAll('a[href]')].filter(vis).find(x=>(x.getAttribute('href')||'').toLowerCase()===h);"
-                    + " if(!a) return false; a.id='__sapLink'; return true; }", HREF);
-            if (Boolean.TRUE.equals(tagged)) {
-                try { page.locator("#__sapLink").click(new Locator.ClickOptions().setTimeout(6000)); }
-                catch (Exception e) { System.out.println("SapIntegration.nav: click failed - " + String.valueOf(e.getMessage()).split("\n")[0]); }
-                page.evaluate("() => { const e=document.getElementById('__sapLink'); if(e) e.removeAttribute('id'); }");
-                waitForAngular(2500);
-            } else {
-                page.waitForTimeout(1500);
+        try {
+            for (int i = 0; i < 3 && !menuOpen(); i++) {
+                page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Toggle menu")).first().click();
+                page.waitForTimeout(800);
             }
+            Locator finance = page.locator("aside nav button[aria-expanded]").filter(new Locator.FilterOptions()
+                    .setHasText(Pattern.compile("^\\s*Finance\\s*\\d*\\s*$"))).first();
+            finance.waitFor(new Locator.WaitForOptions().setTimeout(20000));
+            if (!"true".equals(finance.getAttribute("aria-expanded"))) finance.click();
+            page.locator("aside nav a[href='" + ROUTE + "']").first().click();
+            form().waitFor(new Locator.WaitForOptions().setTimeout(30000));
+            page.waitForTimeout(2000);
+        } catch (Exception e) {
+            System.out.println("SapIntegration.nav: " + firstLine(e));
         }
-        try { page.waitForSelector(FORM, new Page.WaitForSelectorOptions().setTimeout(30000)); }
-        catch (Exception ignore) { System.out.println("SapIntegration.nav: the form is not up"); }
-        if (onScreen()) installHelpers();
         return onScreen();
     }
 
-    /** On this screen — the route AND its form. */
-    public boolean onScreen() {
-        if (!page.url().toLowerCase().contains(HREF)) return false;
-        return Boolean.TRUE.equals(page.evaluate("(s) => !!document.querySelector(s)", FORM));
+    private boolean menuOpen() {
+        return Boolean.TRUE.equals(page.evaluate("() => { const a = document.querySelector('aside'); if (!a) return false;"
+                + " const b = a.getBoundingClientRect(); return !a.classList.contains('mini') && b.width >= 200 && b.right > 8; }"));
     }
 
-    private void installHelpers() {
-        page.evaluate("() => {"
-                + "window.__alerts = window.__alerts || [];"
-                + "['JAlert','jAlert','alert'].forEach(n => { if (window[n] && !window['__o_'+n]) { window['__o_'+n]=window[n];"
-                + "  window[n]=function(m){ try{window.__alerts.push(String(m));}catch(e){} return window['__o_'+n].apply(this,arguments); }; } });"
-                + "window.__sapScope = function(){ const f=document.querySelector('" + FORM + "'); if(!f||!window.angular) return null; let s=angular.element(f).scope();"
-                + "  for(let i=0;i<10&&s;i++){ if(s.SapIntegrationData!==undefined && s.gridOptions) return s; s=s.$parent; } return null; };"
-                + "}");
-        waitForAngular(1500);
+    public boolean onScreen() {
+        return page.url().contains(ROUTE) && form().count() > 0;
+    }
+
+    private Locator main() { return page.locator("main").first(); }
+    private Locator form() { return page.getByRole(AriaRole.FORM, new Page.GetByRoleOptions().setName("Sap integration filters")).first(); }
+    private Locator dateBox(String label) { return form().getByLabel(label, new Locator.GetByLabelOptions().setExact(true)).first(); }
+
+    private Locator button(String text) {
+        return main().locator("button:visible").filter(new Locator.FilterOptions()
+                .setHasText(Pattern.compile("^\\s*" + text + "\\s*$"))).first();
     }
 
     // ---- filters ----------------------------------------------------------
 
-    /** {location, fromDate, toDate, toDateDisabled, store} as shown on the screen. */
+    /** {location, fromDate, toDate, toDateLocked, ""} as shown on the screen. */
     public String[] filters() {
-        Object r = page.evaluate("() => { const sel=ng=>{ const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')===ng); return e && e.selectedIndex>=0 ? e.options[e.selectedIndex].text.trim() : ''; };"
-                + " const inp=ng=>[...document.querySelectorAll('input')].find(x=>x.getAttribute('ng-model')===ng);"
-                + " const f=inp('SapIntegrationData.FromDate'), t=inp('SapIntegrationData.ToDate');"
-                + " return [sel('SapIntegrationData.LocationID'), f?f.value:'', t?t.value:'', String(!!(t&&t.disabled)), sel('SapIntegrationData.StoreID')]; }");
-        String[] out = {"", "", "", "", ""};
-        if (r instanceof java.util.List) {
-            java.util.List<?> l = (java.util.List<?>) r;
-            for (int i = 0; i < out.length && i < l.size(); i++) out[i] = String.valueOf(l.get(i));
-        }
-        return out;
+        Locator to = dateBox("To date");
+        boolean locked = !to.isEditable();
+        return new String[]{location(), dateBox("From date").inputValue(), to.inputValue(), String.valueOf(locked), ""};
     }
 
-    /** Make sure a Location is chosen (the login location when none is). Returns the Location shown. */
+    private String location() {
+        return form().getByRole(AriaRole.COMBOBOX).first().innerText().trim();
+    }
+
+    /** Make sure a Location is chosen. Returns the Location shown. */
     public String ensureLocation() {
-        page.evaluate("() => { const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')==='SapIntegrationData.LocationID');"
-                + " if(!e || e.selectedIndex>0 || e.options.length<2) return; e.selectedIndex=1; e.dispatchEvent(new Event('change',{bubbles:true})); }");
-        waitForAngular(600);
-        return filters()[0];
+        String shown = location();
+        if (shown.isEmpty() || shown.equalsIgnoreCase("-Select-")) {
+            form().getByRole(AriaRole.COMBOBOX).first().click();
+            page.getByRole(AriaRole.OPTION).first().click();
+            page.waitForTimeout(500);
+        }
+        return location();
     }
 
-    /** Set From Date (dd/MM/yyyy) through its ng-model so the screen's own ng-change (copy to To Date) runs. Returns {from, to}. */
+    /** Pick From date (dd/MM/yyyy) in the calendar, as a user does. Returns {from, to}. */
     public String[] setFromDate(String ddMMyyyy) {
-        page.evaluate("(v) => { const e=[...document.querySelectorAll('input')].find(x=>x.getAttribute('ng-model')==='SapIntegrationData.FromDate'); if(!e) return;"
-                + " const c=angular.element(e).controller('ngModel'); e.value=v; if(c){ c.$setViewValue(v); c.$render(); }"
-                + " e.dispatchEvent(new Event('change',{bubbles:true})); document.body.click(); }", ddMMyyyy);
-        waitForAngular(800);
-        String[] f = filters();
-        return new String[]{f[1], f[2]};
+        LocalDate target = LocalDate.parse(ddMMyyyy, DMY);
+        Locator box = dateBox("From date");
+        String current = box.inputValue();
+        YearMonth shown = current.isEmpty() ? YearMonth.now() : YearMonth.from(LocalDate.parse(current, DMY));
+        box.click();
+        Locator calendar = page.getByRole(AriaRole.DIALOG, new Page.GetByRoleOptions().setName("Choose Date"));
+        calendar.waitFor(new Locator.WaitForOptions().setTimeout(8000));
+        long months = ChronoUnit.MONTHS.between(shown, YearMonth.from(target));
+        String arrow = months < 0 ? "Previous Month" : "Next Month";
+        for (long i = 0; i < Math.abs(months); i++) {
+            calendar.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName(arrow)).click();
+            page.waitForTimeout(200);
+        }
+        Locator cells = calendar.locator("[role='grid'] td");
+        List<String> days = new ArrayList<>();
+        for (String s : cells.allInnerTexts()) days.add(s.trim());
+        int first = days.indexOf("1");   // the cells before it belong to the previous month
+        cells.nth(first + target.getDayOfMonth() - 1).locator("span").first().click();
+        page.waitForTimeout(800);
+        return new String[]{box.inputValue(), dateBox("To date").inputValue()};
     }
 
-    /** Choose the first real Store. Returns the Store chosen ("" when the list is empty). */
-    public String chooseFirstStore() {
-        Object r = page.evaluate("() => { const e=[...document.querySelectorAll('select')].find(x=>x.getAttribute('ng-model')==='SapIntegrationData.StoreID');"
-                + " if(!e || e.options.length<2) return ''; e.selectedIndex=1; e.dispatchEvent(new Event('change',{bubbles:true})); return e.options[1].text.trim(); }");
-        waitForAngular(600);
-        return r == null ? "" : r.toString();
+    /** True when the screen has a Store filter (the old UI had one; none was seen on this UI). */
+    public boolean hasStoreFilter() {
+        return form().getByText("Store", new Locator.GetByTextOptions().setExact(true)).count() > 0;
     }
 
     // ---- search / grids ---------------------------------------------------
 
-    /**
-     * Click Search (real click) and wait for {@code /api/SapIntegration/Fetch}. Returns the request body that was sent
-     * (so a caller can see which filters went to the server), or null when no fetch answered.
-     */
+    /** Click Search and wait for its answer. Returns the request body sent, or null when no good answer came. */
     public String search() {
         try {
-            com.microsoft.playwright.Response resp = page.waitForResponse(r -> r.url().contains("/api/SapIntegration/Fetch"),
+            com.microsoft.playwright.Response resp = page.waitForResponse(r -> r.url().contains(API + "search"),
                     new Page.WaitForResponseOptions().setTimeout(60000),
-                    () -> page.locator(FORM + " button[ng-click^='Searchsapintegration']").first().click(new Locator.ClickOptions().setTimeout(8000)));
-            waitForAngular(1500);
-            return resp == null ? null : String.valueOf(resp.request().postData());
+                    () -> form().locator("button[type='submit']").click());
+            page.waitForTimeout(2000);
+            return resp.status() < 400 ? String.valueOf(resp.request().postData()) : null;
         } catch (Exception e) {
-            System.out.println("SapIntegration.search: " + String.valueOf(e.getMessage()).split("\n")[0]);
+            System.out.println("SapIntegration.search: " + firstLine(e));
             return null;
         }
     }
 
-    /** Rows held by a grid: "detail", "mismatch" (Cr-Dr Mismatch) or "blankgl" (Blank GL Code/Posting Key). -1 when not loaded. */
+    private String mainText() { return main().innerText().replaceAll("\\s+", " "); }
+
+    /** The "n record(s)" figure of a list: "detail", "mismatch" or "blankgl". -1 when the list is not on view. */
     public int gridRows(String which) {
-        String model = "mismatch".equals(which) ? "gridErrorOptions" : "blankgl".equals(which) ? "gridErrorDetailOptions" : "gridOptions";
-        Object r = page.evaluate("(m) => { const s=window.__sapScope(); return s && s[m] && Array.isArray(s[m].data) ? s[m].data.length : -1; }", model);
-        return r instanceof Number ? ((Number) r).intValue() : -1;
+        String title = "mismatch".equals(which) ? "Cr-Dr Mismatch" : "blankgl".equals(which) ? "Blank GL Code" : "Sap Integration Detail List";
+        Matcher m = Pattern.compile(Pattern.quote(title) + "\\s*([\\d,]+) record\\(s\\)").matcher(mainText());
+        return m.find() ? Integer.parseInt(m.group(1).replace(",", "")) : -1;
     }
 
-    /** Total records the server reported for the Detail List (paging). */
-    public int totalRecords() {
-        Object r = page.evaluate("() => { const s=window.__sapScope(); return s && s.gridOptions ? (s.gridOptions.totalItems||0) : 0; }");
-        return r instanceof Number ? ((Number) r).intValue() : 0;
+    public int totalRecords() { return gridRows("detail"); }
+
+    /** The totals shown above the list, e.g. "4 line(s) Total Cr 53.00 Total Dr 53.00 Cr-Dr balanced". */
+    public String totals() {
+        Matcher m = Pattern.compile("[\\d,]+ line\\(s\\).*?(Cr-Dr \\w+)").matcher(mainText());
+        return m.find() ? m.group() : "";
     }
 
-    /** First Detail List row as "DocGroupNo | Document Header | Ref Doc | Cr/Dr | amount" (empty when there is none). */
     public String firstDetailRow() {
-        Object r = page.evaluate("() => { const s=window.__sapScope(); const d=s && s.gridOptions && s.gridOptions.data ? s.gridOptions.data[0] : null; if(!d) return '';"
-                + " return [d.Document_Grouping_Number, d.Document_Header, d.Reference_Document_Number, d.Cr_Dr, d.Amount_in_local_currency].join(' | '); }");
-        return r == null ? "" : r.toString();
+        Locator row = main().locator(".ag-center-cols-container [role='row']").first();
+        return row.count() == 0 ? "" : row.innerText().replaceAll("\\s*\\n\\s*", " | ");
     }
 
-    /** Column headers drawn on the Detail List grid. */
+    /** Column headings of the Detail List. The grid draws only those in view, so it is scrolled across. */
     @SuppressWarnings("unchecked")
-    public java.util.List<String> detailColumns() {
-        Object r = page.evaluate("() => { const s=window.__sapScope(); return s && s.gridOptions && s.gridOptions.columnDefs ? s.gridOptions.columnDefs.filter(c=>c.visible!==false).map(c=>String(c.displayName||c.field)) : []; }");
-        return r instanceof java.util.List ? (java.util.List<String>) r : new java.util.ArrayList<>();
+    public List<String> detailColumns() {
+        Object r = page.evaluate("async () => { const grid = document.querySelector('main .ag-root'); if (!grid) return [];"
+                + " const view = grid.querySelector('.ag-center-cols-viewport'); const seen = new Set();"
+                + " const read = () => grid.querySelectorAll('.ag-header-cell-text').forEach(h => { const t = h.textContent.trim(); if (t) seen.add(t); });"
+                + " for (let x = 0, i = 0; i < 60; i++, x += 300) { view.scrollLeft = x; await new Promise(f => setTimeout(f, 120)); read();"
+                + "   if (x > view.scrollWidth) break; } view.scrollLeft = 0; return [...seen]; }");
+        return r instanceof List ? (List<String>) r : new ArrayList<>();
     }
 
-    /** Open a tab by its label ("Sap Integration Detail List" / "Error Log") with a real click. */
     public void openTab(String label) {
-        page.locator(".nav-tabs a").filter(new Locator.FilterOptions().setHasText(label)).first().click(new Locator.ClickOptions().setTimeout(8000));
-        waitForAngular(1200);
+        main().getByRole(AriaRole.TAB, new Locator.GetByRoleOptions()
+                .setName(Pattern.compile("^" + Pattern.quote(label)))).first().click();
+        page.waitForTimeout(1200);
     }
 
-    /** True when a panel heading with this text is on view (e.g. "Cr-Dr Mismatch"). */
-    public boolean headingShown(String text) {
-        return Boolean.TRUE.equals(page.evaluate("(t) => [...document.querySelectorAll('.panel-heading')].some(h=>h.offsetParent!==null && h.textContent.trim()===t)", text));
-    }
+    public boolean headingShown(String text) { return mainText().contains(text); }
 
     // ---- save / clear -----------------------------------------------------
 
-    /** Click Save (real click). Returns what happened: the alert(s) shown and/or the console error(s) raised. */
-    public String clickSave() {
-        return clickFooter("fnSaveData");
-    }
+    /** Click Save. Returns the message(s) shown, plus anything that went wrong. Call only with an empty grid. */
+    public String clickSave() { return clickFooter("Save"); }
 
-    /** Click Clear (real click). Returns any alert / console error (normally none). */
-    public String clickClear() {
-        return clickFooter("resetForm");
-    }
+    public String clickClear() { return clickFooter("Clear"); }
 
-    private String clickFooter(String fn) {
-        page.evaluate("() => { window.__alerts=[]; }");
+    private String clickFooter(String name) {
         int before = consoleErrors.size();
-        page.locator("button[ng-click^='" + fn + "']").first().click(new Locator.ClickOptions().setTimeout(8000));
-        waitForAngular(2500);
-        java.util.List<String> out = new java.util.ArrayList<>();
-        Object a = page.evaluate("() => (window.__alerts||[]).filter(m=>!/^(error|success|warning|info)$/i.test(String(m).trim()))");
-        if (a instanceof java.util.List) for (Object o : (java.util.List<?>) a) out.add("message: " + o);
-        for (String e : consoleErrors.subList(before, consoleErrors.size())) {
-            if (!e.contains("Unexpected token")) out.add("console error: " + e.split("\n")[0]);
-        }
+        int writes = writeCalls.size();
+        button(name).click();
+        page.waitForTimeout(1500);
+        List<String> out = new ArrayList<>();
+        Locator said = page.getByText("No records to save.", new Page.GetByTextOptions().setExact(true));
+        if (said.count() > 0 && said.first().isVisible()) out.add("message: No records to save.");
+        else for (String t : page.locator(".p-toast-message:visible, [role='alert']:visible").allInnerTexts())
+            if (!t.trim().isEmpty()) out.add("message: " + t.trim().replaceAll("\\s+", " "));
+        for (String e : consoleErrors.subList(before, consoleErrors.size())) out.add("console error: " + e.split("\n")[0]);
+        for (String w : writeCalls.subList(writes, writeCalls.size())) out.add("save request stopped by the test: " + w);
         return String.join(" | ", out);
     }
+
+    private static String firstLine(Exception e) { return String.valueOf(e.getMessage()).split("\n")[0]; }
 }

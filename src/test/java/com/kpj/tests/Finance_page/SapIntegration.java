@@ -9,13 +9,13 @@ import java.time.format.DateTimeFormatter;
 // The page object is also named SapIntegration — referenced by its fully-qualified name.
 
 /**
- * Finance &gt; <b>Sap Integration</b> ({@code #/sapintegration}) — the day's SAP journal lines and their error lists.
+ * Finance &gt; <b>Sap Integration</b> ({@code /billing/sap-integration}) — the day's SAP journal lines and their error lists.
  * <ol>
  *   <li><b>Filters</b> — From/To Date default to today, To Date is locked and follows From Date.</li>
  *   <li><b>Save</b> — clicked on an EMPTY grid only (before any search), so a working Save could not post real data.</li>
- *   <li><b>Search</b> — today's Detail List loads with the SAP columns; the Store filter is sent to the server.</li>
- *   <li><b>Error Log</b> — the Cr-Dr Mismatch and Blank GL Code/Posting Key grids load.</li>
- *   <li><b>Clear</b> — resets the dates and empties the grids.</li>
+ *   <li><b>Search</b> — today's Detail List loads with the SAP columns. (The redesigned screen has no Store filter.)</li>
+ *   <li><b>Error Log</b> — the Cr-Dr Mismatch and Blank GL Code grids load.</li>
+ *   <li><b>Clear</b> — puts the dates back to today and empties the grids.</li>
  * </ol>
  * Creates no data.
  */
@@ -55,7 +55,7 @@ public class SapIntegration extends DevHisBase {
         sectionErrorLog(sap);
         sectionClear(sap, today);
 
-        addSummary("Application URL", BASE + "/#/sapintegration");
+        addSummary("Application URL", BASE + "/billing/sap-integration");
         addSummary("Search date", today);
     }
 
@@ -81,7 +81,7 @@ public class SapIntegration extends DevHisBase {
     private void sectionSave(com.kpj.pages.Finance_page.SapIntegration sap) {
         int rows = sap.gridRows("detail");
         String said = sap.clickSave();
-        boolean broken = said.contains("console error");
+        boolean broken = said.contains("console error") || said.contains("save request stopped");
         step(page, "Save · Save with an empty grid", "Click Save before any search (grid has " + Math.max(rows, 0) + " rows - nothing real can be posted)",
                 "Save answers with a message (saved / nothing to save) and raises no error",
                 said.isEmpty() ? "No message and no error" : said,
@@ -95,8 +95,8 @@ public class SapIntegration extends DevHisBase {
         int total = sap.totalRecords();
         step(page, "Search · Search today", "From Date " + today + "; click Search",
                 "The Sap Integration Detail List loads that day's SAP lines",
-                body == null ? "Search did NOT answer" : rows + " row(s) on this page, " + total + " in total" + (rows > 0 ? " - first: " + sap.firstDetailRow() : " (no SAP lines today)"),
-                body != null ? "PASS" : "FAIL");
+                body == null ? "Search did NOT answer" : total + " record(s)" + (rows > 0 ? " (" + sap.totals() + ") - first: " + sap.firstDetailRow() : " (no SAP lines today)"),
+                body != null && rows >= 0 ? "PASS" : "FAIL");
 
         java.util.List<String> cols = sap.detailColumns();
         boolean colsOk = cols.size() >= 20;
@@ -104,29 +104,23 @@ public class SapIntegration extends DevHisBase {
                 cols.size() + " columns" + (cols.isEmpty() ? "" : ": " + String.join(", ", cols.subList(0, Math.min(8, cols.size()))) + " …"),
                 colsOk ? "PASS" : "FAIL");
 
-        String store = sap.chooseFirstStore();
-        if (store.isEmpty()) {
-            step(page, "Search · Store filter", "Choose a Store and Search", "The Store is sent with the search", "Store list is empty - nothing to check", "PASS");
-        } else {
-            String sent = sap.search();
-            boolean storeSent = sent != null && sent.toLowerCase().matches(".*\"store(id)?\"\\s*:.*");
-            step(page, "Search · Store filter", "Choose Store '" + store + "' and click Search",
-                    "The chosen Store is sent with the search (it narrows the list)",
-                    sent == null ? "Search did NOT answer" : (storeSent ? "Store is sent: " + sent : "Store is NOT sent - the search sends only " + sent),
-                    storeSent ? "PASS" : "FAIL");
-        }
+        boolean store = sap.hasStoreFilter();
+        step(page, "Search · Store filter", "Look for a Store filter", "The Store filter narrows the list",
+                store ? "Needs review: a Store filter is shown and this script does not cover it yet."
+                      : "Not checked: the redesigned screen has no Store filter. Please confirm it was removed on purpose.",
+                "SKIPPED");
     }
 
     // ===== Section: Error Log ===========================================
     private void sectionErrorLog(com.kpj.pages.Finance_page.SapIntegration sap) {
         sap.openTab("Error Log");
         boolean h1 = sap.headingShown("Cr-Dr Mismatch");
-        boolean h2 = sap.headingShown("Blank GL Code/Posting Key");
+        boolean h2 = sap.headingShown("Blank GL Code");
         int mismatch = sap.gridRows("mismatch");
         int blank = sap.gridRows("blankgl");
         step(page, "Error Log · Error grids", "Click the Error Log tab",
-                "The Cr-Dr Mismatch and Blank GL Code/Posting Key grids are shown with the day's errors",
-                "Cr-Dr Mismatch shown=" + h1 + " (" + mismatch + " row(s)) | Blank GL Code/Posting Key shown=" + h2 + " (" + blank + " row(s))",
+                "The Cr-Dr Mismatch and Blank GL Code grids are shown with the day's errors",
+                "Cr-Dr Mismatch shown=" + h1 + " (" + mismatch + " row(s)) | Blank GL Code shown=" + h2 + " (" + blank + " row(s))",
                 h1 && h2 && mismatch >= 0 && blank >= 0 ? "PASS" : "FAIL");
         sap.openTab("Sap Integration Detail List");
     }
@@ -140,10 +134,10 @@ public class SapIntegration extends DevHisBase {
         String said = sap.clickClear();
         String[] f = sap.filters();
         int after = sap.gridRows("detail");
-        boolean cleared = today.equals(f[1]) && after <= 0;
+        boolean cleared = today.equals(f[1]) && today.equals(f[2]) && after == 0;
         step(page, "Clear · Clear the screen", "Search " + yesterday + " (" + before + " row(s)), then click Clear",
                 "From/To Date go back to today and the grids are emptied",
-                "After Clear: From " + f[1] + " | To " + f[2] + " | Detail List " + after + " row(s)" + (said.isEmpty() ? "" : " | " + said),
+                "After Clear: From " + (f[1].isEmpty() ? "(blank)" : f[1]) + " | To " + f[2] + " | Detail List " + after + " row(s)" + (said.isEmpty() ? "" : " | " + said),
                 cleared ? "PASS" : "FAIL");
     }
 }
