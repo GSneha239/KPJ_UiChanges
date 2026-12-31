@@ -113,11 +113,13 @@ public class ReportConsolePage {
         Locator d = openFilter(name);
         Locator dates = d.locator("input[placeholder='dd/mm/yyyy']");
         if (dates.count() > 0) {
+            if (System.getProperty("ip.debug") != null) { page.waitForTimeout(2500); System.out.println("POPUP " + name + ": " + dates.count() + " date box(es): " + d.innerText().replaceAll("\\s+", " ")); }
             for (int i = 0; i < dates.count(); i++) {
                 dates.nth(i).click();
                 dates.nth(i).press("Control+a");
                 dates.nth(i).pressSequentially(dates.count() > 1 && i == 0 ? from : to);
                 dates.nth(i).press("Tab");
+                if (System.getProperty("ip.debug") != null) System.out.println("TYPED " + i + " -> " + dates.nth(0).inputValue() + " / " + dates.last().inputValue());
                 page.waitForTimeout(500);
             }
         } else if (d.locator("button:text-is('Patient Search')").count() > 0) {       // a patient: prefer is the MRN
