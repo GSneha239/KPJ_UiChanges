@@ -26,7 +26,7 @@ import static com.kpj.pages.Billing_page.DiscountManager.DiscountManagerCR.*;
  * 01/06/2026 - 30/06/2026), {@code dm.expectedRegType} (expected default Reg. Type, default OPD), {@code dm.viewport} (1366x768),
  * {@code dm.timeoutMs} (60000), {@code dm.maxLoadMs} (15000). MRNs and patient details are masked in the report and blurred on screen.</p>
  *
- * <p>Report {@code test-output/reports/Billing_DiscountManager_CR.html}. Run: {@code run-billing-discountmanager-cr.bat}, or
+ * <p>Report {@code test-output/reports/Billing_Concession manager CR.html}. Run: {@code run-billing-discountmanager-cr.bat}, or
  * {@code mvn test "-Dtest=com.kpj.tests.Billing_page.DiscountManager.DiscountManagerCR" -Ddevhis.postrun=off}.</p>
  */
 public class DiscountManagerCR extends InventoryReadOnlyCases {
@@ -68,7 +68,7 @@ public class DiscountManagerCR extends InventoryReadOnlyCases {
     private final long maxLoadMs = Long.getLong("dm.maxLoadMs", 15000L);
 
     public DiscountManagerCR() {
-        super("Billing_DiscountManager_CR", "Billing - Discount Manager/CR", "Billing > Discount Manager/CR (#/ConcessionManagerList)", "DiscountManagerCR");
+        super("Billing_Concession manager CR", "Billing - Concession manager CR", "Billing > Discount Manager/CR (#/ConcessionManagerList)", "DiscountManagerCR");
         useTemplateReport("Billing > Discount Manager/CR - read-only checks (no discount is created, changed or approved)");
         addKnownDefect("Reg. Type opens on IPD",
                 "The screen opens with Reg. Type IPD checked, so the first search shows only inpatient discounts (expected default: " + expectedReg + ").",

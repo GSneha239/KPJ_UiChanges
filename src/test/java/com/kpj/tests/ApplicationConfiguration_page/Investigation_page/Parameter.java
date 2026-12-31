@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Parameter extends MasterSaveFlow {
 
-    public Parameter() { super("ApplicationConfig_Investigation_Parameter"); }
+    public Parameter() { super("ApplicationConfig_Investigation_Parameter Master"); }
 
     public static void main(String[] args) {
         Parameter t = new Parameter();
@@ -20,7 +20,7 @@ public class Parameter extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Investigation - Parameter", "Application Configuration > Investigation > Parameter",
+        meta("Application Configuration - Investigation - Parameter Master", "Application Configuration > Investigation > Parameter Master",
                 "Enter the Parameter Details and an Age Wise Range, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Investigation_page.Parameter screen =

@@ -24,7 +24,7 @@ import java.util.List;
  */
 public class DiscountReason extends DevHisBase {
 
-    public DiscountReason() { super("ApplicationConfig_Billing_DiscountReason"); }
+    public DiscountReason() { super("ApplicationConfig_Billing_Concession Reason"); }
 
     public static void main(String[] args) {
         DiscountReason t = new DiscountReason();
@@ -36,7 +36,7 @@ public class DiscountReason extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Discount Reason", "Application Configuration > Billing > Discount Reason",
+        meta("Application Configuration - Billing - Concession Reason", "Application Configuration > Billing > Concession Reason",
                 "Renamed \"Concession Reason\" in the redesigned UI. Read the existing reasons; select Form Name, enter a new, "
                         + "unique Code + Description; Submit; verify the success toast. SAVES A REAL CONCESSION REASON.");
 

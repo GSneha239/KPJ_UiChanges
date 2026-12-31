@@ -28,7 +28,7 @@ public class StockTake extends DevHisBase {
     static final String CATEGORY = System.getProperty("stocktake.category", "");
     static final String QTY = System.getProperty("stocktake.qty", "1");
 
-    public StockTake() { super("Inventory_StockTaking_StockTake"); }
+    public StockTake() { super("Inventory_StockTaking_Physical Stock List"); }
 
     public static void main(String[] args) {
         StockTake t = new StockTake();
@@ -40,7 +40,7 @@ public class StockTake extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - Stock Taking Activity - Stock Take", "Inventory > Stock Taking Activity > Stock Take",
+        meta("Inventory - Stock Taking Activity - Physical Stock List", "Inventory > Stock Taking Activity > Stock Take",
                 "New; store " + STORE + "; Stock Take Category (Pharmacy,Oral Solids/None or Pharmacy,Oral Solids/Oncology Preparations); Get Items; Physical Quantity " + QTY
                         + " for one row with an Available Quantity; Save; verify the success toast. SAVES A REAL STOCK TAKE.");
 

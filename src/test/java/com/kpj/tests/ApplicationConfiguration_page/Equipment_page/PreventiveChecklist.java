@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class PreventiveChecklist extends MasterSaveFlow {
 
-    public PreventiveChecklist() { super("ApplicationConfiguration_Equipment_PreventiveChecklist"); }
+    public PreventiveChecklist() { super("ApplicationConfiguration_Equipment_Preventative Checklist"); }
 
     public static void main(String[] args) {
         PreventiveChecklist t = new PreventiveChecklist();
@@ -20,7 +20,7 @@ public class PreventiveChecklist extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Equipment - Preventative CheckList", "Application Configuration > Equipment > Preventative CheckList",
+        meta("Application Configuration - Equipment - Preventative Checklist", "Application Configuration > Equipment > Preventative Checklist",
                 "Enter Code and Description, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Equipment_page.PreventiveChecklist screen =

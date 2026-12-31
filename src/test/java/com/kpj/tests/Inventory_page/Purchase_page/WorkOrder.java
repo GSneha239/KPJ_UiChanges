@@ -9,7 +9,8 @@ import java.util.List;
 
 /**
  * Inventory &gt; Purchase &gt; Work Order: New with Store, Supplier, terms, one line (quantity + Enter, price), Save;
- * then find the order, open its line, Print, attach a file and cancel that same order. Creates a REAL work order.
+ * then find the order in a list of 1 year, open its line, Print, attach a file, cancel that same order and check its items
+ * again. Creates a REAL work order; no other order is ever cancelled.
  */
 public class WorkOrder extends DevHisBase {
 
@@ -27,6 +28,12 @@ public class WorkOrder extends DevHisBase {
         step(page, name, action, expected, actual, ok ? "PASS" : "FAIL");
     }
 
+    /** Compares numbers as numbers, so 2 and 2.00 are the same. */
+    private static boolean same(String shown, String entered) {
+        try { return new java.math.BigDecimal(shown.replace(",", "")).compareTo(new java.math.BigDecimal(entered)) == 0; }
+        catch (NumberFormatException e) { return shown.equalsIgnoreCase(entered); }
+    }
+
     @Override
     protected void body() {
         meta("Inventory - Purchase - Work Order", "Inventory > Purchase > Work Order",
@@ -39,6 +46,7 @@ public class WorkOrder extends DevHisBase {
         String quantity = "2";
         String price = "5";
         LocalDate today = LocalDate.now();
+        LocalDate yearAgo = today.minusYears(1);    // every list is searched with a date range of 1 year
         LocalDate tomorrow = today.plusDays(1);     // the server clock can already be on the next day
 
         new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
@@ -50,7 +58,7 @@ public class WorkOrder extends DevHisBase {
         check("Open Work Order", "Click Inventory -> Purchase -> Work Order", "The list opens", open, page.url());
         if (!open) { addSummary("Result", "FAILED - Work Order not reached"); return; }
 
-        w.search(today, tomorrow, storeName);
+        w.search(yearAgo, tomorrow, storeName);
         List<String> before = new ArrayList<>(w.numbers());
 
         boolean form = w.clickNew();
@@ -105,12 +113,12 @@ public class WorkOrder extends DevHisBase {
         }
 
         w.navigateViaMenu();
-        w.search(today, tomorrow, storeName);
+        w.search(yearAgo, tomorrow, storeName);
         List<String> after = new ArrayList<>(w.numbers());
         after.removeAll(before);
         String number = after.isEmpty() ? "" : after.get(0);
-        check("Verify the new work order is listed", "Search today's orders", "A new WO number is listed", !number.isEmpty(),
-                number.isEmpty() ? "No new work order in the list" : w.rowText(number));
+        check("Verify the new work order is listed", "Enter From date and To date (1 year) and click Search", "Records are listed in Work orders, with the new WO number", !number.isEmpty(),
+                number.isEmpty() ? "No new work order in the list" : w.numbers().size() + " record(s) listed. New order: " + w.rowText(number));
         if (number.isEmpty()) { addSummary("Result", "FAILED - the saved order is not listed"); return; }
 
         String listed = w.supplierOf(number);
@@ -131,16 +139,38 @@ public class WorkOrder extends DevHisBase {
         check("Attachment", "Attachment -> attach a picture -> Add -> Save", "The document is saved",
                 com.kpj.pages.Inventory_page.Purchase_page.WorkOrder.isSuccess(attached), attached.isEmpty() ? "No message" : attached);
 
-        String cancelled = w.cancel(number);
-        check("Cancel WO", "Tick Cancel on the new order and click OK", "The order is cancelled",
-                com.kpj.pages.Inventory_page.Purchase_page.WorkOrder.isSuccess(cancelled), cancelled.isEmpty() ? "No message" : cancelled);
+        String question = w.selectCancel(number);
+        check("Select Cancel WO", "Select Cancel WO on the new order", "A window asks to confirm", !question.isEmpty(),
+                question.isEmpty() ? "No window opened" : "The window shows: " + question);
+        if (!question.isEmpty()) {
+            String cancelled = w.confirmCancel();
+            check("Cancel WO - verify success toast message", "Click OK in the window; read the message shown", "A success message appears",
+                    com.kpj.pages.Inventory_page.Purchase_page.WorkOrder.isSuccess(cancelled), cancelled.isEmpty() ? "No message appeared" : "Message shown: \"" + cancelled + "\"");
+
+            w.search(yearAgo, tomorrow, storeName);
+            boolean marked = w.inList(number) && w.isCancelled(number);
+            check("Verify the order is cancelled", "Search 1 year again and look at the order in Work orders", "The order is shown as Cancelled", marked,
+                    !w.inList(number) ? number + " is not listed any more" : w.rowText(number) + (marked ? "" : " - it is not shown as Cancelled"));
+
+            if (w.inList(number)) {
+                w.selectRow(number);
+                List<String> shown = new ArrayList<>(), wrong = new ArrayList<>();
+                for (String[] f : new String[][]{{"Item code", code}, {"Item name", item}, {"UOM", "BOX"}, {"WO quantity", quantity}, {"Cost price", price}, {"Net amount", "10"}}) {
+                    String value = w.itemValue(f[0]);
+                    shown.add(f[0] + " " + value);
+                    if (!same(value, f[1])) wrong.add(f[0] + " shows \"" + value + "\" instead of \"" + f[1] + "\"");
+                }
+                check("Verify the items of the cancelled order", "Click the cancelled order in Work orders and look at Work order items",
+                        "The items that were entered are shown", wrong.isEmpty(), wrong.isEmpty() ? "Shown: " + String.join(", ", shown) : String.join("; ", wrong));
+            }
+        }
 
         String other = w.filterSupplier("SANCY BERHAD");
-        w.search(today, tomorrow, storeName);
+        w.search(yearAgo, tomorrow, storeName);
         check("[Filter] Other supplier", "Choose another supplier and Search", number + " is left out",
                 !other.isEmpty() && !w.inList(number), other + ": " + (w.inList(number) ? "still listed" : "left out"));
         String own = w.filterSupplier(supplierName);
-        w.search(today, tomorrow, storeName);
+        w.search(yearAgo, tomorrow, storeName);
         check("[Filter] Supplier", "Choose the order's supplier and Search", number + " is listed",
                 !own.isEmpty() && w.inList(number), own + ": " + (w.inList(number) ? "listed" : "not listed"));
 

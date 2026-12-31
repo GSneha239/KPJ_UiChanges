@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Modality extends MasterSaveFlow {
 
-    public Modality() { super("ApplicationConfig_Investigation_Modality"); }
+    public Modality() { super("ApplicationConfig_Investigation_Modality Master"); }
 
     public static void main(String[] args) {
         Modality t = new Modality();
@@ -20,7 +20,7 @@ public class Modality extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Investigation - Modality", "Application Configuration > Investigation > Modality",
+        meta("Application Configuration - Investigation - Modality Master", "Application Configuration > Investigation > Modality Master",
                 "Enter Code, Description, Ae Title, Department, Equipment, Time Slot and No. of Patient, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Investigation_page.Modality screen =

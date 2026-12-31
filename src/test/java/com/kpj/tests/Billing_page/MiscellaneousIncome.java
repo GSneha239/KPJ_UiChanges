@@ -1,36 +1,24 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.google.gson.JsonObject;
+import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.tests.BillingFlow;
 
-import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
-import java.util.Random;
 
-// The page object is also named MiscellaneousIncome - referenced by its fully-qualified name.
+import static com.kpj.pages.Billing_page.BillingScreen.of;
 
 /**
- * Billing &gt; Miscellaneous &gt; <b>Miscellaneous Income</b>. The steps are the ones a person performed in the built-in browser and that were recorded:
- *
- * <ol>
- *   <li>Sidebar: Billing &gt; Miscellaneous &gt; Miscellaneous Income; list filter From Date (two months back, day 6) + Search.</li>
- *   <li>Entry form: Name, Account Head, Department, <b>Cash Counter</b> (any available - picked at random), Amount, Remark.</li>
- *   <li><b>Save</b> (once); verify the toast "Data Saved Successfully." and the new row in the list.</li>
- * </ol>
- *
- * <p>The Name and Remark are generated text (different on every run), not the recorded ones. Pin the cash counter with {@code -Dmi.counter=}, the department with {@code -Dmi.dept=}, the amount with {@code -Dmi.amount=}.</p>
- *
- * <p>&#9888; SAVES A REAL MISCELLANEOUS INCOME record on every run (the list has a Delete button; this test never uses it).</p>
+ * Billing &gt; Miscellaneous &gt; Miscellaneous Income of the redesigned nHIS UI: search and filters, the messages, Save, Print, Clear and Delete.
+ * SAVES one income of 1.00 on every run and deletes that same record again; no other record is changed.
  */
-public class MiscellaneousIncome extends DevHisBase {
+public class MiscellaneousIncome extends BillingFlow {
 
-    private static final String DEPT = System.getProperty("mi.dept", "3RD FLOOR STORE").trim();
-    private static final String AMOUNT = System.getProperty("mi.amount", "200").trim();
-    private static final String COUNTER = System.getProperty("mi.counter", "").trim();
+    private com.kpj.pages.Billing_page.MiscellaneousIncome mi;
+    private String name = "", bill = "", head = "", department = "";
+    private int before;
 
-    public MiscellaneousIncome() { super("Billing_MiscellaneousIncome"); }
+    public MiscellaneousIncome() { super("Billing_Miscellaneous income"); }
 
     public static void main(String[] args) {
         MiscellaneousIncome t = new MiscellaneousIncome();
@@ -40,105 +28,100 @@ public class MiscellaneousIncome extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    private static double num(String s) {
-        try { return Double.parseDouble(s.replace(",", "").trim()); } catch (Exception e) { return Double.NaN; }
-    }
-
     @Override
     protected void body() {
-        meta("Billing - Miscellaneous Income", "Billing > Miscellaneous > Miscellaneous Income",
-                "&#9888; Saves a REAL miscellaneous income: filter + Search; Name, Account Head, Department, Cash Counter (any), Amount, Remark; Save; verify the toast and the new list row.");
-
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
-
-        com.kpj.pages.Billing_page.MiscellaneousIncome mi = new com.kpj.pages.Billing_page.MiscellaneousIncome(page);
-
-        boolean on = mi.navigateViaMenu();
-        step(page, "Open Miscellaneous Income", "Click Billing -> Miscellaneous -> Miscellaneous Income", "The Miscellaneous Income screen is shown",
-                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED - Miscellaneous Income not reached"); return; }
-
-        mi.problems.clear();
-        String from = mi.pickFromDate(2, 6);
-        step(page, "Set the From Date", "Open the From Date picker; previous month twice; click day 6", "From Date is the 6th, two months back",
-                from.startsWith("06/") && mi.problems.isEmpty() ? "From " + from + ", To " + mi.toDate() : "Problem - From=" + from + " " + mi.problems, from.startsWith("06/") ? "PASS" : "FAIL");
-
-        mi.problems.clear();
-        List<String[]> before = mi.clickSearch();
-        step(page, "Search the list", "Click Search (fngetMisincomeGrid();)", "The list of Miscellaneous Income is shown",
-                mi.problems.isEmpty() ? before.size() + " record(s) listed" + (before.isEmpty() ? "" : ", last: " + before.get(before.size() - 1)[0] + " " + before.get(before.size() - 1)[1] + " " + before.get(before.size() - 1)[2]) : "Problem - " + mi.problems,
-                mi.problems.isEmpty() ? "PASS" : "FAIL");
-
-        String stamp = new SimpleDateFormat("HHmmss").format(new Date());
-        String name = "MiscIncome_" + stamp;
-        String remark = "Misc income automated test " + stamp;
-
-        mi.problems.clear();
-        String billBefore = mi.billNo();
-        String typedName = mi.fillBox("MiscellaneousIncome.name", name);
-        step(page, "Enter the Name", "Type \"" + name + "\" in Name (generated; the recording typed another)", "Name = " + name,
-                typedName.equals(name) ? "Name = " + typedName + " (Bill No. box shows \"" + billBefore + "\")" : "Problem - Name=" + typedName + " " + mi.problems, typedName.equals(name) ? "PASS" : "FAIL");
-
-        mi.problems.clear();
-        List<String> heads = mi.accountHeadNames();
-        String head = heads.isEmpty() ? "Biling head" : (heads.contains("Biling head") ? "Biling head" : heads.get(0));
-        String hm = mi.pickAccountHead(head);
-        step(page, "Select the Account Head", "Choose \"" + head + "\" in Account Head (offered: " + heads + ")", "Account Head = " + head,
-                hm.isEmpty() ? "Account Head = " + head : "Problem - " + hm, hm.isEmpty() ? "PASS" : "FAIL");
-
-        mi.problems.clear();
-        String dm = mi.pickDepartment(DEPT);
-        step(page, "Select the Department", "Choose \"" + DEPT + "\" in Department", "Department = " + DEPT,
-                dm.isEmpty() ? "Department = " + DEPT : "Problem - " + dm, dm.isEmpty() ? "PASS" : "FAIL");
-
-        // the Cash Counter can be anything available -> pick one at random
-        mi.problems.clear();
-        List<String> counters = mi.cashCounterNames();
-        String counter = !COUNTER.isEmpty() ? COUNTER : counters.isEmpty() ? "ADMISSION 1" : counters.get(new Random().nextInt(counters.size()));
-        String cm = mi.pickCashCounter(counter);
-        step(page, "Select the Cash Counter", "Choose \"" + counter + "\" in Cash Counter (any available; " + counters.size() + " offered)", "Cash Counter = " + counter,
-                cm.isEmpty() ? "Cash Counter = " + counter + " (picked at random of " + counters.size() + ")" : "Problem - " + cm, cm.isEmpty() ? "PASS" : "FAIL");
-
-        mi.problems.clear();
-        String typedAmt = mi.fillBox("MiscellaneousIncome.amount", AMOUNT);
-        step(page, "Enter the Amount", "Type \"" + AMOUNT + "\" in Amount", "Amount = " + AMOUNT,
-                typedAmt.equals(AMOUNT) ? "Amount = " + typedAmt : "Problem - Amount=" + typedAmt + " " + mi.problems, typedAmt.equals(AMOUNT) ? "PASS" : "FAIL");
-
-        mi.problems.clear();
-        String typedRem = mi.fillBox("MiscellaneousIncome.remark", remark);
-        step(page, "Enter the Remark", "Type \"" + remark + "\" in Remark (generated; the recording typed another)", "Remark = " + remark,
-                typedRem.equals(remark) ? "Remark = " + typedRem : "Problem - Remark=" + typedRem + " " + mi.problems, typedRem.equals(remark) ? "PASS" : "FAIL");
-
-        mi.problems.clear();
-        String toast = mi.clickSave();
-        boolean saved = toast.toLowerCase().contains("saved successfully");
-        String billAfter = mi.billNo();
-        step(page, "Click Save", "Click Save (saveadd();) once", "'Data Saved Successfully.' toast",
-                toast.isEmpty() ? "No toast appeared" + (mi.problems.isEmpty() ? "" : " - " + mi.problems) : toast + " (Bill No. box now shows \"" + billAfter + "\")", saved ? "PASS" : "FAIL");
-        addSummary("Record", name + " / " + head + " / " + DEPT + " / " + counter + " / " + AMOUNT + " / " + remark);
-        addSummary("Save toast", toast.isEmpty() ? "(none)" : toast);
-        addSummary("Bill No.", billAfter);
-        if (!saved) { addSummary("Result", "FAILED - not saved"); return; }
-
-        // search again (same range) and look for the new row
-        page.waitForTimeout(1500);
-        List<String[]> after = mi.clickSearch();
-        List<String[]> mine = new ArrayList<>();
-        for (String[] r : after) { if (r[1].equals(name)) mine.add(r); }
-        boolean listed = mine.size() == 1 && num(mine.get(0)[2]) == num(AMOUNT);
-        step(page, "Verify the new record in the list", "Search again (same dates); look for Name \"" + name + "\"", "Exactly one new row with the Name and Amount " + AMOUNT,
-                mine.isEmpty() ? "No row named " + name + " (the list held " + before.size() + ", now " + after.size() + ")"
-                        : mine.size() > 1 ? mine.size() + " rows named " + name + ": " + describe(mine) + " (the list held " + before.size() + ", now " + after.size() + ")"
-                        : "Listed: " + mine.get(0)[0] + ", " + mine.get(0)[1] + ", " + mine.get(0)[2] + " (the list held " + before.size() + ", now " + after.size() + ")",
-                listed && after.size() == before.size() + 1 ? "PASS" : "FAIL");
-        addSummary("List", before.size() + " -> " + after.size());
-        addSummary("Result", listed ? "Saved and listed as " + mine.get(0)[0] : mine.isEmpty() ? "Saved but not found in the list" : "Saved - see the list check");
+        meta("Billing - Miscellaneous income", "Billing > Miscellaneous > Miscellaneous Income", "Search the income, check the messages, save an income, check that it is stored, filter, print, and delete the same income again.");
+        mi = new com.kpj.pages.Billing_page.MiscellaneousIncome(page);
+        if (!start(mi)) return;
+        mi.guardSaves("misc-income", "grid|setup|print");
+        name = "Test income " + mi.stamp;
+        action("search", () -> {
+            List<JsonObject> list = year();
+            before = list.size();
+            result("Search", "Enter a date range of 1 year and click Search", "The income of the year is listed", mi.ok() && mi.number("Income (\\d+)") == before && (before > 0 || mi.lastToast.toLowerCase().contains("no record")), before + " record(s). First: " + first(mi.rows()), "The number of records on the screen is different, or the list is empty without a message.");
+        });
+        action("messages", () -> {
+            refused("Save", "Save an empty form", "Click Save with nothing entered", "A message asks for the missing details", "The empty income is sent to be saved.");
+            mi.enter("mi-name", name, "Name");
+            refused("Save", "Save without account head, department and amount", "Enter only the name and click Save", "A message asks for the missing details", "The income is sent to be saved with amount 0 and without an account head and a department.");
+            mi.enter("mi-amt", "-5", "Amount");
+            fillLists();
+            refused("Save", "Save a negative amount", "Enter the amount -5 with all other details and click Save", "A message says that the amount is not valid", "An income of -5.00 is sent to be saved.");
+        });
+        action("clear", () -> {
+            mi.tap("Clear");
+            page.waitForTimeout(900);
+            result("Clear", "Click Clear", "The form is empty", mi.value("mi-name").isEmpty() && mi.value("mi-amt").matches("|0|0\\.00") && mi.value("mi-rem").isEmpty(), "Name, Amount and Remark are empty", "Name shows \"" + mi.value("mi-name") + "\", Amount \"" + mi.value("mi-amt") + "\".");
+        });
+        action("save", this::save);
+        if (!bill.isEmpty()) {
+            action("filters", this::filters);
+            action("dates", this::year);
+            report("Print", "Enter a date range of 1 year and click Print", "The report is produced with the income on it", name, () -> mi.button("Print"));
+            action("delete", this::delete);
+        }
+        summary();
     }
 
-    private static String describe(List<String[]> rows) {
-        StringBuilder sb = new StringBuilder();
-        for (String[] r : rows) { if (sb.length() > 0) sb.append("; "); sb.append(r[0]).append(' ').append(r[1]).append(' ').append(r[2]); }
-        return sb.toString();
+    private List<JsonObject> year() {
+        mi.lastYear("mi-from", "mi-to");
+        return mi.income();
+    }
+
+    private void fillLists() {
+        head = mi.option("mi-ah", "", "Account head");
+        department = mi.option("mi-dep", "ACCIDENT & EMERGENCY", "Department");
+    }
+
+    private void save() {
+        mi.fresh();
+        mi.enter("mi-name", name, "Name");
+        fillLists();
+        String counter = mi.option("mi-cc", "IT DEPARTMENT 02", "Cash counter"); // Clear also empties the cash counter
+        mi.enter("mi-amt", "1", "Amount");
+        mi.enter("mi-rem", "Automation " + mi.stamp, "Remark");
+        String next = mi.value("mi-bill");
+        if (!result("Enter the income", "Enter name, account head, department, amount and remark", "All details are entered", mi.ok() && mi.value("mi-name").equals(name), next + ": " + name + ", " + head + ", " + department + ", " + counter + ", 1.00", "Not all details could be entered.")) return;
+        mi.letSave = true;
+        try { mi.tapAndWait("Save", 20000); } finally { mi.letSave = false; }
+        System.out.println("MiscellaneousIncome: sent " + mi.sent);
+        if (!saved(mi, "Save - verify success toast message", "Click Save and read the message shown")) return;
+        JsonObject stored = find(year());
+        if (stored != null) bill = of(stored, "receiptno");
+        result("Save - verify entered data is stored", "Search again with a date range of 1 year", "The income is listed with the entered name and amount", stored != null && Double.parseDouble(of(stored, "amount")) == 1, stored == null ? "" : "Stored: " + bill + " | " + name + " | " + of(stored, "amount") + " | " + of(stored, "remark"), stored == null ? "The income \"" + name + "\" is not listed." : "The amount is " + of(stored, "amount") + " instead of 1.00.");
+    }
+
+    private JsonObject find(List<JsonObject> list) { return list.stream().filter(o -> of(o, "name").equals(name)).findFirst().orElse(null); }
+
+    private void filters() {
+        List<JsonObject> all = year();
+        mi.fresh();
+        String chosen = mi.option("mi-sah", head, "Account head");
+        boolean ok = mi.ok();
+        List<JsonObject> list = mi.income();
+        String id = of(find(all), "accountheadid");
+        result("Filter by Account head", "Select the account head " + head + " and click Search", "Only the income of this account head is listed, with the new one", ok && find(list) != null && list.stream().allMatch(o -> of(o, "accountheadid").equals(id)), chosen + ": " + list.size() + " of " + all.size() + " record(s)", find(list) == null ? "The new income is not listed." : "Income of another account head is listed too.");
+        String dep = mi.option("mi-sdep", department, "Department");
+        ok = mi.ok();
+        list = mi.income();
+        result("Filter by Department", "Also select the department " + department + " and click Search", "The new income is listed", ok && find(list) != null && !mi.request.contains("\"departmentId\":0"), dep + ": " + list.size() + " record(s)", "The new income was saved for this department, but it is not listed.");
+        reopen();
+    }
+
+    private void delete() {
+        List<JsonObject> list = year();
+        if (find(list) == null) { result("Delete", "Search the new income", "The new income is listed", false, "", "The income " + bill + " is not listed any more."); return; }
+        boolean asks = mi.rowWindow("Delete " + bill, name);
+        result("Delete - question", "Click Delete on " + bill, "A question asks to confirm", asks, "Question shown: \"" + BillingScreen.cut(mi.windowText(), 150) + "\"", "No question is shown.");
+        if (!asks) return;
+        mi.closeWindowWith("(No|Cancel)");
+        result("Delete - answer Cancel", "Click Cancel and search again", "The income is still listed", find(year()) != null, bill + " is still listed", "The income is gone although Cancel was clicked.");
+        if (!mi.rowWindow("Delete " + bill, name)) { result("Delete", "Click Delete again", "The question is shown", false, "", "No question is shown."); return; }
+        mi.fresh();
+        mi.letSave = true;
+        try { mi.saveWindow("(Yes|Yes, delete|Delete|OK|Ok)"); } finally { mi.letSave = false; }
+        saved(mi, "Delete - verify success toast message", "Click Delete on " + bill + ", click Delete in the question and read the message shown");
+        List<JsonObject> after = year();
+        result("Delete - verify the income is gone", "Search again with a date range of 1 year", "Only the income of this test is gone", find(after) == null && after.size() == before, bill + " is not listed any more; " + after.size() + " record(s) as before", find(after) != null ? "The income " + bill + " is still listed." : after.size() + " record(s) are listed, but there were " + before + " before this test.");
     }
 }

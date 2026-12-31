@@ -2,7 +2,7 @@
 rem Runs ONLY the Billing - Discount Manager/CR test in com.kpj.tests.Billing_page.DiscountManager (READ-ONLY - write calls are aborted in the browser;
 rem no discount is created, changed or approved: Approve checkboxes, Add, Print and Attachment are never clicked).
 rem   Console log -> test-output\billing-discountmanager-cr-run.log
-rem   Report      -> test-output\reports\Billing_DiscountManager_CR.html
+rem   Report      -> test-output\reports\Billing_Concession manager CR.html
 rem   FAIL/BLOCKED/SKIPPED -> test-output\screenshots\DiscountManagerCR\
 rem Needs DEVHIS_USER and DEVHIS_PASS (session:  set DEVHIS_USER=yourLogin  /  set DEVHIS_PASS=yourPassword, or once with setx).
 rem DEVHIS_URL defaults to devhis (inspected there on 01/12/2026). Other data: set DM_OPTS=-Ddm.mrn=... -Ddm.emptyFrom=... -Ddm.emptyTo=...
@@ -17,7 +17,7 @@ echo START %DATE% %TIME% DEVHIS_URL=%DEVHIS_URL% > test-output\billing-discountm
 call mvn test "-Dtest=com.kpj.tests.Billing_page.DiscountManager.DiscountManagerCR" -Ddevhis.postrun=off %DM_OPTS% >> test-output\billing-discountmanager-cr-run.log 2>&1
 set "RC=%ERRORLEVEL%"
 echo EXIT=%RC% END %DATE% %TIME% >> test-output\billing-discountmanager-cr-run.log
-echo Report : %CD%\test-output\reports\Billing_DiscountManager_CR.html
+echo Report : %CD%\test-output\reports\Billing_Concession manager CR.html
 echo Log    : %CD%\test-output\billing-discountmanager-cr-run.log
 rem A non-zero exit means at least one scenario FAILED (see the report for the reason).
 exit /b %RC%

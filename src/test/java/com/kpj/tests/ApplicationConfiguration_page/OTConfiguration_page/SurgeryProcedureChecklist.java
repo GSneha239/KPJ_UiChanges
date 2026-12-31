@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class SurgeryProcedureChecklist extends MasterSaveFlow {
 
-    public SurgeryProcedureChecklist() { super("ApplicationConfiguration_OTConfiguration_SurgeryProcedureChecklist"); }
+    public SurgeryProcedureChecklist() { super("ApplicationConfiguration_OTConfiguration_Surgical Procedure Checklist"); }
 
     public static void main(String[] args) {
         SurgeryProcedureChecklist t = new SurgeryProcedureChecklist();
@@ -20,7 +20,7 @@ public class SurgeryProcedureChecklist extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - OT Configuration - Surgical Procedure CheckList", "Application Configuration > OT Configuration > Surgical Procedure CheckList",
+        meta("Application Configuration - OT Configuration - Surgical Procedure Checklist", "Application Configuration > OT Configuration > Surgical Procedure Checklist",
                 "Enter Category, Code, Description and an Answer, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.OTConfiguration_page.SurgeryProcedureChecklist screen =

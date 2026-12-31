@@ -18,7 +18,7 @@ import com.kpj.pages.SystemConfiguration_page.AlertsPage;
  */
 public class Alerts extends DevHisBase {
 
-    public Alerts() { super("SystemConfig_Alerts"); }
+    public Alerts() { super("SystemConfig_Alerts Configuration"); }
 
     public static void main(String[] args) {
         Alerts t = new Alerts();
@@ -30,7 +30,7 @@ public class Alerts extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("System Configuration - Alerts", "System Configuration > Alerts",
+        meta("System Configuration - Alerts Configuration", "System Configuration > Alerts Configuration",
                 "Configure an alert: select Location Name and Event, tick a notification channel, Add, Save; wait for the success toast.");
 
         LoginPage loginPage = new LoginPage(page);

@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class StockAdjustmentReasonMaster extends MasterSaveFlow {
 
-    public StockAdjustmentReasonMaster() { super("ApplicationConfiguration_Inventory_StockAdjustmentReasonMaster"); }
+    public StockAdjustmentReasonMaster() { super("ApplicationConfiguration_Inventory_Stock Adjustment Reason"); }
 
     public static void main(String[] args) {
         StockAdjustmentReasonMaster t = new StockAdjustmentReasonMaster();
@@ -20,7 +20,7 @@ public class StockAdjustmentReasonMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Inventory - Stock Adjustment Reason Master", "Application Configuration > Inventory > Stock Adjustment Reason Master",
+        meta("Application Configuration - Inventory - Stock Adjustment Reason", "Application Configuration > Inventory > Stock Adjustment Reason Master",
                 "Enter Code and Description, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Inventory_page.StockAdjustmentReasonMaster screen =

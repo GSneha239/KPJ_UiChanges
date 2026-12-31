@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class CampDetails extends MasterSaveFlow {
 
-    public CampDetails() { super("ApplicationConfig_Patient_CampDetails"); }
+    public CampDetails() { super("ApplicationConfig_Patient_Camp"); }
 
     public static void main(String[] args) {
         CampDetails t = new CampDetails();
@@ -20,7 +20,7 @@ public class CampDetails extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Patient - Camp Details", "Application Configuration > Patient > Camp Details",
+        meta("Application Configuration - Patient - Camp", "Application Configuration > Patient > Camp",
                 "Enter Camp Type, Code, Description, dates, Pricing Policy and a Camp Service, Save, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Patient_page.CampDetails screen =

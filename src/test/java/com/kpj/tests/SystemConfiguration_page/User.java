@@ -31,7 +31,7 @@ public class User extends DevHisBase {
             "Dispense Process (Preparation)", "Dispense Process (Dispensing)"
     };
 
-    public User() { super("SystemConfig_User"); }
+    public User() { super("SystemConfig_Users"); }
 
     public static void main(String[] args) {
         User t = new User();
@@ -43,7 +43,7 @@ public class User extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("System Configuration - User", "System Configuration > User",
+        meta("System Configuration - Users", "System Configuration > User",
                 "Add a user: fill the User Details tab, then the Inventory Details, Report Field Settings and "
                         + "Integration Access Control tabs of the SAME Add form, and click Submit once - a single "
                         + "Submit saves all four tabs together.");

@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  */
 public class TelemedicineRegistration extends DevHisBase {
 
-    public TelemedicineRegistration() { super("Telemedicine_Registration"); }
+    public TelemedicineRegistration() { super("Telemedicine_OPD Registration"); }
 
     public static void main(String[] args) {
         TelemedicineRegistration t = new TelemedicineRegistration();
@@ -59,7 +59,7 @@ public class TelemedicineRegistration extends DevHisBase {
     }
 
     private void flow() {
-        meta("Telemedicine - Registration", "Telemedicine > OPD Registration (/telemedicine/registration)",
+        meta("Telemedicine - OPD Registration", "Telemedicine > OPD Registration",
                 "&#9888; Creates 1 NEW (randomised) patient registration.");
         RegistrationPageUi reg = new RegistrationPageUi(page);
         PatientProfile p = PatientProfile.random();

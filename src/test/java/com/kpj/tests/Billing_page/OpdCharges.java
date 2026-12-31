@@ -1,97 +1,93 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.tests.ChargesFlow;
 
-// The page object is also named OpdCharges — referenced by its fully-qualified name.
-
-/**
- * Billing &gt; <b>OPD Charges</b>.
- *
- * <ol>
- *   <li>Open <b>Billing</b> → <b>OPD Charges</b>.</li>
- *   <li>Pick an OP patient (patient-picker popup, defaults to today's OPD visits) — OP Visit No / Payor
- *       auto-select and any existing unbilled charge auto-loads.</li>
- *   <li>Set the Cost Centre on every charge line.</li>
- *   <li>Add a procedure (Open Procedure Popup → pick a Procedure Name → assign a Doctor to every service line
- *       it expands into → OK).</li>
- *   <li>Fill Cash Counter / Validated By only if not already defaulted.</li>
- *   <li>Save ({@code IUDBill}) → confirm "Have you verified that Cost Centers are defined…" with
- *       <b>Validated</b>.</li>
- * </ol>
- */
-public class OpdCharges extends DevHisBase {
+/** Billing &gt; OPD Charges for the outpatient made for these tests: every window, filter and tab, a new service, and Save. */
+public class OpdCharges extends ChargesFlow {
 
     public OpdCharges() { super("Billing_OpdCharges"); }
 
-    public static void main(String[] args) {
-        OpdCharges t = new OpdCharges();
-        try { t.run(); } finally { t.stop(); }
-    }
+    public static void main(String[] args) { OpdCharges t = new OpdCharges(); try { t.run(); } finally { t.stop(); } }
 
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
+    private static final String SERVICE = System.getProperty("bill.service", "CON0001");
+
     @Override
     protected void body() {
-        meta("Billing - OPD Charges", "Billing > OPD Charges",
-                "Open OPD Charges, pick an OP patient, set Cost Centre, add a procedure with doctors, Save + Validated.");
-
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
-
-        com.kpj.pages.Billing_page.OpdCharges opc =
-                new com.kpj.pages.Billing_page.OpdCharges(page);
-
-        boolean onScreen = opc.navigateTo(BASE);
-        step(page, "Open OPD Charges screen", "Billing -> OPD Charges",
-                "The OPD Charges screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
-
-        String patient = opc.selectOpdPatient();
-        step(page, "Enter MRN / pick OP patient and search", "Find Patient -> filter OPD (today's visits) -> Search -> pick a row",
-                "An OP visit is loaded (OP Visit No / Payor auto-select)",
-                patient.isEmpty() ? "No OP patient with a visit could be loaded" : "Loaded " + patient,
-                patient.isEmpty() ? "FAIL" : "PASS");
-        if (patient.isEmpty()) { addSummary("Result", "No OP patient available"); return; }
-
-        java.util.List<String> before = opc.readChargeGridServiceNames();
-        String procedure = opc.addProcedure("gen");
-        java.util.List<String> newLines = com.kpj.pages.Billing_page.OpdCharges.diff(before, opc.readChargeGridServiceNames());
-        step(page, "Open Procedure Popup, select Procedure Name and Doctor(s), OK",
-                "openProcedurePopup() -> pick a procedure -> assign a Doctor to every expanded service line -> OK",
-                "A procedure is added with a Doctor on each service line",
-                procedure.isEmpty() ? "No procedure could be added" : "Added " + procedure + " -> new charge line(s): " + newLines,
-                procedure.isEmpty() ? "FAIL" : "PASS");
-
-        int ccFixed = opc.ensureAllCostCentresSet();
-        step(page, "Select Cost Center for every charge line", "Every charge grid row needs a Cost Centre before Save",
-                "All charge lines have a Cost Centre", "Cost Centre set on " + ccFixed + " row(s) that were still \"--Select--\"", "PASS");
-
-        String fill = opc.fillMandatory();
-        step(page, "Cash Counter, Total Amount, Validated By, Discount & Tax Details",
-                "Fill Cash Counter / Validated By only if not already defaulted (Total Amount / Discount & Tax are computed)",
-                "The mandatory bill fields are filled", fill, fill.contains("(n/a)") ? "FAIL" : "PASS");
-
-        boolean saveResponded = opc.saveAndValidate();
-        // Save can return HTTP 200 with no error toast and still silently drop the new lines server-side (a real
-        // app defect reproduced live 2026-08-24, surfaced as an unhelpful "KPJ Portal / Error!" toastr on some
-        // attempts and nothing at all on others for the identical steps) — so the grid state after a reload is the
-        // only trustworthy signal, not the response status or the toast.
-        java.util.List<String> missing = opc.missingAfterReload(opc.lastPatient, newLines);
-        boolean saved = saveResponded && missing.isEmpty();
-        StringBuilder actual = new StringBuilder();
-        actual.append("IUDBillSaveOPD responded ").append(saveResponded ? "200, no error toast" : "with a problem");
-        if (!opc.lastToast.isEmpty()) actual.append(" | toast: \"").append(opc.lastToast).append("\"");
-        if (!opc.blockingMessage.isEmpty()) actual.append(" | blocked: \"").append(opc.blockingMessage).append("\"");
-        actual.append(" | after reload + re-search, missing charge line(s): ").append(missing.isEmpty() ? "none (persisted)" : missing);
-        step(page, "Click Save, then Validated", "Save (IUDBill) -> confirm dialog -> click Validated -> verify by reload",
-                "The OPD charge bill is posted successfully AND the new charge lines survive a reload", actual.toString(), saved ? "PASS" : "FAIL");
-
-        addSummary("Patient", opc.lastPatient + " / " + opc.lastVisit);
-        addSummary("Procedure", opc.lastProcedure);
-        addSummary("Result", saved ? "Bill saved and verified persisted" : "NOT reliably saved — see step 7");
+        meta("Billing - OPD Charges", "Billing > OPD Charges", "Open the charges of the test patient " + OUTPATIENT + ", use every button and tab, add the service " + SERVICE + ", save, and check the charge is stored.");
+        if (!start(new BillingScreen(page, "", "OPD Charges", "/billing/opd-charges"))) return;
+        searchPatientWindow();
+        if (!findPatient("ob-mrn", OUTPATIENT)) { summary(); return; }
+        approvedAmount();
+        procedure();
+        hourly("Hourly charges", "ohName", "Hourly Charges");
+        discount("Discount & tax details", "ob-dpct", "ob-damt");
+        filter("main input[placeholder='Filter services']");
+        action("issues", () -> {
+            boolean open = screen.rowWindow("Show", "MED-00001");
+            if (!open) { screen.fresh(); screen.inRow("button:text-is('Show')", "MED-00001").click(); page.waitForTimeout(3000); open = !screen.windowText().isEmpty(); }
+            result("Issues of the medicine line", "Click Show for the medicine line", "The issued medicines are shown", open, "The window opened: " + BillingScreen.cut(screen.windowText(), 180), "The window did not open.");
+        });
+        action("user details", () -> {
+            screen.fresh();
+            screen.inRow("button:text-is('View')", "MR1000").click();
+            page.waitForTimeout(2500);
+            result("User details", "Click View for the registration fee", "The user who added the charge is shown", !screen.windowText().isEmpty(), "The window opened: " + BillingScreen.cut(screen.windowText(), 180), "The window did not open.");
+        });
+        report("Excel", "Click Excel", "An Excel file with the charges is downloaded", () -> screen.button("Excel"));
+        report("PDF", "Click PDF", "A PDF file with the charges is downloaded", () -> screen.button("PDF"));
+        tabs("Bill details", "Package service", "Package item", "Cancelled charges");
+        action("show all", () -> {
+            for (String box : new String[]{"Show all visit charges", "Show all payor charges"}) {
+                screen.problems.clear();
+                screen.box(box, true);
+                screen.waitLoaded(45);
+                result(box, "Select " + box, "The charges are listed", screen.ok() && !screen.rows().isEmpty(), screen.rows().size() + " charge line(s) shown", "No charge is shown.");
+                screen.box(box, false);
+                screen.waitLoaded(45);
+            }
+        });
+        action("self amount", () -> {
+            screen.problems.clear();
+            screen.enter("ob-self", "1", "Self amount");
+            screen.tap("Apply");
+            String self = screen.find("\\bSelf ([\\d.,]+)");
+            result("Self amount", "Enter Self amount 1 and click Apply", "The patient pays 1.00 of the bill", self.equals("1.00"), "Self " + self, "The self amount shows " + self + ".");
+            screen.tap("Clear");
+        });
+        action("service", () -> {
+            reopen();
+            if (!findPatient("ob-mrn", OUTPATIENT)) return;
+            int before = screen.rows().size();
+            String chosen = screen.suggestion("ob-scode", SERVICE, "Service code");
+            screen.enter("ob-sqty", "1", "Qty");
+            screen.button("Add").click();
+            page.waitForTimeout(3500);
+            boolean added = screen.rows().stream().anyMatch(r -> r.contains(SERVICE));
+            if (!result("Add a service", "Search the service " + SERVICE + ", enter quantity 1 and click Add", "The service is added to the list", screen.ok() && added, "Added " + chosen, "The service was not added.")) return;
+            screen.deleteLine(SERVICE);
+            result("Delete the new line", "Click Delete for the new service", "The line is removed", screen.rows().size() == before, "The line was removed", "The line is still in the list.");
+            screen.suggestion("ob-scode", SERVICE, "Service code");
+            screen.enter("ob-sqty", "1", "Qty");
+            screen.button("Add").click();
+            page.waitForTimeout(3500);
+            int lines = screen.costCenters(COST_CENTER);
+            screen.option("ob-vby", USER, "Validated by");
+            screen.enter("ob-prem", "Automation " + screen.stamp, "Remark");
+            if (!result("Enter the details", "Select the cost center on every line, Validated by and a remark", "All details are entered", screen.ok(), lines + " line(s) with cost center " + COST_CENTER + ", Validated by " + USER, "Not all details could be entered.")) return;
+            if (!save("Verify success toast message", "Click Save; read the message shown", "The screen sends the new service without its validation date, and the server refuses it.")) return;
+            reopen();
+            if (!findPatient("ob-mrn", OUTPATIENT)) return;
+            result("Verify entered data is stored", "Open the patient again and look for the service", "The service is listed", screen.rows().stream().anyMatch(r -> r.contains(SERVICE)), "The service " + SERVICE + " is stored", "The service is not listed, although it was saved.");
+        });
+        action("cancel", () -> {
+            screen.tap("Cancel");
+            page.waitForTimeout(1500);
+            result("Cancel", "Click Cancel", "The form is emptied", !screen.value("ob-mrn").equals(OUTPATIENT) || !page.url().contains("opd-charges"), "The form was emptied", "The patient is still on the screen.");
+        });
+        summary();
     }
 }

@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ItemMaster extends MasterSaveFlow {
 
-    public ItemMaster() { super("ApplicationConfiguration_Inventory_ItemMaster"); }
+    public ItemMaster() { super("ApplicationConfiguration_Inventory_Service Item Master"); }
 
     public static void main(String[] args) {
         ItemMaster t = new ItemMaster();
@@ -20,7 +20,7 @@ public class ItemMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Inventory - Item Master", "Application Configuration > Inventory > Item Master",
+        meta("Application Configuration - Inventory - Service Item Master", "Application Configuration > Inventory > Service Item Master",
                 "Enter Service Code, Service Name, Group, Sub Group, Pricing Policy and HSN Code, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Inventory_page.ItemMaster screen =

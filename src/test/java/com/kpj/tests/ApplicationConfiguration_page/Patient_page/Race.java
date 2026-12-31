@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Race extends MasterSaveFlow {
 
-    public Race() { super("ApplicationConfig_Patient_Race"); }
+    public Race() { super("ApplicationConfig_Patient_Cast"); }
 
     public static void main(String[] args) {
         Race t = new Race();
@@ -20,7 +20,7 @@ public class Race extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Patient - Race", "Application Configuration > Patient > Race",
+        meta("Application Configuration - Patient - Cast", "Application Configuration > Patient > Race",
                 "Enter Code, Race and Nationality, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Patient_page.Race screen =

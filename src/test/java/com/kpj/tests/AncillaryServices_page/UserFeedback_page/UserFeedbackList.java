@@ -5,7 +5,7 @@ import com.kpj.pages.AncillaryServices_page.UserFeedback_page.UserFeedbackListPa
 /** Ancillary Services &gt; User Feedback List: Add, select a user, choose the template, answer, Save, Back, Search. -Duf.user= (KPJ0191), -Duf.name= (first name searched), -Duf.template=. */
 public class UserFeedbackList extends MaintenanceTestBase {
 
-    public UserFeedbackList() { super("AncillaryServices_UserFeedbackList"); }
+    public UserFeedbackList() { super("AncillaryServices_User Feedback"); }
 
     public static void main(String[] args) { new UserFeedbackList().runTest(); }
 

@@ -26,7 +26,7 @@ public class AmbulanceStaff extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public AmbulanceStaff() { super("AncillaryServices_Ambulance_AmbulanceStaff"); }
+    public AmbulanceStaff() { super("AncillaryServices_Ambulance_Ambulance Staff Roster"); }
 
     public static void main(String[] args) {
         AmbulanceStaff t = new AmbulanceStaff();
@@ -38,7 +38,7 @@ public class AmbulanceStaff extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Ancillary Services - Ambulance - AmbulanceStaff", "Ancillary Services > Ambulance > AmbulanceStaff",
+        meta("Ancillary Services - Ambulance - Ambulance Staff Roster", "Ancillary Services > Ambulance > Ambulance Staff Roster",
                 "&#9888; Creates then edits a REAL ambulance staff roster entry: select Staff Type + Staff Name, "
                         + "Add, tick the row, Edit, change Staff Name, Save.");
 

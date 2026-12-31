@@ -30,7 +30,7 @@ import static com.kpj.pages.Billing_page.CreditNoteRefundPage.*;
  *
  * <p>Built on {@link ReadOnlyScenarioTestBase}: the framework write guard is installed and proven BEFORE login; this class adds the page's
  * screen allow-list (only known read ExecFlags may reach {@code /api/Bill/}; {@code /api/InternalMessaging/IUD} is aborted). Report:
- * {@code test-output/reports/Billing_Credit_Note_Refund.html}.</p>
+ * {@code test-output/reports/Billing_Credit Note Refund.html}.</p>
  *
  * <p><b>Statuses.</b> PASS; FAIL (APPLICATION DEFECT or AUTOMATION / LOCATOR FAILURE); SKIPPED (data missing on this environment);
  * BLOCKED ("BLOCKED - Financial write action restricted"). <b>No credit note is settled.</b> Save, the payment window and the Approved

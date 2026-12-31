@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class PatientType extends MasterSaveFlow {
 
-    public PatientType() { super("ApplicationConfig_Patient_PatientType"); }
+    public PatientType() { super("ApplicationConfig_Patient_Patient Source"); }
 
     public static void main(String[] args) {
         PatientType t = new PatientType();
@@ -20,7 +20,7 @@ public class PatientType extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Patient - Patient Type", "Application Configuration > Patient > Patient Type",
+        meta("Application Configuration - Patient - Patient Source", "Application Configuration > Patient > Patient Source",
                 "Enter Code, Description and Concession Template, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Patient_page.PatientType screen =

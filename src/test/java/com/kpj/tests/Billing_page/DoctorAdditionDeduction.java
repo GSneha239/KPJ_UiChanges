@@ -43,7 +43,7 @@ public class DoctorAdditionDeduction extends DevHisBase {
     private com.kpj.pages.Billing_page.DoctorAdditionDeduction dad;
     private int passed = 0, failed = 0;
 
-    public DoctorAdditionDeduction() { super("Billing_DoctorAdditionDeduction"); }
+    public DoctorAdditionDeduction() { super("Billing_DoctorShare_Addition-deduction"); }
 
     public static void main(String[] args) {
         DoctorAdditionDeduction t = new DoctorAdditionDeduction();
@@ -80,7 +80,7 @@ public class DoctorAdditionDeduction extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Billing - Doctor Addition / Deduction", "Billing > Doctor Addition / Deduction",
+        meta("Billing - Doctor Share - Addition-deduction", "Billing > Doctor Addition / Deduction",
                 "Load, controls, required-field validation, Payable cascade, Amount input rules, Add (Save), Search "
                         + "filters (Addition / Deduction / ALL), grid content, Delete (clean-up).");
 

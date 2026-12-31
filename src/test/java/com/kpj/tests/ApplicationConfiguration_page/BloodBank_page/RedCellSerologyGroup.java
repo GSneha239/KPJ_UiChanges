@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class RedCellSerologyGroup extends MasterSaveFlow {
 
-    public RedCellSerologyGroup() { super("ApplicationConfig_BloodBank_RedCellSerologyGroup"); }
+    public RedCellSerologyGroup() { super("ApplicationConfig_BloodBank_Red Cell Serology"); }
 
     public static void main(String[] args) {
         RedCellSerologyGroup t = new RedCellSerologyGroup();
@@ -20,7 +20,7 @@ public class RedCellSerologyGroup extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Blood Bank - Red Cell Serology Group", "Application Configuration > Blood Bank > Red Cell Serology Group",
+        meta("Application Configuration - Blood Bank - Red Cell Serology", "Application Configuration > Blood Bank > Red Cell Serology Group",
                 "Enter Code and Remark, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.BloodBank_page.RedCellSerologyGroup screen =

@@ -6,7 +6,7 @@ import com.microsoft.playwright.Locator;
 /** OP > Appointment > Doctorwise Appointment Schedule (/appointments/doctorwise-schedule) on the redesigned UI. */
 public class DoctorwiseAppointmentScheduleTest extends BookingBase {
 
-    public DoctorwiseAppointmentScheduleTest() { super("Op_DoctorwiseSchedule"); }
+    public DoctorwiseAppointmentScheduleTest() { super("Op_Doctorwise Appointment Schedule"); }
 
     @Override
     protected void body() {

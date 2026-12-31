@@ -14,7 +14,7 @@ import java.util.Map;
 
 /**
  * System Configuration &gt; <b>Colour Configuration</b> ({@code /config/colours}) - write-enabled test, written to be safe on a
- * shared QA server. Report: {@code test-output/reports/SystemConfiguration_Colour.html} (template layout, with Known Defects
+ * shared QA server. Report: {@code test-output/reports/SystemConfiguration_Colour Configuration.html} (template layout, with Known Defects
  * and Developer Findings; rows carry no numbers).
  *
  * <p>No Excel specification exists for this screen, so the scenarios come from the screen itself: a list of colour
@@ -40,7 +40,7 @@ import java.util.Map;
 public class ColourConfiguration extends DevHisBase {
 
     public ColourConfiguration() {
-        super("SystemConfiguration_Colour");
+        super("SystemConfiguration_Colour Configuration");
         if (System.getProperty("devhis.report.plain", "").isBlank()) System.setProperty("devhis.report.plain", "SystemConfiguration_Colour");
     }
 

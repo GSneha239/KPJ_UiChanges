@@ -3,7 +3,7 @@ rem ============================================================================
 rem  System Configuration > Application  (READ-ONLY - the save API is blocked; nothing is saved)
 rem    1) mvn clean test-compile -DskipTests   -> test-output\sysconfig-application-compile.log
 rem    2) mvn test -Dtest=...Application       -> test-output\sysconfig-application-run.log
-rem    Report -> test-output\reports\SystemConfiguration_Application.html
+rem    Report -> test-output\reports\SystemConfiguration_Application Configuration.html
 rem
 rem  Credentials: uses DEVHIS_USER / DEVHIS_PASS if already set. If not, asks for them here
 rem  (the password is typed hidden via PowerShell Read-Host -AsSecureString). They are kept only for
@@ -36,7 +36,7 @@ call mvn test "-Dtest=com.kpj.tests.SystemConfiguration_page.Application" -Ddevh
 set "RC=%ERRORLEVEL%"
 echo EXIT=%RC% END %DATE% %TIME% >> test-output\sysconfig-application-run.log
 echo.
-echo Report: %CD%\test-output\reports\SystemConfiguration_Application.html
+echo Report: %CD%\test-output\reports\SystemConfiguration_Application Configuration.html
 echo Log   : %CD%\test-output\sysconfig-application-run.log
 echo Done (exit %RC%). You can close this window.
 pause

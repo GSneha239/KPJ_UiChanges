@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class CreditNoteReasonMaster extends MasterSaveFlow {
 
-    public CreditNoteReasonMaster() { super("ApplicationConfig_Patient_CreditNoteReasonMaster"); }
+    public CreditNoteReasonMaster() { super("ApplicationConfig_Patient_Credit Note Reason"); }
 
     public static void main(String[] args) {
         CreditNoteReasonMaster t = new CreditNoteReasonMaster();
@@ -20,7 +20,7 @@ public class CreditNoteReasonMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Patient - CreditNoteReasonMaster", "Application Configuration > Patient > CreditNoteReasonMaster",
+        meta("Application Configuration - Patient - Credit Note Reason", "Application Configuration > Patient > Credit Note Reason Master",
                 "Enter Code and Description, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Patient_page.CreditNoteReasonMaster screen =

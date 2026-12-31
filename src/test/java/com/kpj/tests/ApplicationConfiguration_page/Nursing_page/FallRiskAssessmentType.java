@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class FallRiskAssessmentType extends MasterSaveFlow {
 
-    public FallRiskAssessmentType() { super("ApplicationConfig_Nursing_FallRiskAssessmentType"); }
+    public FallRiskAssessmentType() { super("ApplicationConfig_Nursing_Assessment Type"); }
 
     public static void main(String[] args) {
         FallRiskAssessmentType t = new FallRiskAssessmentType();

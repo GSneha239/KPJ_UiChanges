@@ -11,7 +11,7 @@ public class PMSchedule extends MaintenanceTestBase {
 
     private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    public PMSchedule() { super("AncillaryServices_Equipment_PMSchedule"); }
+    public PMSchedule() { super("AncillaryServices_Equipment_Preventive Maintenance Schedule"); }
 
     public static void main(String[] args) { new PMSchedule().runTest(); }
 

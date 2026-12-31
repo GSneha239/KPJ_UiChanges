@@ -26,6 +26,8 @@ public final class PdfReport {
         /** A sentence for the report, naming the evidence either way. */
         public String diagnostics = "";
         public int bytes, pdfPages, streams;
+        /** The text printed on the report. */
+        public String text = "";
         /** The PDF's first page rendered to PNG (null when it could not be rendered) — the screenshot a PDF viewer tab cannot give. */
         public byte[] png;
     }
@@ -116,6 +118,7 @@ public final class PdfReport {
             login = Boolean.TRUE.equals(m.get("login"));
             if (!Boolean.TRUE.equals(m.get("busy")) && (parts > 0 || text.length() > 150)) break;
         }
+        r.text = text;
         boolean error = text.toLowerCase().matches(".*(page not found|something went wrong|failed to load|unauthorized).*");
         r.blank = login || error || (parts == 0 && text.length() <= 150);
         r.diagnostics = "a report page opened at " + r.url + " - a web page with " + parts + " table/frame part(s)"
@@ -153,6 +156,7 @@ public final class PdfReport {
                 try {
                     byte[] pdf = java.util.Base64.getDecoder().decode(String.valueOf(m.get("b64")));
                     r.png = com.kpj.core.PdfUtil.firstPageToPng(pdf);
+                    r.text = com.kpj.core.PdfUtil.text(pdf);
                 } catch (Exception e) {
                     System.out.println("PdfReport: could not render the PDF to an image — " + e.getMessage());
                 }

@@ -31,7 +31,7 @@ import static com.kpj.pages.AncillaryServices_page.BloodBank_page.BloodBagCompon
  *
  * <p>Built on {@link ReadOnlyScenarioTestBase}: the {@code ReadOnlyScreen} write guard is installed and proven BEFORE login, each
  * scenario is one JUnit test and one report row (descriptive name - no test IDs), and the report is written to
- * {@code test-output/reports/Ancillary_Services_BloodBank_Blood_Bag_Component_Extraction.html} in the template layout with a Known
+ * {@code test-output/reports/Ancillary Services_BloodBank_Blood Bag Component Extraction.html} in the template layout with a Known
  * Defects section. Independent of the older {@code tests...BloodBank_page.BloodBagComponentExtraction} list flow.</p>
  *
  * <p><b>Statuses.</b> PASS; FAIL (the reason says APPLICATION DEFECT or AUTOMATION / LOCATOR FAILURE); SKIPPED (the data a scenario needs

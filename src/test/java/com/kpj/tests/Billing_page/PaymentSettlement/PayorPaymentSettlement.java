@@ -27,8 +27,8 @@ import static com.kpj.pages.Billing_page.PaymentSettlement.PayorPaymentSettlemen
  * no bills), {@code pss.from} (wide search start, default 01/01/2025), {@code pss.viewport} (default 1366x768), {@code pss.timeoutMs} (60000),
  * {@code pss.maxLoadMs} (15000). MRNs and patient names are masked in the report and blurred on screen.</p>
  *
- * <p>Report {@code test-output/reports/Billing_PaymentSettlement_Payor.html} - the same file the older {@code com.kpj.tests.Billing_page.PaymentSettlementPayor}
- * writes; whichever runs last owns it. Run: {@code run-billing-paymentsettlement-payor.bat}, or
+ * <p>Report {@code test-output/reports/Billing_PaymentSettlement_Payor.html} (older flow; the current one is {@code com.kpj.tests.Billing_page.PaymentSettlementPayor}
+ * and writes its own report). Run: {@code run-billing-paymentsettlement-payor.bat}, or
  * {@code mvn test "-Dtest=com.kpj.tests.Billing_page.PaymentSettlement.PayorPaymentSettlement" -Ddevhis.postrun=off}.</p>
  */
 public class PayorPaymentSettlement extends InventoryReadOnlyCases {

@@ -1,7 +1,7 @@
 @echo off
 rem Compiles once, then runs Payment Settlement - Payor, CDR Dispense Process and Inventory Dashboard ONE AFTER ANOTHER,
 rem each in its own JVM and browser (independent). Logs: test-output\<name>-run.log
-rem Reports: test-output\reports\POS_PaymentSettlement_Payor.html, POS_CDRDispenseProcess.html, Inventory_Dashboard.html
+rem Reports: test-output\reports\POS_Payment settlement - Company.html, POS_CDRDispenseProcess.html, Inventory_Dashboard.html
 cd /d "%~dp0"
 if "%DEVHIS_USER%"=="" goto :nocreds
 if "%DEVHIS_PASS%"=="" goto :nocreds

@@ -16,6 +16,12 @@ import java.io.ByteArrayOutputStream;
 public final class PdfUtil {
     private PdfUtil() {}
 
+    /** The text printed on the PDF, "" when it has none. */
+    public static String text(byte[] pdf) {
+        try (PDDocument doc = PDDocument.load(pdf)) { return new org.apache.pdfbox.text.PDFTextStripper().getText(doc).replaceAll("\\s+", " ").trim(); }
+        catch (Exception e) { System.out.println("PdfUtil.text: " + e.getMessage()); return ""; }
+    }
+
     /** Every rasterized page is rendered to about this width, so report images share one scale. */
     private static final int TARGET_WIDTH_PX = 1920;
     private static final float MIN_DPI = 96f, MAX_DPI = 600f;

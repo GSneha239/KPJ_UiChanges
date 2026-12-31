@@ -25,7 +25,7 @@ import com.microsoft.playwright.Page;
  */
 public class Preadmission extends DevHisBase {
 
-    public Preadmission() { super("Preadmission"); }
+    public Preadmission() { super("Pre-Admission List"); }
 
     public static void main(String[] args) {
         Preadmission t = new Preadmission();
@@ -45,7 +45,7 @@ public class Preadmission extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("IP - Bed Management - Preadmission", "IP > Bed Management > Preadmission",
+        meta("IP - Bed Management - Pre-Admission List", "IP > Bed Management > Preadmission",
                 "Preadmission actions: Reserve Bed (New -> MRN search -> details -> select bed -> Reserve -> verify in list); "
                         + "Request MRD File; Admission (carry patient into IP Admission -> Save -> reports); Print.");
 

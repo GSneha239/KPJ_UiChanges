@@ -41,7 +41,7 @@ public class AcceptRadiologyOrder extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public AcceptRadiologyOrder() { super("Investigation_Radiology_AcceptRadiologyOrder"); }
+    public AcceptRadiologyOrder() { super("Investigation_Radiology_Accept-Rad Order"); }
 
     public static void main(String[] args) {
         AcceptRadiologyOrder t = new AcceptRadiologyOrder();
@@ -53,7 +53,7 @@ public class AcceptRadiologyOrder extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Investigation - Radiology - Accept Radiology Order", "Investigation > Radiology > Accept Radiology Order",
+        meta("Investigation - Radiology - Accept-Rad Order", "Investigation > Radiology > Accept Radiology Order",
                 "&#9888; ACCEPTS A REAL ORDER and MARKS A REAL VISIT on the Accept tab, and REJECTS A "
                         + "REAL ORDER on the Reject tab.");
 

@@ -2,7 +2,7 @@
 rem Runs ONLY the Billing - Payment Settlement - Payor test in com.kpj.tests.Billing_page.PaymentSettlement (READ-ONLY - write calls are aborted
 rem in the browser; nothing is settled or saved: Settle Bill, Demand Letter and the payment window are never clicked).
 rem   Console log -> test-output\billing-paymentsettlement-payor-run.log
-rem   Report      -> test-output\reports\Billing_PaymentSettlement_Payor.html   (same file as the older run-billing-paymentsettlementpayor.bat)
+rem   Report      -> test-output\reports\Billing_PaymentSettlement_Payor.html
 rem   FAIL/BLOCKED/SKIPPED -> test-output\screenshots\PaymentSettlementPayor\
 rem Needs DEVHIS_USER and DEVHIS_PASS (session:  set DEVHIS_USER=yourLogin  /  set DEVHIS_PASS=yourPassword, or once with setx).
 rem DEVHIS_URL defaults to devhis (test data verified there on 01/12/2026). Other data: set PSS_OPTS=-Dpss.payor=... -Dpss.emptyPayor=...

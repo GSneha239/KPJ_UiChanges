@@ -33,7 +33,7 @@ public class ItemFactorizationCompounding extends DevHisBase {
     static final String QTY2 = System.getProperty("compounding.qty2", "1");
     static final String MODE2 = System.getProperty("compounding.mode2", "Deducted");
 
-    public ItemFactorizationCompounding() { super("Inventory_Others_ItemFactorizationCompounding"); }
+    public ItemFactorizationCompounding() { super("Inventory_Others_Compounding - repacking"); }
 
     public static void main(String[] args) {
         ItemFactorizationCompounding t = new ItemFactorizationCompounding();
@@ -90,7 +90,7 @@ public class ItemFactorizationCompounding extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - Others - Item Factorization Compounding", "Inventory > Others > Item Factorization Compounding",
+        meta("Inventory - Others - Compounding / repacking", "Inventory > Others > Item Factorization Compounding",
                 "New; store " + STORE + "; item " + CODE1 + " (code, option, name + Enter, batch row, quantity " + QTY1 + ", " + MODE1 + ", +); item " + CODE2 + " (same, quantity " + QTY2 + ", " + MODE2
                         + ", +); Save; verify the success toast. SAVES A REAL TRANSACTION.");
 

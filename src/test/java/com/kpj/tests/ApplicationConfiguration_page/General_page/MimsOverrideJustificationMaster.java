@@ -23,7 +23,7 @@ import java.util.List;
  */
 public class MimsOverrideJustificationMaster extends DevHisBase {
 
-    public MimsOverrideJustificationMaster() { super("ApplicationConfiguration_General_MimsOverrideJustificationMaster"); }
+    public MimsOverrideJustificationMaster() { super("ApplicationConfiguration_General_Override Justification Master"); }
 
     public static void main(String[] args) {
         MimsOverrideJustificationMaster t = new MimsOverrideJustificationMaster();
@@ -35,7 +35,7 @@ public class MimsOverrideJustificationMaster extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - General - MIMSOverrideJustificationMaster", "Application Configuration > General > MIMSOverrideJustificationMaster",
+        meta("Application Configuration - General - Override Justification Master", "Application Configuration > General > MIMSOverrideJustificationMaster",
                 "Read the existing justifications; Add; enter a Code in the existing format; enter a suitable, unique Description (not in the table); Save; verify the success toast. SAVES A REAL OVERRIDE JUSTIFICATION.");
 
         new LoginPage(page).login(BASE, USER, PASS);

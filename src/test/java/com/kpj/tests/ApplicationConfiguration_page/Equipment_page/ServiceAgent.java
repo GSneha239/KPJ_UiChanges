@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ServiceAgent extends MasterSaveFlow {
 
-    public ServiceAgent() { super("ApplicationConfiguration_Equipment_ServiceAgent"); }
+    public ServiceAgent() { super("ApplicationConfiguration_Equipment_Service Agent Master"); }
 
     public static void main(String[] args) {
         ServiceAgent t = new ServiceAgent();
@@ -20,7 +20,7 @@ public class ServiceAgent extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Equipment - Service Agent", "Application Configuration > Equipment > Service Agent",
+        meta("Application Configuration - Equipment - Service Agent Master", "Application Configuration > Equipment > Service Agent Master",
                 "Enter Agent Code, Agent Name, address details and a contact, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Equipment_page.ServiceAgent screen =

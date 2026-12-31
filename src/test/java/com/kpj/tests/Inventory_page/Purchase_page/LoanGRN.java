@@ -30,7 +30,7 @@ public class LoanGRN extends DevHisBase {
     static final String QUANTITY = "10";
     static final int EXPIRY_YEARS_AHEAD = 4;
 
-    public LoanGRN() { super("Inventory_Purchase_LoanGRN"); }
+    public LoanGRN() { super("Inventory_Purchase_Loan in - GRN"); }
 
     public static void main(String[] args) {
         LoanGRN t = new LoanGRN();
@@ -42,7 +42,7 @@ public class LoanGRN extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - Purchase - Loan GRN", "Inventory > Purchase > Loan GRN",
+        meta("Inventory - Purchase - Loan in - GRN", "Inventory > Purchase > Loan GRN",
                 "New (Receive Loan In): supplier, store (Pharmacy Main Store); smart-search an item (Panadol), expiry date, quantity + Enter, verify the "
                         + "List of Items; Save; verify the GRN report in another tab and the success toast. SAVES a real Loan GRN.");
 

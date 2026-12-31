@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class StaffSchedule extends MasterSaveFlow {
 
-    public StaffSchedule() { super("ApplicationConfig_Location_StaffSchedule"); }
+    public StaffSchedule() { super("ApplicationConfig_Location_Staff Schedule Master"); }
 
     public static void main(String[] args) {
         StaffSchedule t = new StaffSchedule();
@@ -20,7 +20,7 @@ public class StaffSchedule extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Location - Staff Schedule", "Application Configuration > Location > Staff Schedule",
+        meta("Application Configuration - Location - Staff Schedule Master", "Application Configuration > Location > Staff Schedule",
                 "Enter Department, Staff, Consultation Room, Nursing Station and weekly time slots, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Location_page.StaffSchedule screen =

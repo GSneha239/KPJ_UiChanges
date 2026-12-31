@@ -17,7 +17,7 @@ import com.kpj.pages.LoginPage;
  */
 public class Service extends DevHisBase {
 
-    public Service() { super("ApplicationConfig_Billing_Service"); }
+    public Service() { super("ApplicationConfig_Billing_Service Master"); }
 
     public static void main(String[] args) {
         Service t = new Service();
@@ -29,7 +29,7 @@ public class Service extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Service", "Application Configuration > Billing > Service",
+        meta("Application Configuration - Billing - Service Master", "Application Configuration > Billing > Service Master",
                 "Add a Service: Add, fill Service Code/Name, select Group/Sub Group, tick a Pricing Policy, Submit.");
 
         new LoginPage(page).login(BASE, USER, PASS);

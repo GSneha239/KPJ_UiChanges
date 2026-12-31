@@ -23,7 +23,7 @@ public class AssociateSponsor extends DevHisBase {
     /** How many different Pricing Policy ordinals to try when the combination already exists. */
     private static final int MAX_ATTEMPTS = 20;
 
-    public AssociateSponsor() { super("ApplicationConfig_Billing_AssociateSponsor"); }
+    public AssociateSponsor() { super("ApplicationConfig_Billing_Associate receivable"); }
 
     public static void main(String[] args) {
         AssociateSponsor t = new AssociateSponsor();
@@ -35,7 +35,7 @@ public class AssociateSponsor extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Associate Sponsor", "Application Configuration > Billing > Associate Sponsor",
+        meta("Application Configuration - Billing - Associate receivable", "Application Configuration > Billing > Associate Receivable",
                 "Add an Associate Sponsor: Add, select the Location/Pricing Policy/Payor/Associate Sponsor cascade, Submit. "
                         + "On 'already exists', retry with a different Pricing Policy.");
 

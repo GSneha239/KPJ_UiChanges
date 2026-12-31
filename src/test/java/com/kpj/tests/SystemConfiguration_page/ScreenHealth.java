@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 
 /**
  * System Configuration &gt; <b>Screen Health Check</b> ({@code /config/screen-health}) - read-only test. Report:
- * {@code test-output/reports/SystemConfiguration_ScreenHealth.html} (template layout, with Known Defects and Developer Findings;
+ * {@code test-output/reports/SystemConfiguration_Screen Health Check.html} (template layout, with Known Defects and Developer Findings;
  * rows carry no numbers).
  *
  * <p>This is a different screen from Configuration Health. It times how long every screen of the application takes to show its
@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
 public class ScreenHealth extends DevHisBase {
 
     public ScreenHealth() {
-        super("SystemConfiguration_ScreenHealth");
+        super("SystemConfiguration_Screen Health Check");
         if (System.getProperty("devhis.report.plain", "").isBlank()) System.setProperty("devhis.report.plain", "SystemConfiguration_ScreenHealth");
     }
 
@@ -93,7 +93,7 @@ public class ScreenHealth extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("System Configuration - Screen Health", "System Configuration > Screen Health Check",
+        meta("System Configuration - Screen Health Check", "System Configuration > Screen Health Check",
                 "Reads the screen health page: summary tiles, Module filter, search, every screen record, scrolling, and runs the check of one screen twice. "
                 + "Nothing is changed; running a check only opens that screen and times it.");
         useTemplateReport("System Configuration - Screen Health");

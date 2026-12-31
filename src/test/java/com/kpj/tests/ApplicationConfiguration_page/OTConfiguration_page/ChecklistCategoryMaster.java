@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ChecklistCategoryMaster extends MasterSaveFlow {
 
-    public ChecklistCategoryMaster() { super("ApplicationConfiguration_OTConfiguration_ChecklistCategoryMaster"); }
+    public ChecklistCategoryMaster() { super("ApplicationConfiguration_OTConfiguration_Check List Category"); }
 
     public static void main(String[] args) {
         ChecklistCategoryMaster t = new ChecklistCategoryMaster();
@@ -20,7 +20,7 @@ public class ChecklistCategoryMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - OT Configuration - CheckListCategoryMaster", "Application Configuration > OT Configuration > CheckListCategoryMaster",
+        meta("Application Configuration - OT Configuration - Check List Category", "Application Configuration > OT Configuration > Check List Category Master",
                 "Enter Code and Remark, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.OTConfiguration_page.ChecklistCategoryMaster screen =

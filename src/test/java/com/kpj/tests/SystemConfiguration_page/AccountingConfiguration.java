@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * System Configuration &gt; <b>Accounting Configuration</b> ({@code /config/accounting}) - write-enabled test, written to be
- * safe on a shared QA server. Report: {@code test-output/reports/SystemConfiguration_Accounting.html} (template layout, with
+ * safe on a shared QA server. Report: {@code test-output/reports/SystemConfiguration_Accounting Configuration.html} (template layout, with
  * Known Defects and Developer Findings; rows carry no numbers).
  *
  * <p>No Excel specification exists for this screen, so the scenarios come from the screen itself: its controls, the
@@ -46,7 +46,7 @@ import java.util.Map;
 public class AccountingConfiguration extends DevHisBase {
 
     public AccountingConfiguration() {
-        super("SystemConfiguration_Accounting");
+        super("SystemConfiguration_Accounting Configuration");
         // report without row numbers, even when the command line does not ask for it
         if (System.getProperty("devhis.report.plain", "").isBlank()) System.setProperty("devhis.report.plain", "SystemConfiguration_Accounting");
     }

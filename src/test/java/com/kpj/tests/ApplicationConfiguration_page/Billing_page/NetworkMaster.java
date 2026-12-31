@@ -23,7 +23,7 @@ public class NetworkMaster extends DevHisBase {
     /** How many different Pricing Policy ordinals to try when the combination already exists. */
     private static final int MAX_ATTEMPTS = 20;
 
-    public NetworkMaster() { super("ApplicationConfig_Billing_NetworkMaster"); }
+    public NetworkMaster() { super("ApplicationConfig_Billing_Network list"); }
 
     public static void main(String[] args) {
         NetworkMaster t = new NetworkMaster();
@@ -35,7 +35,7 @@ public class NetworkMaster extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Network", "Application Configuration > Billing > Network",
+        meta("Application Configuration - Billing - Network list", "Application Configuration > Billing > Network List",
                 "Add a Network: Add, select the Location/Pricing Policy/Payor/Network cascade, Submit. "
                         + "On 'already exists', retry with a different Pricing Policy.");
 

@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class BloodDiscardReason extends MasterSaveFlow {
 
-    public BloodDiscardReason() { super("ApplicationConfig_BloodBank_BloodDiscardReason"); }
+    public BloodDiscardReason() { super("ApplicationConfig_BloodBank_Blood Discard"); }
 
     public static void main(String[] args) {
         BloodDiscardReason t = new BloodDiscardReason();
@@ -20,7 +20,7 @@ public class BloodDiscardReason extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Blood Bank - Blood Discard Reason", "Application Configuration > Blood Bank > Blood Discard Reason",
+        meta("Application Configuration - Blood Bank - Blood Discard", "Application Configuration > Blood Bank > Blood Discard Reason",
                 "Enter Code and Remark, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.BloodBank_page.BloodDiscardReason screen =

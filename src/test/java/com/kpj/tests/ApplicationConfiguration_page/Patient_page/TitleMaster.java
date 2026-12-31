@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class TitleMaster extends MasterSaveFlow {
 
-    public TitleMaster() { super("ApplicationConfig_Patient_TitleMaster"); }
+    public TitleMaster() { super("ApplicationConfig_Patient_Title"); }
 
     public static void main(String[] args) {
         TitleMaster t = new TitleMaster();

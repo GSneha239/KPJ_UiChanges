@@ -14,7 +14,7 @@ public class AutoMultiplePO extends DevHisBase {
     /** The stores tried first, in this order (the user's list). */
     private static final String[] STORE_PRIORITY = {"OPD - Fertility Pharmacy", "Outpatient Pharmacy", "Pharmacy (Central)", "Pharmacy Main Store", "Pharmay Store New"};
 
-    public AutoMultiplePO() { super("Inventory_Purchase_AutoMultiplePO"); }
+    public AutoMultiplePO() { super("Inventory_Purchase_Auto PO"); }
 
     public static void main(String[] args) {
         AutoMultiplePO t = new AutoMultiplePO();
@@ -26,7 +26,7 @@ public class AutoMultiplePO extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - Purchase - Auto/ Multiple PO", "Inventory > Purchase > Auto PO",
+        meta("Inventory - Purchase - Auto PO", "Inventory > Purchase > Auto PO",
                 "&#9888; Creates a REAL purchase order: pick the date and a store, Search, check Select all and Remove, "
                         + "tick one item, check the supplier the screen fills in, enter the PO quantity and Generate PO.");
 

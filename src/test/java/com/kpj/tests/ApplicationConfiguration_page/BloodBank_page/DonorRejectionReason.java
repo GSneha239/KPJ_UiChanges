@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class DonorRejectionReason extends MasterSaveFlow {
 
-    public DonorRejectionReason() { super("ApplicationConfig_BloodBank_DonorRejectionReason"); }
+    public DonorRejectionReason() { super("ApplicationConfig_BloodBank_Donor Rejection"); }
 
     public static void main(String[] args) {
         DonorRejectionReason t = new DonorRejectionReason();
@@ -20,7 +20,7 @@ public class DonorRejectionReason extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Blood Bank - Donor Rejection Reason", "Application Configuration > Blood Bank > Donor Rejection Reason",
+        meta("Application Configuration - Blood Bank - Donor Rejection", "Application Configuration > Blood Bank > Donor Rejection Reason",
                 "Enter Code and Remark, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.BloodBank_page.DonorRejectionReason screen =

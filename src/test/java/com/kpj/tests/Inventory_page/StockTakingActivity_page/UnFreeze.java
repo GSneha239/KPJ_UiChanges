@@ -22,7 +22,7 @@ public class UnFreeze extends DevHisBase {
 
     static final String STORE = System.getProperty("unfreeze.store", "Pharmacy Main Store");
 
-    public UnFreeze() { super("Inventory_StockTaking_UnFreeze"); }
+    public UnFreeze() { super("Inventory_StockTaking_Unfreeze List"); }
 
     public static void main(String[] args) {
         UnFreeze t = new UnFreeze();
@@ -34,7 +34,7 @@ public class UnFreeze extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - Stock Taking Activity - UnFreeze", "Inventory > Stock Taking Activity > UnFreeze",
+        meta("Inventory - Stock Taking Activity - Unfreeze List", "Inventory > Stock Taking Activity > UnFreeze",
                 "New; store " + STORE + "; Get Items; verify the item rows are populated in the table; Save; verify the success toast. RELEASES THE STORE'S FROZEN STOCK (undoes Freeze Stock).");
 
         new LoginPage(page).login(BASE, USER, PASS);

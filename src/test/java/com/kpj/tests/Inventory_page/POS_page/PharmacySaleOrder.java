@@ -31,7 +31,7 @@ public class PharmacySaleOrder extends DevHisBase {
     static final String ITEM = System.getProperty("pharmacysaleorder.item", "Panadol Optizorb Caplet 500mg");
     static final String QTY = System.getProperty("pharmacysaleorder.qty", "2");
 
-    public PharmacySaleOrder() { super("Inventory_POS_PharmacySaleOrder"); }
+    public PharmacySaleOrder() { super("Inventory_POS_Pharmacy Sale Order - Consignment Sale"); }
 
     public static void main(String[] args) {
         PharmacySaleOrder t = new PharmacySaleOrder();
@@ -43,7 +43,7 @@ public class PharmacySaleOrder extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - POS - Pharmacy Sale Order/Consignment", "Inventory > POS > Pharmacy Sale Order/Consignment",
+        meta("Inventory - POS - Pharmacy Sale Order /Consignment Sale", "Inventory > POS > Pharmacy Sale Order/Consignment",
                 "Select the store; MRN " + MRN + " + Search; Ward/Room/Bed; item name (" + ITEM + ") — wait for the suggestions, click the option; quantity + Enter; verify the row in "
                         + "Counter Sale Information; Save; Yes in the confirmation; verify the success toast. SAVES A REAL SALE ORDER.");
 

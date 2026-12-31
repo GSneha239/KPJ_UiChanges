@@ -3,7 +3,7 @@ package com.kpj.tests.Ip;
 /** Application Configuration > General > City / District on the redesigned UI. Creates a real record. */
 public class CityDistrictUiTest extends GeneralMasterUiBase {
 
-    public CityDistrictUiTest() { super("ApplicationConfiguration_General_CityDistrict", "City", "/config/general/cities"); }
+    public CityDistrictUiTest() { super("ApplicationConfiguration_General_City", "City", "/config/general/cities"); }
 
     @Override
     protected void screen() {

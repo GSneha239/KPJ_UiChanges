@@ -27,7 +27,7 @@ public class StockMovementScreen extends DevHisBase {
     static final String STORE = System.getProperty("stockmovement.store", "Pharmacy Main Store");
     static final int MONTHS = Math.max(1, Math.min(2, Integer.getInteger("stockmovement.months", 2)));
 
-    public StockMovementScreen() { super("Inventory_Others_StockMovementScreen"); }
+    public StockMovementScreen() { super("Inventory_Others_Stock movement"); }
 
     public static void main(String[] args) {
         StockMovementScreen t = new StockMovementScreen();
@@ -59,7 +59,7 @@ public class StockMovementScreen extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - Others - Stock Movement Screen", "Inventory > Others > Stock Movement Screen",
+        meta("Inventory - Others - Stock movement", "Inventory > Others > Stock Movement Screen",
                 "From Date one to two months before the To Date; store " + STORE + "; Search; verify rows are populated in the List of Stock Movement (rows present, item and transaction on every row, "
                         + "every Transaction Date inside the range). READ-ONLY.");
 

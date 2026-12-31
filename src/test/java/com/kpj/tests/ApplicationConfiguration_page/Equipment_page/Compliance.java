@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Compliance extends MasterSaveFlow {
 
-    public Compliance() { super("ApplicationConfiguration_Equipment_Compliance"); }
+    public Compliance() { super("ApplicationConfiguration_Equipment_Compliance Master"); }
 
     public static void main(String[] args) {
         Compliance t = new Compliance();
@@ -20,7 +20,7 @@ public class Compliance extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Equipment - Compliance", "Application Configuration > Equipment > Compliance",
+        meta("Application Configuration - Equipment - Compliance Master", "Application Configuration > Equipment > Compliance Master",
                 "Enter Code, Description and Compliance type, Save, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Equipment_page.Compliance screen =

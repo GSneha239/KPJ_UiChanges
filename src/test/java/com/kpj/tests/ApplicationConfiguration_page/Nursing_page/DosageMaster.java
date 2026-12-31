@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class DosageMaster extends MasterSaveFlow {
 
-    public DosageMaster() { super("ApplicationConfig_Nursing_DosageMaster"); }
+    public DosageMaster() { super("ApplicationConfig_Nursing_Dosage"); }
 
     public static void main(String[] args) {
         DosageMaster t = new DosageMaster();
@@ -20,7 +20,7 @@ public class DosageMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Nursing - Dosage Master", "Application Configuration > Nursing > Dosage Master",
+        meta("Application Configuration - Nursing - Dosage", "Application Configuration > Nursing > Dosage Master",
                 "Enter Code and Remark, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Nursing_page.DosageMaster screen =

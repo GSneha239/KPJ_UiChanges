@@ -1,7 +1,7 @@
 @echo off
 rem Runs ONLY the Ancillary Services - Blood Bank - Red Cell Serology test (RedCellSerologyTest; READ-ONLY: write APIs are aborted in the browser before they reach the server).
 rem   Console log -> test-output\redcellserology-run.log
-rem   Report      -> test-output\reports\Ancillary_Services_BloodBank_Red_Cell_Serology.html
+rem   Report      -> test-output\reports\Ancillary Services_BloodBank_Red Cell Serology.html
 rem
 rem Place this file in the Maven project root (mcp_kpj), next to pom.xml.
 rem Needs DEVHIS_USER and DEVHIS_PASS (e.g. once:  setx DEVHIS_USER yourLogin   and   setx DEVHIS_PASS yourPassword).
@@ -25,7 +25,7 @@ echo START %DATE% %TIME% DEVHIS_URL=%DEVHIS_URL% %SAVEFLAG% > test-output\redcel
 call mvn test "-Dtest=com.kpj.tests.AncillaryServices_page.BloodBank_page.RedCellSerologyTest" "-Ddevhis.url=%DEVHIS_URL%" -Ddevhis.postrun=off %SAVEFLAG% >> test-output\redcellserology-run.log 2>&1
 set "RC=%ERRORLEVEL%"
 echo EXIT=%RC% END %DATE% %TIME% >> test-output\redcellserology-run.log
-echo Report : %CD%\test-output\reports\Ancillary_Services_BloodBank_Red_Cell_Serology.html
+echo Report : %CD%\test-output\reports\Ancillary Services_BloodBank_Red Cell Serology.html
 echo Log    : %CD%\test-output\redcellserology-run.log
 exit /b %RC%
 :nocreds

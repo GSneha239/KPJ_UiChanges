@@ -15,7 +15,7 @@ public class LoanSupplierReturnNote extends DevHisBase {
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    public LoanSupplierReturnNote() { super("Inventory_Purchase_LoanSupplierReturnNote"); }
+    public LoanSupplierReturnNote() { super("Inventory_Purchase_Loan Out & Returns"); }
 
     public static void main(String[] args) {
         LoanSupplierReturnNote t = new LoanSupplierReturnNote();
@@ -41,7 +41,7 @@ public class LoanSupplierReturnNote extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Loan Supplier Return Note", "Inventory > Purchase > Loan Goods Return Note",
+        meta("Loan Out & Returns", "Inventory > Purchase > Loan Goods Return Note List",
                 "&#9888; Creates a REAL Loan Out: New, Supplier, Store, item from stock, Return Qty, Save; then the list and Return Loan Out.");
         String supplier = System.getProperty("supplier", "Vendor 1");
         String store = System.getProperty("store", "Pharmacy Main Store");

@@ -11,7 +11,7 @@ import java.util.Map;
 /**
  * System Configuration &gt; <b>Application Configuration</b> ({@code /config/app-settings}) - all five sections
  * (General, Nursing Station, Investigation, Ancillary, HL7/FTP), view-only. Report:
- * {@code test-output/reports/SystemConfiguration_Application.html}.
+ * {@code test-output/reports/SystemConfiguration_Application Configuration.html}.
  *
  * <p><b>Live hospital configuration - nothing may change.</b></p>
  * <ul>
@@ -32,7 +32,7 @@ import java.util.Map;
  */
 public class Application extends DevHisBase {
 
-    public Application() { super("SystemConfiguration_Application"); }
+    public Application() { super("SystemConfiguration_Application Configuration"); }
 
     public static void main(String[] args) {
         Application t = new Application();
@@ -75,7 +75,7 @@ public class Application extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("System Configuration - Application", "System Access Configuration > Application",
+        meta("System Configuration - Application Configuration", "System Access Configuration > Application Configuration",
                 "View only: open the screen and check the General, Nursing Station, Investigation, Ancillary and HL7/FTP sections. Nothing is entered, saved, cleared or deleted.");
 
         String user = credential("devhis.user", "DEVHIS_USER");

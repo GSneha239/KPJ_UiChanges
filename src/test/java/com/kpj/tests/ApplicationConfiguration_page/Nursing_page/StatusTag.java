@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class StatusTag extends MasterSaveFlow {
 
-    public StatusTag() { super("ApplicationConfig_Nursing_StatusTag"); }
+    public StatusTag() { super("ApplicationConfig_Nursing_Status Tag Master"); }
 
     public static void main(String[] args) {
         StatusTag t = new StatusTag();

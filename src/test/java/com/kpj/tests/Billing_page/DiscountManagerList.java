@@ -14,7 +14,7 @@ import java.util.Map;
  * Billing &gt; Discount Manager/CR — discount LIST screen, READ-ONLY automated checks.
  *
  * <p>Source of truth: TestCases_Billing_DiscountManagerCR_v1.xlsx (Screen 1 - Discount List). One JUnit test per scenario; each
- * reopens the screen so none depends on another. Report: {@code test-output/reports/Billing_DiscountManagerList.html}.</p>
+ * reopens the screen so none depends on another. Report: {@code test-output/reports/Billing_Concession manager.html}.</p>
  *
  * <p><b>Read-only.</b> Only navigation, searching, patient lookup and reading the grid. A row's Approve tick, Print and
  * Attachment are never clicked; the {@code ReadOnlyScreen} guard aborts any write request.</p>
@@ -42,7 +42,7 @@ public class DiscountManagerList extends DiscountManagerTestBase<com.kpj.pages.B
             "Authorized By", "Discount Reason", "Total Bill Amount", "Total Discount", "Tax", "Net Amount", "Approve", "Approved By",
             "Approved Amount", "Attachment", "Print");
 
-    public DiscountManagerList() { super("Billing_DiscountManagerList"); }
+    public DiscountManagerList() { super("Billing_Concession manager"); }
 
     @Override protected com.kpj.pages.Billing_page.DiscountManagerList createScreen(Page page) { return new com.kpj.pages.Billing_page.DiscountManagerList(page); }
     @Override protected String reportTitle() { return "Billing - Discount Manager/CR - List (read-only)"; }

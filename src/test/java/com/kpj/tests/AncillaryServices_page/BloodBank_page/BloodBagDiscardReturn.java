@@ -29,7 +29,7 @@ public class BloodBagDiscardReturn extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public BloodBagDiscardReturn() { super("Ancillary_BloodBank_BloodBagDiscardReturn"); }
+    public BloodBagDiscardReturn() { super("Ancillary_BloodBank_Blood Bag Discard"); }
 
     public static void main(String[] args) {
         BloodBagDiscardReturn t = new BloodBagDiscardReturn();
@@ -41,7 +41,7 @@ public class BloodBagDiscardReturn extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Ancillary Services - Blood Bank - BloodBag Discard/Return", "Ancillary Services > Blood Bank > BloodBag Discard/Return",
+        meta("Ancillary Services - Blood Bank - Blood Bag Discard", "Ancillary Services > Blood Bank > BloodBag Discard/Return",
                 "&#9888; DISCARDS a REAL blood bag: Add, choose the Extract Blood Bag No., BTO and Reason, Add, Save, check the toast and the list table.");
 
         String counter = System.getProperty("counter", COUNTER_FOR_MENU);

@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 public abstract class PatientActionFlow extends VisitListFlow {
 
     protected PatientActionScreen list;
-    private int failed;
+    protected int failed;
 
     protected PatientActionFlow(String reportName) { super(reportName); }
 

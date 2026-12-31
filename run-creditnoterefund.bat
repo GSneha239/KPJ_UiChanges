@@ -1,6 +1,6 @@
 @echo off
 rem Runs ONLY the Billing - Credit Note Refund test (CreditNoteRefundTest; READ-ONLY: write APIs are aborted in the browser).
-rem   Report -> test-output\reports\Billing_Credit_Note_Refund.html
+rem   Report -> test-output\reports\Billing_Credit Note Refund.html
 rem Needs DEVHIS_USER and DEVHIS_PASS. Optional: set DEVHIS_URL (default https://devhis.sancyberhad.com), CNS_FROM / CNS_TO (dd/MM/yyyy).
 cd /d "%~dp0"
 if not exist test-output mkdir test-output

@@ -27,7 +27,7 @@ public class BillEstimationService extends DevHisBase {
     private static final String TEMPLATE = System.getProperty("be.template", "Standard Consultation Package").trim();
     private static final String[] LAST_NAMES = {"Rahman", "Lim", "Kumar", "Wong", "Abdullah", "Singh", "Chong", "Ismail", "Nair", "Teoh", "Hashim", "Pillai", "Yusof", "Chua", "Ahmad", "Devi"};
 
-    public BillEstimationService() { super("Billing_BillEstimationService"); }
+    public BillEstimationService() { super("Billing_Bill Estimation"); }
 
     public static void main(String[] args) {
         BillEstimationService t = new BillEstimationService();
@@ -43,7 +43,7 @@ public class BillEstimationService extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Billing - Bill Estimation-Service", "Billing > Bill Estimation-Service",
+        meta("Billing - Bill Estimation", "Billing > Bill Estimation-Service",
                 "&#9888; Saves a REAL bill estimation: Add; pick a patient in Patient Search; last name; Bill Template + Add Bill Template; Submit; verify the toast and the new list row.");
 
         new LoginPage(page).login(BASE, USER, PASS);

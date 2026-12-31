@@ -1,124 +1,84 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.tests.ChargesFlow;
 
-// The page object is also named OpdBill — referenced by its fully-qualified name.
-
-/**
- * Billing &gt; <b>OPD Bill</b> (distinct from <b>OPD Charges</b> — see {@link com.kpj.pages.Billing_page.OpdBill}).
- *
- * <ol>
- *   <li>Open <b>Billing</b> → <b>OPD Bill</b>.</li>
- *   <li>Click the MRN patient-search icon → search → select the patient (popup closes itself on selection).</li>
- *   <li>Open Procedure Popup → pick a Procedure Name → select a Doctor for every service line it expands into →
- *       OK.</li>
- *   <li>Select the Cost Centre in Bill Details for every charge line.</li>
- *   <li>Click Save → accept every confirm alert that appears.</li>
- *   <li>Expect a success toast (Bill No. populated, charge lines persisted after a reload).</li>
- * </ol>
- */
-public class OpdBill extends DevHisBase {
+/** Billing &gt; OPD Bill for the outpatient made for these tests: every window, filter and tab, and an interim bill. A final bill is not made: it closes the charges the next run needs. */
+public class OpdBill extends ChargesFlow {
 
     public OpdBill() { super("Billing_OpdBill"); }
 
-    public static void main(String[] args) {
-        OpdBill t = new OpdBill();
-        try { t.run(); } finally { t.stop(); }
-    }
+    public static void main(String[] args) { OpdBill t = new OpdBill(); try { t.run(); } finally { t.stop(); } }
 
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
     @Override
     protected void body() {
-        meta("Billing - OPD Bill", "Billing > OPD Bill",
-                "Open OPD Bill, search+select a patient, add a procedure with doctors, set Cost Centre, Save and accept all alerts.");
-
-        LoginPage loginPage = new LoginPage(page);
-        loginPage.login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
-
-        com.kpj.pages.Billing_page.OpdBill opb =
-                new com.kpj.pages.Billing_page.OpdBill(page);
-
-        boolean onScreen = opb.navigateTo(BASE);
-        step(page, "Open OPD Bill screen", "Billing -> OPD Bill",
-                "The OPD Bill screen is shown", onScreen ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")",
-                onScreen ? "PASS" : "FAIL");
-        if (!onScreen) { addSummary("Result", "FAILED — screen not reached"); return; }
-
-        // "Visit is closed" (see OpdBill page object Javadoc) turned out live not to be tied to any one visit —
-        // it fired identically for multiple different, untouched OP visits in this QA environment. So rather than
-        // give up on the first candidate, try every candidate the patient picker offers today and use the first
-        // one that actually lets a procedure be added.
-        java.util.List<String> candidates = opb.candidateOpdMrnsFromPopup(8);
-        String patient = "";
-        String procedure = "";
-        java.util.List<String> before = java.util.Collections.emptyList();
-        java.util.List<String> newLines = java.util.Collections.emptyList();
-        java.util.List<String> triedButClosed = new java.util.ArrayList<>();
-        for (String mrn : candidates) {
-            if (!opb.searchByMrn(mrn)) continue;
-            before = opb.readChargeGridServiceNames();
-            procedure = opb.addProcedure("gen");
-            newLines = com.kpj.pages.Billing_page.OpdBill.diff(before, opb.readChargeGridServiceNames());
-            if (!procedure.isEmpty()) { patient = opb.lastPatient + " / " + opb.lastVisit; break; }
-            if (!opb.blockingMessage.isEmpty()) triedButClosed.add(mrn + " (" + opb.blockingMessage + ")");
-        }
-        step(page, "Click MRN patient search, search any patient, select the patient",
-                "Open patient picker -> Search -> pick a row's Select button -> popup closes",
-                "An OP visit is loaded (OP Visit No / Payor auto-select); popup closed",
-                patient.isEmpty() && candidates.isEmpty() ? "No OP patient with a visit could be loaded"
-                        : (patient.isEmpty() ? "Loaded " + candidates.size() + " candidate(s) but none had a usable visit" : "Loaded " + patient),
-                (patient.isEmpty() && candidates.isEmpty()) ? "FAIL" : "PASS");
-        if (candidates.isEmpty()) { addSummary("Result", "No OP patient available"); return; }
-
-        String procActual = procedure.isEmpty()
-                ? "No procedure could be added on any of " + candidates.size() + " candidate(s) tried"
-                        + (triedButClosed.isEmpty() ? "" : " — blocked: " + triedButClosed)
-                : "Added " + procedure + " -> new charge line(s): " + newLines
-                        + (triedButClosed.isEmpty() ? "" : " (skipped closed visit(s): " + triedButClosed + ")");
-        step(page, "Open Procedure Popup, select Procedure Name, select Doctor(s), OK",
-                "openProcedurePopup() -> pick a procedure -> assign a Doctor to every expanded service line -> OK",
-                "A procedure is added with a Doctor on each service line",
-                procActual, procedure.isEmpty() ? "FAIL" : "PASS");
-        if (procedure.isEmpty()) {
-            addSummary("Result", "FAILED — no candidate had an open visit: " + triedButClosed);
-            return;
-        }
-
-        int ccFixed = opb.ensureAllCostCentresSet();
-        step(page, "Select Cost Center in Bill Details for every charge line", "Every charge grid row needs a Cost Centre before Save",
-                "All charge lines have a Cost Centre", "Cost Centre set on " + ccFixed + " row(s) that were still \"--Select--\"", "PASS");
-
-        boolean saveResponded = opb.saveAndValidate();
-        // Save on this screen is a chain of up to four confirm alerts (interim/final bill, cost centers verified,
-        // close-visit, IC-not-validated — see OpdBill page object Javadoc), and IUDBillSaveOPD can answer HTTP 200
-        // with an empty body while the app surfaces a generic "KPJ Portal / Error!" toast — reproduced live
-        // 2026-08-25. So the grid state after a reload is the only trustworthy signal, not the response status.
-        java.util.List<String> missing = newLines.isEmpty() ? java.util.Collections.emptyList()
-                : opb.missingAfterReload(opb.lastPatient, newLines);
-        boolean saved = saveResponded && missing.isEmpty();
-        StringBuilder actual = new StringBuilder();
-        actual.append("IUDBillSaveOPD responded ").append(saveResponded ? "200, no error toast" : "with a problem");
-        if (!opb.lastToast.isEmpty()) actual.append(" | toast: \"").append(opb.lastToast).append("\"");
-        if (!opb.blockingMessage.isEmpty()) actual.append(" | blocked: \"").append(opb.blockingMessage).append("\"");
-        if (!newLines.isEmpty()) actual.append(" | after reload + re-select, missing charge line(s): ").append(missing.isEmpty() ? "none (persisted)" : missing);
-        // Use the screenshot saveAndValidate() captured the moment it saw the toast — by now the page has been
-        // reloaded (for the persistence check above) and any toast is long gone from a live page.screenshot().
-        if (opb.lastScreenshot != null) {
-            step(opb.lastScreenshot, "Click Save, accept all alerts", "Save (IUDBill) -> accept every confirm dialog -> verify by reload",
-                    "The OPD bill is saved successfully (success toast, Bill No. populated) AND charge lines survive a reload",
-                    actual.toString(), saved ? "PASS" : "FAIL");
-        } else {
-            step(page, "Click Save, accept all alerts", "Save (IUDBill) -> accept every confirm dialog -> verify by reload",
-                    "The OPD bill is saved successfully (success toast, Bill No. populated) AND charge lines survive a reload",
-                    actual.toString(), saved ? "PASS" : "FAIL");
-        }
-
-        addSummary("Patient", opb.lastPatient + " / " + opb.lastVisit);
-        addSummary("Procedure", opb.lastProcedure);
-        addSummary("Result", saved ? "Bill saved and verified persisted" : "NOT saved — see step 6 (\"KPJ Portal / Error!\" — known live defect)");
+        meta("Billing - OPD Bill", "Billing > OPD Bill", "Open the bill of the test patient " + OUTPATIENT + ", use every button and tab, and save an interim bill.");
+        if (!start(new BillingScreen(page, "", "OPD Bill", "/billing/opd-bill"))) return;
+        searchPatientWindow();
+        if (!findPatient("ob-mrn", OUTPATIENT)) { summary(); return; }
+        approvedAmount();
+        procedure();
+        hourly("Hourly charges", "ohName", "Hourly Charges");
+        discount("Discount & tax details", "ob-dpct", "ob-damt");
+        action("surcharge", () -> {
+            String said = screen.tapAndWait("Add surcharge", 4000);
+            if (said.contains("Not Any Surcharge")) manual("Add surcharge", "Click Add surcharge", "A surcharge is added", "No surcharge service is set up in this system. Message shown: \"" + said + "\"");
+            else result("Add surcharge", "Click Add surcharge", "A surcharge is added", said.toLowerCase().contains("success") || !screen.windowText().isEmpty(), "Shown: " + said + " " + BillingScreen.cut(screen.windowText(), 150), "Nothing happened. " + said);
+        });
+        filter("main input[placeholder='Filter services']");
+        report("Excel", "Click Excel", "An Excel file with the charges is downloaded", () -> screen.button("Excel"));
+        report("PDF", "Click PDF", "A PDF file with the charges is downloaded", () -> screen.button("PDF"));
+        tabs("Bill details", "Package service", "Package item", "Cancelled charges");
+        action("show all", () -> {
+            screen.fresh();
+            screen.box("Show all payor charges", true);
+            screen.waitLoaded(45);
+            result("Show all payor charges", "Select Show all payor charges", "The charges are listed", screen.ok() && !screen.rows().isEmpty(), screen.rows().size() + " charge line(s) shown", "No charge is shown.");
+            screen.box("Show all payor charges", false);
+            screen.waitLoaded(45);
+        });
+        boolean[] interim = {false};
+        action("all lines", () -> {
+            int lines = screen.costCenters(COST_CENTER);
+            screen.option("ob-vby", USER, "Validated by");
+            screen.box("Interim", true);
+            if (!result("Enter the details", "Select the cost center on every line, Validated by, and Interim", "All details are entered", screen.ok(), lines + " line(s) with cost center " + COST_CENTER + ", Validated by " + USER + ", Interim", "Not all details could be entered.")) return;
+            save("Save the interim bill with all lines", "Click Save and answer the questions", "A line that was not validated before, such as the medicine line, is sent without its validation date and the server refuses the whole bill. Validated by does not help.");
+        });
+        action("interim", () -> {
+            screen.problems.clear();
+            page.locator("main .ag-row").filter(new com.microsoft.playwright.Locator.FilterOptions().setHasText("MED-00001")).locator("input[type=checkbox]").nth(2).uncheck(new com.microsoft.playwright.Locator.UncheckOptions().setForce(true));
+            page.waitForTimeout(800);
+            int tabs = page.context().pages().size();
+            if (!save("Verify success toast message", "Clear Include on the medicine line, click Save and answer the questions", "The server refused the bill.")) return;
+            interim[0] = true;
+            com.kpj.pages.PdfReport.Result report = com.kpj.pages.PdfReport.capture(page, tabs, 20000);
+            System.out.println("REPORT interim bill: " + report.diagnostics);
+            boolean filled = report.text.toLowerCase().contains("robert");
+            String site = report.url.replaceAll("^(https?://[^/]+).*", "$1"), from = report.url.isEmpty() || report.url.startsWith(BASE) ? "" : " It is opened from another site (" + site + "), not from " + BASE + ".";
+            String bad = report.url.isEmpty() ? "No report opened after the save." : report.blank ? "The report shows no bill." + from : "The report opens, but the name of the patient is not printed on it." + from;
+            step(report.png != null ? report.png : page.screenshot(), "Bill report", "Look at the report that opens after Save", "The bill is shown with the name of the patient", filled ? "The bill is shown." + from : bad, filled ? "PASS" : "FAIL");
+            if (!filled) failed++;
+            for (com.microsoft.playwright.Page p : page.context().pages()) if (p != page) try { p.close(); } catch (Exception e) { System.out.println("close report: " + e.getMessage()); }
+            page.bringToFront();
+        });
+        if (interim[0]) action("interim stored", () -> {
+            BillingScreen bills = new BillingScreen(page, "", "Bill List", "/billing/bill-list");
+            screen.closeWindow();
+            bills.navigateViaMenu();
+            bills.lastYear("bl-from", "bl-to");
+            bills.enter("bl-mrn", OUTPATIENT, "MRN");
+            bills.tapAndWait("Search", 3000);
+            java.util.List<String> found = bills.rows();
+            String how = "Open List Of Bills, enter a date range of 1 year and MRN " + OUTPATIENT + ", click Search";
+            if (!bills.ok()) result("Verify entered data is stored", how, "The interim bill is listed", false, "", "The bills could not be searched: " + String.join("; ", bills.problems) + ".");
+            else if (found.isEmpty()) { screen.toastPng = null; manual("Verify entered data is stored", how, "The interim bill is listed", "The save showed the success message, but the interim bill is not in List Of Bills and OPD Bill has no list of saved bills. Please confirm with the developers where an interim bill can be seen."); }
+            else result("Verify entered data is stored", how, "The interim bill is listed", true, found.size() + " bill(s) of the patient. First: " + first(found), "");
+        });
+        action("final", () -> { screen.toastPng = null; manual("Final bill", "Look at the choices Final and Consolidated; they are not saved", "A final bill can be saved", "A final bill is not saved by the test: it closes the charges of the test patient, and the next run could not bill them again."); });
+        summary();
     }
 }

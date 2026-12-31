@@ -305,8 +305,11 @@ public class PatientActionScreen extends VisitListScreen {
         return "Patient Task " + task;
     }
 
-    public String fillApprovedAmount() {
-        String payor = pick("ca-payor", "", "Payor");
+    public String fillApprovedAmount() { return fillApprovedAmount(""); }
+
+    /** The amount for this payor, or for the first payor of the list for "". */
+    public String fillApprovedAmount(String wantedPayor) {
+        String payor = pick("ca-payor", wantedPayor, "Payor");
         type("ca-amt", "100", "GL Approved Amount");
         type("ca-ref", "GL" + stamp, "GL Reference No.");
         String status = pick("ca-status", "GL Approved", "Payor Status");

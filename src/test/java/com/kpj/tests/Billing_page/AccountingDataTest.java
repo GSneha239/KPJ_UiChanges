@@ -1,540 +1,192 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.core.DevHisBase;
 import com.kpj.pages.Billing_page.AccountingDataPage;
-import com.kpj.pages.LoginPage;
-import com.microsoft.playwright.Browser;
-import com.microsoft.playwright.BrowserContext;
-import com.microsoft.playwright.Page;
-import com.microsoft.playwright.Playwright;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.TestMethodOrder;
+import com.kpj.pages.Billing_page.AccountingDataPage.Line;
+import com.kpj.tests.BillingFlow;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
- * Billing &gt; Accounting Data - a basic check that the screen works for a normal user: opening it, fields, date range checks, patient type options, dropdowns, Search, records,
- * the no-records message, Clear and Save. 15 scenarios, taken from Accounting_Data_Test_Cases.xlsx (the workbook ID is named above each method; the
- * report shows only the plain scenario name and the workbook's Expected Result, unchanged).
- *
- * <p>Save is allowed on this screen and is really clicked, so no write guard is installed and {@code ReadOnlyScenarioTestBase} is not used. Nothing is
- * checked behind the screen (no service calls, no database). PASS only when the screen itself showed the expected result; FAIL when it did not;
- * SKIPPED when test data is missing (the reason is stated).</p>
- *
- * <p>Run: {@code mvn test "-Dtest=AccountingDataTest" "-Ddevhis.postrun=off" "-Ddevhis.report.stepNumbers=off" "-Ddevhis.report.plain=Billing_Accounting_Data"}
- * (or run-accounting-data.bat). Optional: {@code -Dad.daysBack=30} (how far back records are searched, at most 31).</p>
+ * Billing &gt; Accounting Data of the redesigned nHIS UI: dates, patient types, store, the ledger lines, the searches in the list, the five
+ * exports, Clear and Save. Save sends every listed line to the accounting records, so the browser always stops it.
  */
-@TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-public class AccountingDataTest extends DevHisBase {
+public class AccountingDataTest extends BillingFlow {
 
-    private static final int DAYS_BACK = Math.min(31, Integer.getInteger("ad.daysBack", 30));
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final String STORE = System.getProperty("ad.store", "CSSD");
 
-    private AccountingDataPage screen;
-    private String notReady = "";
-    private Playwright ownPw;
-    private Browser ownBrowser;
-    private int pass, fail, skipped;
-    private final long startedAt = System.currentTimeMillis();
-    private List<Map<String, String>> recent;      // the last-30-days search, run once and reused by the scenarios that read records
-    private final List<String> defects = new ArrayList<>();
+    private AccountingDataPage ad;
+    private LocalDate today, from;
+    private List<Line> opd = List.of();
 
-    public AccountingDataTest() { super("Billing_Accounting_Data"); }
+    public AccountingDataTest() { super("Billing_Accounting data"); }
 
-    // ---- set-up and report --------------------------------------------------------------------
-
-    @BeforeAll
-    void signIn() {
-        System.setProperty("devhis.report.stepNumbers", System.getProperty("devhis.report.stepNumbers", "off"));
-        meta("Billing > Accounting Data", "Billing", "Basic check of the Accounting Data screen: opening, fields, dropdowns, dates, search, records, Clear and Save");
-        String user = setting("devhis.user", "DEVHIS_USER"), pwd = setting("devhis.pass", "DEVHIS_PASS");
-        ownPw = Playwright.create();
-        ownBrowser = ownPw.chromium().launch(DevHisBase.launchOptions());
-        BrowserContext ctx = ownBrowser.newContext(DevHisBase.contextOptions());
-        Page p = ctx.newPage();
-        DevHisBase.ensureLargeWindow(p);
-        attach(ownPw, ownBrowser, ctx, p);
-        if (user.isEmpty() || pwd.isEmpty()) {
-            notReady = "the login details were not supplied (set DEVHIS_USER and DEVHIS_PASS)";
-            step("Sign in", "Read the login details", "The login details are available", "Not supplied - nothing was run", "SKIPPED");
-            return;
-        }
-        try {
-            screen = new AccountingDataPage(page);
-            new LoginPage(page).login(BASE, user, pwd);
-            step("Sign in", "Sign in to the application", "The user is signed in", "Signed in successfully", "PASS");
-        } catch (Throwable e) {
-            notReady = "sign-in failed";
-            step("Sign in", "Sign in to the application", "The user is signed in", "Sign-in failed, so nothing was run", "FAIL");
-        }
+    public static void main(String[] args) {
+        AccountingDataTest t = new AccountingDataTest();
+        try { t.run(); } finally { t.stop(); }
     }
 
-    @AfterAll
-    void writeReport() {
-        addSummary("Total execution time", String.format("%.0f seconds", (System.currentTimeMillis() - startedAt) / 1000.0));
-        addSummary("Scenarios", (pass + fail + skipped) + " - PASS " + pass + " / FAIL " + fail + " / BLOCKED OR SKIPPED " + skipped + ". Skipped scenarios are never counted as passed.");
-        addSummary("Save", "Save is allowed on this screen and was really clicked in the Save scenarios.");
-        addSummary("Known Defects", defects.isEmpty() ? "none - every executed scenario matched its Expected Result" : String.join("  ||  ", defects));
-        try {
-            run();                       // browser already attached: this only writes test-output/reports/<name>.html
-        } finally {
-            try { if (ownBrowser != null) ownBrowser.close(); } catch (Exception ignore) { }
-            try { if (ownPw != null) ownPw.close(); } catch (Exception ignore) { }
-        }
-    }
+    @org.junit.jupiter.api.Test
+    void execute() { try { run(); } finally { stop(); } }
 
     @Override
-    protected void body() { }
+    protected void body() {
+        meta("Billing - Accounting data", "Billing > Accounting Data", "Search the ledger lines in every way, check their amounts, use the searches in the list and every export, and check Clear and Save. Nothing is saved.");
+        ad = new AccountingDataPage(page);
+        if (!start(ad)) return;
+        ad.neverSave();
+        today = ad.now();
+        from = today.minusDays(30); // 1 month: the screen refuses a range of more than 31 days
 
-    // ---- one scenario = one report row ---------------------------------------------------------
-
-    private interface Check { String[] run() throws Exception; }
-
-    private void check(String name, String did, String expected, Check c) {
-        String status, actual;
-        if (!notReady.isEmpty()) {
-            status = "SKIPPED";
-            actual = "Not run - " + notReady;
-        } else {
-            try {
-                String[] r = c.run();
-                status = r[0];
-                actual = r[1];
-            } catch (Throwable e) {
-                status = "FAIL";
-                actual = "The test could not finish this check on the screen";
-            }
-        }
-        if ("FAIL".equals(status)) defects.add(name + ": " + actual);
-        step(page, name, "What the test did: " + did, expected, actual, status);
-        if ("PASS".equals(status)) pass++; else if ("SKIPPED".equals(status)) skipped++; else fail++;
-        Assumptions.assumeFalse("SKIPPED".equals(status), actual);
-        if (!"PASS".equals(status)) Assertions.fail(name + ": " + actual);
+        firstView();
+        action("opd", () -> { if (month(0, "OPD", "OP")) opd = ad.lines; });
+        if (!opd.isEmpty()) { details(); listSearches(); exports(); }
+        action("ipd", () -> month(1, "IPD", "IP"));
+        action("all", this::everything);
+        emptyPeriod();
+        store();
+        clearAndSave();
+        summary();
     }
 
-    private static String[] ok(String text) { return new String[]{"PASS", text}; }
-    private static String[] bad(String text) { return new String[]{"FAIL", text}; }
-    private static String[] noData(String what) { return new String[]{"SKIPPED", "Skipped - there are no " + what + " on this environment to test with"}; }
-
-    private static String setting(String property, String env) {
-        String v = System.getProperty(property);
-        if (v == null || v.isBlank()) v = System.getenv(env);
-        return v == null ? "" : v.trim();
+    private void firstView() {
+        action("first view", () -> {
+            String location = ad.chosen("acc-loc"), store = ad.chosen("acc-store");
+            result("Values when the page opens", "Look at the filters and the list", "The Location is selected, OPD is selected and the list is empty", location.startsWith("KPJ") && page.locator("#acc-pt-0").isChecked() && ad.records() == 0,
+                    "Location " + location + ", Store " + store + ", Patient Type OPD, 0 records", "Location shows \"" + location + "\" and the list shows " + ad.records() + " record(s).");
+            String said = ad.tapAndWait("Save", 4000);
+            result("Save with an empty list", "Click Save before a search", "A message asks to select accounting data", said.toLowerCase().contains("select accounting data"), "Message shown: \"" + said + "\"", "No message was shown.");
+        });
     }
 
-    private static final String NOT_OPEN = "Accounting Data did not open from the Billing menu";
-
-    /** Open the screen only when it is not already open (the browser session is reused for every scenario). */
-    private boolean open() {
-        if (screen.isOpen()) return true;
-        screen.dismissModals();
-        return screen.openFromMenu();
+    private void emptyPeriod() {
+        action("empty period", () -> {
+            ad.dates(LocalDate.of(2001, 1, 1), LocalDate.of(2001, 1, 5));
+            boolean set = ad.ok();
+            String said = ad.searchLedger();
+            result("Search a period without records", "Enter 01/01/2001 to 05/01/2001 and click Search", "The list is empty and a message says that no records are found", set && ad.records() == 0 && said.toLowerCase().contains("no record"), "Message shown: \"" + said + "\"",
+                    "The list shows " + ad.records() + " record(s)" + (said.isEmpty() ? " and no message is shown." : "."));
+        });
     }
 
-    /** Fill the filters and search once. */
-    private boolean searchFor(String from, String to, int patientType) {
-        screen.setDate(AccountingDataPage.TO, to);
-        screen.setDate(AccountingDataPage.FROM, from);
-        screen.choosePatientType(patientType);
-        return screen.search();
+    /** Searches the last 30 days for OPD or IPD; true when ledger lines were listed. */
+    private boolean month(int type, String name, String visit) {
+        String dates = ad.dates(from, today);
+        boolean set = ad.ok() && ad.patientType(type);
+        ad.searchLedger();
+        int n = ad.lines.size();
+        if (!result("Search with a date range of 1 month - " + name, "Enter a date range of 1 month, select " + name + " and click Search", "The ledger lines are listed", set && n > 0 && ad.records() >= n, dates + ". " + n + " ledger line(s). First: " + first(ad.rows()), "No ledger lines are listed.")) return false;
+        long other = count(l -> !l.visit().startsWith(visit)), stock = count(l -> l.visit().startsWith("INV"));
+        result(name + " lists only " + name + " records", "Look at the visit type of the ledger lines", "Only " + name + " records are listed", other == 0, "All " + n + " lines are " + name,
+                other + " of the " + n + " lines are not " + name + (stock == other ? ": they are inventory records, such as " + example(l -> l.visit().startsWith("INV")) : "") + ".");
+        return true;
     }
 
-    private boolean searchRecent(int patientType) { return searchFor(AccountingDataPage.daysAgo(DAYS_BACK), AccountingDataPage.daysAgo(0), patientType); }
-
-    private static final String NO_ANSWER = "Search gave no answer (no records and no message), so the list could not be checked";
-
-    /** Records of the last DAYS_BACK days for all patients, searched with the default Location and Store. Searched once and reused only
-     *  when the search really answered; a failed search is never stored, so a later scenario cannot read stale rows. Null = search gave no answer. */
-    private List<Map<String, String>> recentRecords() {
-        if (recent == null) {
-            if (!searchRecent(2)) return null;
-            recent = screen.rows();
-        }
-        return recent;
+    private void everything() {
+        String dates = ad.dates(from, today);
+        boolean set = ad.ok() && ad.patientType(2);
+        ad.searchLedger();
+        int n = ad.lines.size();
+        long op = count(l -> l.visit().startsWith("OP")), ip = count(l -> l.visit().startsWith("IP"));
+        if (!result("Search with a date range of 1 month - All", "Enter a date range of 1 month, select All and click Search", "OPD and IPD records are listed", set && op > 0 && ip > 0, dates + ". " + n + " ledger line(s): " + op + " OPD, " + ip + " IPD, " + (n - op - ip) + " others", "OPD and IPD records are not both listed (" + op + " OPD, " + ip + " IPD).")) return;
+        double debit = 0, credit = 0;
+        Map<String, Double> left = new LinkedHashMap<>();
+        for (Line l : ad.lines) { debit += l.debit(); credit += l.credit(); left.merge(l.type() + " " + l.number(), l.debit() - l.credit(), Double::sum); }
+        String shownDebit = ad.find("Total debit ([\\d,.]+)"), shownCredit = ad.find("Total credit ([\\d,.]+)");
+        result("Totals of the list", "Add up the debit and the credit of the lines", "The totals on the screen are the same", same(shownDebit, debit) && same(shownCredit, credit), "Total debit " + shownDebit + ", total credit " + shownCredit,
+                "The screen shows debit " + shownDebit + " and credit " + shownCredit + ", but the lines add up to " + money(debit) + " and " + money(credit) + ".");
+        List<String> uneven = new ArrayList<>();
+        left.forEach((k, v) -> { if (Math.abs(v) > 0.005) uneven.add(k + " (" + money(v) + ")"); });
+        result("Debit and credit of each transaction", "Compare the debit and the credit of each transaction", "Debit and credit are equal", uneven.isEmpty(), "Debit and credit are equal in all " + left.size() + " transactions",
+                "Total debit " + shownDebit + ", total credit " + shownCredit + ". Debit and credit are not equal in " + uneven.size() + " of " + left.size() + " transactions, such as " + String.join(", ", uneven.subList(0, Math.min(5, uneven.size()))) + ".");
     }
 
-    /** A row that carries accounting data (the screen also lists filler rows made of dashes). */
-    private static boolean realRow(Map<String, String> r) {
-        return !r.get("ledgername").isBlank() && !r.get("ledgername").matches("-+") && !r.get("date").startsWith("1900");
+    private void details() {
+        action("details", () -> {
+            String a = from.toString(), b = today.toString();
+            long outside = count(l -> l.date().length() < 10 || l.date().substring(0, 10).compareTo(a) < 0 || l.date().substring(0, 10).compareTo(b) > 0);
+            result("Transaction dates", "Look at the transaction date of the ledger lines", "Every date is inside the date range", outside == 0, "All " + ad.lines.size() + " lines are from " + from.format(DAY) + " to " + today.format(DAY), outside + " line(s) have a date outside the range.");
+            long incomplete = count(l -> l.number().isEmpty() || l.type().isEmpty() || l.visit().isEmpty()), unnamed = count(l -> l.ledger().isEmpty());
+            result("Details of the ledger lines", "Look at the ledger name and the number of each line", "Every line has a ledger name and a number", incomplete == 0 && unnamed == 0, "All " + ad.lines.size() + " lines are complete",
+                    unnamed + " of the " + ad.lines.size() + " lines have no ledger name" + (unnamed > 0 ? ", such as " + example(l -> l.ledger().isEmpty()) : "") + (incomplete > 0 ? "; " + incomplete + " have no number or type" : "") + ".");
+        });
     }
 
-    private static List<Map<String, String>> real(List<Map<String, String>> rows) {
-        List<Map<String, String>> out = new ArrayList<>();
-        for (Map<String, String> r : rows) if (realRow(r)) out.add(r);
-        return out;
+    private void listSearches() {
+        action("list searches", () -> {
+            String number = known();
+            int all = ad.records();
+            ad.searchInList(number);
+            result("Search in list", "Enter " + number + " in Search in list", "Only the lines of " + number + " are listed", onlyShows(number, all), ad.records() + " of " + all + " records shown. First: " + first(ad.rows()), "Other records are listed too, or none.");
+            ad.searchInList("");
+            ad.filter("InvoiceNo", number);
+            result("Filter a column", "Enter " + number + " in the box under InvoiceNo", "Only the lines of " + number + " are listed", onlyShows(number, all), ad.records() + " of " + all + " records shown. First: " + first(ad.rows()), "Other records are listed too, or none.");
+            ad.filter("InvoiceNo", "");
+            result("Remove the filter", "Empty the box", "All records are listed again", ad.records() == all, all + " records", "The list shows " + ad.records() + " of " + all + " records.");
+        });
     }
 
-    private static String ddmmyyyy(java.time.LocalDate d) { return d.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")); }
-
-    // ---- scenarios ------------------------------------------------------------------------------
-
-    /** Workbook case(s) ACD_001. */
-    @Test
-    @Order(1)
-    @DisplayName("Accounting Data screen opens successfully")
-    void accountingDataScreenOpensSuccessfully() {
-        check("Accounting Data screen opens successfully",
-                "Expand Billing in the sidebar.; Click Accounting Data.",
-                "The Accounting Data screen opens with the title ACCOUNTING DATA. No script error is shown and the page requests return successfully.",
-                this::opens);
+    private boolean onlyShows(String number, int all) {
+        List<String> rows = ad.rows();
+        return ad.ok() && !rows.isEmpty() && ad.records() < all && rows.stream().allMatch(r -> r.contains(number));
     }
 
-    /** Workbook case(s) ACD_002. */
-    @Test
-    @Order(2)
-    @DisplayName("All required fields are displayed")
-    void allRequiredFieldsAreDisplayed() {
-        check("All required fields are displayed",
-                "Observe the filter area, the list and the buttons.",
-                "Location, From Date, To Date, Store, Patient Type (OPD, IPD, All) and Search are shown. The Accounting Detail List grid, the pager, Save and Clear are shown.",
-                this::fieldsShown);
+    private void exports() {
+        String number = opd.isEmpty() ? "" : known(), empty = "The records are not in it: %s is missing, although the list shows %d records.";
+        action("copy", () -> {
+            int all = ad.records();
+            String said = ad.tapAndWait("Copy", 8000), n = said.replaceAll("(?i).*copied ([\\d,]+) row.*", "$1").replace(",", "");
+            result("Copy", "Click Copy", "The listed records are copied", n.equals(String.valueOf(all)), "Message shown: \"" + said + "\"", "The list shows " + all + " records, but they are not copied.");
+        });
+        for (String kind : List.of("CSV", "Excel")) action(kind, () -> {
+            int all = ad.records();
+            String text = ad.fileText(kind);
+            result(kind, "Click " + kind, "A file with the listed records is downloaded", text != null && text.contains(number), "The file has the records, such as " + number, text == null ? "No file was downloaded." : "The file is downloaded, but it only has the headings. " + String.format(empty, number, all));
+        });
+        for (String kind : List.of("PDF", "Print")) report(kind, "Click " + kind, "A page with the listed records is shown", number, () -> ad.button(kind));
     }
 
-    /** Workbook case(s) ACD_003. */
-    @Test
-    @Order(3)
-    @DisplayName("Default values are displayed correctly")
-    void defaultValuesAreDisplayedCorrectly() {
-        check("Default values are displayed correctly",
-                "Observe the default values of all filters.",
-                "Location shows the logged-in location (KPJ KLANG). From Date and To Date show today's date in dd/mm/yyyy. Store shows -Select-. Patient Type OPD is selected. The grid is empty.",
-                this::defaultValues);
+    private void store() {
+        action("store", () -> {
+            ad.dates(from, today);
+            ad.patientType(0);
+            String store = ad.option("acc-store", STORE, "Store");
+            boolean set = ad.ok();
+            ad.searchLedger();
+            long before = opd.stream().filter(l -> l.visit().startsWith("INV")).count(), now = count(l -> l.visit().startsWith("INV"));
+            result("Search with a store", "Select the store " + STORE + " and click Search", "Only the inventory records of this store are listed", set && ad.ok() && now < before, store + ": " + now + " inventory line(s), and " + before + " without a store",
+                    "The store makes no difference: " + now + " inventory line(s) are listed, the same as without a store (" + before + ").");
+        });
     }
 
-    /** Workbook case(s) ACD_029. */
-    @Test
-    @Order(4)
-    @DisplayName("Search retrieves accounting records")
-    void searchRetrievesAccountingRecords() {
-        check("Search retrieves accounting records",
-                "Search a range that has data.; Compare the grid with the data of the bills and deposits.",
-                "Each row shows the ledger, date, debit or credit amount, narration, transaction number, transaction date, transaction type and visit type correctly.",
-                this::searchRetrieves);
+    private void clearAndSave() {
+        action("clear", () -> {
+            int before = ad.records();
+            ad.tap("Clear");
+            page.waitForTimeout(1200);
+            boolean empty = ad.records() == 0 && ad.rows().isEmpty(), dates = ad.value("acc-from").isEmpty() && ad.value("acc-to").isEmpty() && ad.chosen("acc-store").contains("Select") && page.locator("#acc-pt-0").isChecked();
+            result("Clear", "Click Clear", "The list is empty and the filters are back to their first values", empty && dates, "The list was emptied (" + before + " records before) and the filters were reset", (empty ? "" : "The list still shows " + ad.records() + " records. ") + (dates ? "" : "The filters were not reset."));
+        });
+        action("save", () -> {
+            ad.fresh();
+            manual("Save", "Search and click Save", "A success message appears and the ledger lines are stored", "Save was not tested: it sends every listed ledger line of the hospital to the accounting records at once, without asking \"Are you sure?\", and the screen has no button to undo it.");
+        });
     }
 
-    /** Workbook case(s) ACD_032. */
-    @Test
-    @Order(5)
-    @DisplayName("The list shows only real records")
-    void theListShowsOnlyRealRecords() {
-        check("The list shows only real records",
-                "Search a range that has data.; Look for rows filled with dashes and the date 01/01/1900.",
-                "Rows that carry no accounting data (dashes, 01/01/1900, 0 debit and 0 credit) are not shown in the list, or are clearly intended as separators.",
-                this::realRecordsOnly);
-    }
+    private long count(Predicate<Line> which) { return ad.lines.stream().filter(which).count(); }
 
-    /** Workbook case(s) ACD_024. */
-    @Test
-    @Order(6)
-    @DisplayName("OPD selection displays OPD records")
-    void opdSelectionDisplaysOpdRecords() {
-        check("OPD selection displays OPD records",
-                "Select OPD.; Select a date range that has data.; Click Search.",
-                "Only OP records are listed (Visit Type OP).",
-                this::opd);
-    }
+    private String example(Predicate<Line> which) { return ad.lines.stream().filter(which).findFirst().map(l -> l.type() + " " + l.number()).orElse(""); }
 
-    /** Workbook case(s) ACD_025. */
-    @Test
-    @Order(7)
-    @DisplayName("IPD selection displays IPD records")
-    void ipdSelectionDisplaysIpdRecords() {
-        check("IPD selection displays IPD records",
-                "Select IPD.; Select a date range that has data.; Click Search.",
-                "Only IP records are listed (Visit Type IP).",
-                this::ipd);
-    }
+    /** A bill number to look for in the list and in the exports. */
+    private String known() { return opd.stream().filter(l -> l.type().equals("Bill")).findFirst().orElse(opd.get(0)).number(); }
 
-    /** Workbook case(s) ACD_026, ACD_027. */
-    @Test
-    @Order(8)
-    @DisplayName("All selection displays both types of records")
-    void allSelectionDisplaysBothTypesOfRecords() {
-        check("All selection displays both types of records",
-                "Select All.; Select 01/12/2026 to 15/12/2026.; Click Search.; Select OPD, then IPD, then All.",
-                "OP and IP records are both listed. Selecting one option clears the previous one. Only one option is selected at a time.",
-                this::allTypes);
-    }
+    private static boolean same(String shown, double value) { try { return Math.abs(Double.parseDouble(shown.replace(",", "")) - value) < 0.02; } catch (NumberFormatException e) { return false; } }
 
-    /** Workbook case(s) ACD_007, ACD_006. */
-    @Test
-    @Order(9)
-    @DisplayName("Location dropdown works correctly")
-    void locationDropdownWorksCorrectly() {
-        check("Location dropdown works correctly",
-                "Set Location to -Select-.; Click Search.; Click the Location dropdown.",
-                "A warning asking the user to select a location is shown. No search is sent and the grid stays unchanged. -Select- and KPJ KLANG are listed. KPJ KLANG is selected by default.",
-                this::location);
-    }
-
-    /** Workbook case(s) ACD_020, ACD_022. */
-    @Test
-    @Order(10)
-    @DisplayName("Store dropdown works correctly")
-    void storeDropdownWorksCorrectly() {
-        check("Store dropdown works correctly",
-                "Click the Store dropdown.; Select a store.; Click Search.",
-                "-Select- followed by the available stores (for example Administration) are listed. Only records of the selected store are listed.",
-                this::store);
-    }
-
-    /** Workbook case(s) ACD_009, ACD_013, ACD_010. */
-    @Test
-    @Order(11)
-    @DisplayName("Date range validation works correctly")
-    void dateRangeValidationWorksCorrectly() {
-        check("Date range validation works correctly",
-                "Enter From Date later than To Date.; Click Search.; Enter From Date more than a year before To Date.; Click Search.; Enter the same date in From Date and To Date.; Click Search.",
-                "The warning From Date cannot be greater than To Date! is shown. No search request is sent. The warning Date range should not exceed 31 days! is shown. No search is sent. The search runs and returns the records of that single date.",
-                this::dateRange);
-    }
-
-    /** Workbook case(s) ACD_028. */
-    @Test
-    @Order(12)
-    @DisplayName("No records message appears correctly")
-    void noRecordsMessageAppearsCorrectly() {
-        check("No records message appears correctly",
-                "Select a date range with no accounting data.; Click Search.",
-                "The toast No records found! is shown and the grid is empty.",
-                this::noRecords);
-    }
-
-    /** Workbook case(s) ACD_051. */
-    @Test
-    @Order(13)
-    @DisplayName("Clear button resets the filters")
-    void clearButtonResetsTheFilters() {
-        check("Clear button resets the filters",
-                "Search a range that has data.; Click Clear.",
-                "The grid is emptied and the filters return to their default values.",
-                this::clearResets);
-    }
-
-    /** Workbook case(s) ACD_047. */
-    @Test
-    @Order(14)
-    @DisplayName("Save with an empty list shows a warning")
-    void saveWithAnEmptyListShowsAWarning() {
-        check("Save with an empty list shows a warning",
-                "Open the screen without searching.; Click Save.",
-                "A warning asking the user to select accounting data is shown. Nothing is saved.",
-                this::saveEmpty);
-    }
-
-    /** Workbook case(s) ACD_048. */
-    @Test
-    @Order(15)
-    @DisplayName("Save operation displays the correct message")
-    void saveOperationDisplaysTheCorrectMessage() {
-        check("Save operation displays the correct message",
-                "Search a range that has data.; Click Save.",
-                "The accounting data is saved and a success message is shown. The saved rows are exactly the rows meant to be saved.",
-                this::saveOnce);
-    }
-
-    // ================================================================================================
-    // Checks
-    // ================================================================================================
-
-    private String[] opens() {
-        if (!open()) return bad(NOT_OPEN);
-        if (!screen.headerText().toUpperCase().contains("ACCOUNTING DATA")) return bad("The screen opened but its title reads \"" + screen.headerText() + "\"");
-        return ok("The Accounting Data screen opened from the Billing menu");
-    }
-
-    private String[] fieldsShown() {
-        if (!open()) return bad(NOT_OPEN);
-        List<String> missing = new ArrayList<>();
-        String[][] fields = {{AccountingDataPage.LOCATION, "Location"}, {AccountingDataPage.FROM, "From Date"}, {AccountingDataPage.TO, "To Date"}, {AccountingDataPage.STORE, "Store"}};
-        for (String[] f : fields) if (!screen.fieldShown(f[0])) missing.add(f[1]);
-        if (screen.patientTypeCount() != 3) missing.add("Patient Type (OPD, IPD, All)");
-        String[][] buttons = {{AccountingDataPage.SEARCH_BTN, "Search"}, {AccountingDataPage.SAVE_BTN, "Save"}, {AccountingDataPage.CLEAR_BTN, "Clear"}, {AccountingDataPage.GRID, "the Accounting Detail List"}};
-        for (String[] b : buttons) if (!screen.shown(b[0])) missing.add(b[1]);
-        if (!missing.isEmpty()) return bad("These are not displayed: " + String.join(", ", missing));
-        return ok("Location, From Date, To Date, Store, Patient Type, Search, Save, Clear and the Accounting Detail List are all displayed");
-    }
-
-    private String[] defaultValues() {
-        if (!open()) return bad(NOT_OPEN);
-        List<String> wrong = new ArrayList<>();
-        if (screen.selectedText(AccountingDataPage.LOCATION).startsWith("-")) wrong.add("no location is selected");
-        if (!screen.date(AccountingDataPage.FROM).equals(AccountingDataPage.today()) || !screen.date(AccountingDataPage.TO).equals(AccountingDataPage.today())) wrong.add("the dates are not today's date");
-        if (!screen.selectedText(AccountingDataPage.STORE).startsWith("-")) wrong.add("a store is already selected");
-        if (!screen.patientTypeSelected(0)) wrong.add("OPD is not selected");
-        if (screen.rowCount() != 0) wrong.add("the list already shows records");
-        if (!wrong.isEmpty()) return bad("The starting values are wrong: " + String.join(", ", wrong));
-        return ok("Location is selected, both dates are today, Store is empty, OPD is selected and the list is empty");
-    }
-
-    private String[] searchRetrieves() {
-        if (!open()) return bad(NOT_OPEN);
-        List<Map<String, String>> all = recentRecords();
-        if (all == null) return bad(NO_ANSWER);
-        List<Map<String, String>> rows = real(all);
-        if (rows.isEmpty()) return noData("accounting records in the last " + DAYS_BACK + " days");
-        for (Map<String, String> r : rows)
-            if (r.get("transno").isBlank() || r.get("transtype").isBlank() || r.get("visittype").isBlank() || r.get("date").isBlank() || (r.get("debit").isBlank() && r.get("credit").isBlank()))
-                return bad("A listed record is missing details (ledger " + r.get("ledgername") + ", transaction " + r.get("transno") + ")");
-        return ok("Search listed " + rows.size() + " record(s), each with its ledger, date, amount, transaction number, transaction type and visit type");
-    }
-
-    private String[] realRecordsOnly() {
-        if (!open()) return bad(NOT_OPEN);
-        List<Map<String, String>> all = recentRecords();
-        if (all == null) return bad(NO_ANSWER);
-        if (all.isEmpty()) return noData("accounting records in the last " + DAYS_BACK + " days");
-        int filler = all.size() - real(all).size();
-        if (filler > 0) return bad(filler + " of the " + all.size() + " rows in the list are empty filler rows (only dashes and the date 01/01/1900)");
-        return ok("All " + all.size() + " rows in the list are real records");
-    }
-
-    /** OPD / IPD: choose the option, search, and check every listed record is of that type. */
-    private String[] onlyType(int option, String visit, String label) {
-        if (!open()) return bad(NOT_OPEN);
-        if (!searchRecent(option)) return bad(NO_ANSWER);
-        if (!screen.patientTypeSelected(option)) return bad(label + " is not selected after choosing it");
-        List<Map<String, String>> rows = real(screen.rows());
-        if (rows.isEmpty()) return noData(label + " accounting records in the last " + DAYS_BACK + " days");
-        for (Map<String, String> r : rows) if (!r.get("visittype").toUpperCase().startsWith(visit)) return bad("The " + label + " search also listed a " + r.get("visittype") + " record");
-        return ok("Only " + label + " records were listed (" + rows.size() + ")");
-    }
-
-    private String[] opd() { return onlyType(0, "OP", "OPD"); }
-    private String[] ipd() { return onlyType(1, "IP", "IPD"); }
-
-    private String[] allTypes() {
-        if (!open()) return bad(NOT_OPEN);
-        for (int i : new int[]{0, 1, 2}) {                         // only the chosen option is active
-            screen.choosePatientType(i);
-            int active = 0;
-            for (int k = 0; k < 3; k++) if (screen.patientTypeSelected(k)) active++;
-            if (active != 1 || !screen.patientTypeSelected(i)) return bad("After choosing option " + (i + 1) + ", " + active + " options were active");
-        }
-        if (!searchRecent(2)) return bad(NO_ANSWER);                   // a fresh All search, not an older one
-        boolean op = false, ip = false;
-        for (Map<String, String> r : real(screen.rows())) { if (r.get("visittype").toUpperCase().startsWith("OP")) op = true; if (r.get("visittype").toUpperCase().startsWith("IP")) ip = true; }
-        if (!op && !ip) return noData("accounting records in the last " + DAYS_BACK + " days");
-        if (!(op && ip)) return noData((op ? "IPD" : "OPD") + " records among the last " + DAYS_BACK + " days to compare with");
-        return ok("Only the chosen option was active each time, and the All search listed both OPD and IPD records");
-    }
-
-    private String[] location() {
-        if (!open()) return bad(NOT_OPEN);
-        List<String> o = screen.options(AccountingDataPage.LOCATION);
-        String original = screen.selectedText(AccountingDataPage.LOCATION);
-        int back = Math.max(1, o.indexOf(original));
-        if (o.size() < 2) return bad("The Location list has no choices (" + o + ")");
-        try {
-            screen.selectIndex(AccountingDataPage.LOCATION, 0);
-            screen.searchExpectingWarning();
-            if (!screen.hasMessage("location")) return bad("Search without a location showed " + screen.messageText());
-            String warning = screen.messageText();
-            screen.selectIndex(AccountingDataPage.LOCATION, back);
-            if (!screen.selectedText(AccountingDataPage.LOCATION).equals(original)) return bad("Choosing " + original + " in the Location list did not work");
-            if (!searchRecent(2)) return bad(NO_ANSWER);
-            if (screen.hasMessage("location")) return bad("Search with " + original + " selected still asked for a location");
-            int rows = real(screen.rows()).size();
-            if (rows == 0 && !screen.hasMessage("no records found")) return bad("Search with " + original + " showed no records and no message");
-            return ok("Searching without a location showed " + warning + "; searching with " + original + " selected " + (rows > 0 ? "listed " + rows + " record(s)" : "showed " + screen.messageText()));
-        } finally {
-            screen.selectIndex(AccountingDataPage.LOCATION, back);
-        }
-    }
-
-    private String[] store() {
-        if (!open()) return bad(NOT_OPEN);
-        List<String> o = screen.options(AccountingDataPage.STORE);
-        if (o.size() < 2) return bad("The Store list has no choices (" + o + ")");
-        List<Map<String, String>> allList = recentRecords();
-        if (allList == null) return bad(NO_ANSWER);
-        int allStores = allList.size();
-        try {
-            screen.selectIndex(AccountingDataPage.STORE, 1);
-            if (!screen.selectedText(AccountingDataPage.STORE).equals(o.get(1))) return bad("Choosing " + o.get(1) + " in the Store list did not work");
-            if (!searchRecent(2)) return bad(NO_ANSWER);
-            if (screen.rowCount() == 0 && !screen.hasMessage("no records found")) return bad("Search with store " + o.get(1) + " showed no records and no message");
-            int one = screen.rows().size();
-            if (one > allStores) return bad("Store " + o.get(1) + " lists " + one + " rows, more than all stores together (" + allStores + ")");
-            return ok("The Store list offers " + (o.size() - 1) + " store(s); searching store " + o.get(1) + " listed " + one + " row(s) (all stores: " + allStores + ")");
-        } finally {
-            screen.selectIndex(AccountingDataPage.STORE, 0);
-        }
-    }
-
-    private String[] dateRange() {
-        if (!open()) return bad(NOT_OPEN);
-        String typed = AccountingDataPage.daysAgo(3);
-        screen.setDate(AccountingDataPage.FROM, typed);
-        String shown = screen.date(AccountingDataPage.FROM);
-        if (!shown.equals(typed) || !shown.matches("\\d{2}/\\d{2}/\\d{4}")) return bad("Typing " + typed + " in From Date shows \"" + shown + "\" (expected dd/mm/yyyy)");
-        List<String> done = new ArrayList<>();
-        screen.setDate(AccountingDataPage.TO, AccountingDataPage.daysAgo(0));
-        screen.setDate(AccountingDataPage.FROM, ddmmyyyy(java.time.LocalDate.now().plusDays(5)));
-        screen.searchExpectingWarning();
-        if (!screen.hasMessage("cannot be greater than To Date")) return bad("From Date later than To Date showed " + screen.messageText());
-        done.add(screen.messageText());
-        screen.setDate(AccountingDataPage.FROM, AccountingDataPage.daysAgo(400));
-        screen.searchExpectingWarning();
-        if (!screen.hasMessage("should not exceed 31 days")) return bad("A range of more than 31 days showed " + screen.messageText());
-        done.add(screen.messageText());
-        screen.setDate(AccountingDataPage.FROM, AccountingDataPage.daysAgo(DAYS_BACK));
-        if (!screen.search()) return bad("A valid date range gave no answer from Search");
-        if (screen.hasMessage("cannot be greater") || screen.hasMessage("should not exceed")) return bad("A valid date range showed a date warning: " + screen.messageText());
-        return ok("Dates are shown as dd/mm/yyyy. From Date after To Date showed " + done.get(0) + "; over 31 days showed " + done.get(1) + "; a valid range was accepted");
-    }
-
-    private String[] noRecords() {
-        if (!open()) return bad(NOT_OPEN);
-        if (!searchFor("01/01/1990", "01/01/1990", 2)) return bad(NO_ANSWER);
-        if (screen.rowCount() > 0) return noData("dates without records (01/01/1990 has records)");
-        if (!screen.hasMessage("no records found")) return bad("A search with no records showed " + screen.messageText());
-        return ok("The message " + screen.messageText() + " was shown and the list is empty");
-    }
-
-    private String[] clearResets() {
-        if (!open()) return bad(NOT_OPEN);
-        if (screen.rowCount() == 0 && !searchRecent(1)) return bad(NO_ANSWER);   // make sure there is something to clear
-        int before = screen.rowCount();
-        screen.choosePatientType(1);
-        screen.clear();
-        List<String> wrong = new ArrayList<>();
-        if (screen.rowCount() != 0) wrong.add("the list still shows records");
-        if (!screen.date(AccountingDataPage.FROM).equals(AccountingDataPage.today()) || !screen.date(AccountingDataPage.TO).equals(AccountingDataPage.today())) wrong.add("the dates are not today's date");
-        if (!screen.selectedText(AccountingDataPage.STORE).startsWith("-")) wrong.add("Store is still selected");
-        if (!screen.patientTypeSelected(0)) wrong.add("Patient Type is not OPD");
-        if (screen.selectedText(AccountingDataPage.LOCATION).startsWith("-")) wrong.add("Location was cleared");
-        if (!wrong.isEmpty()) return bad("Clear did not reset the screen: " + String.join(", ", wrong));
-        return ok("Clear emptied the list (" + before + " row(s) before) and put the dates, Store and Patient Type back to their starting values");
-    }
-
-    private String[] saveEmpty() {
-        if (!open()) return bad(NOT_OPEN);
-        if (screen.rowCount() != 0) screen.clear();
-        screen.save();
-        if (!screen.hasMessage("Please Select Accounting Data")) return bad("Save with an empty list showed " + screen.messageText());
-        return ok("The warning " + screen.messageText() + " was shown and nothing was saved");
-    }
-
-    /** Saves once. Real accounting data is saved here, so this runs a single time and never repeats. */
-    private String[] saveOnce() {
-        if (!open()) return bad(NOT_OPEN);
-        if (!searchRecent(2)) return bad(NO_ANSWER);
-        int rows = screen.rowCount();
-        if (rows == 0) return noData("accounting records to save in the last " + DAYS_BACK + " days");
-        screen.save();
-        if (screen.hasMessage("Failed to Save")) return bad("Save operation displays an error message: " + screen.messageText());
-        if (!screen.hasMessage("Saved Successfully")) return bad("After Save the screen showed " + screen.messageText() + " instead of a success message");
-        return ok("Save operation is successful - " + screen.messageText() + " (" + rows + " row(s) were in the list)");
-    }
+    private static String money(double v) { return String.format("%,.2f", v); }
 }

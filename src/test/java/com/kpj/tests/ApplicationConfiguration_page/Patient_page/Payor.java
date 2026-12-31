@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Payor extends MasterSaveFlow {
 
-    public Payor() { super("ApplicationConfig_Patient_Payor"); }
+    public Payor() { super("ApplicationConfig_Patient_Company"); }
 
     public static void main(String[] args) {
         Payor t = new Payor();
@@ -20,7 +20,7 @@ public class Payor extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Patient - Payor", "Application Configuration > Patient > Payor",
+        meta("Application Configuration - Patient - Company", "Application Configuration > Patient > Company",
                 "Enter Code and Description, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Patient_page.Payor screen =

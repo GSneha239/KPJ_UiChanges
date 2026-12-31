@@ -13,7 +13,7 @@ import java.util.Map;
  * Billing &gt; Discount Manager/CR &gt; <b>Add</b> — READ-ONLY automated checks.
  *
  * <p>Source of truth: TestCases_Billing_DiscountManagerCR_v1.xlsx (Screen 2 - Add Discount). One JUnit test per scenario; each
- * reopens the screen (list &gt; Add) so none depends on another. Report: {@code test-output/reports/Billing_DiscountManagerAdd.html}.</p>
+ * reopens the screen (list &gt; Add) so none depends on another. Report: {@code test-output/reports/Billing_Concession manager Add.html}.</p>
  *
  * <p><b>Read-only.</b> Values are entered, a bill is ticked and discounts are calculated on screen, but Save ({@code IUDBill()})
  * is never clicked; Clear and Back only reset / leave the form on the client. The {@code ReadOnlyScreen} guard aborts any write
@@ -39,7 +39,7 @@ public class DiscountManagerAdd extends DiscountManagerTestBase<com.kpj.pages.Bi
             "Total Amount", "Concession Percentage", "Discount Amount", "Tax", "Tax Amount", "Net Amount", "Self Amount", "Company Amount",
             "Hospital Share Amount", "Doctor Share Amount", "Share In Doctor Concession", "Doctor", "Previous Concession Amount", "Remark");
 
-    public DiscountManagerAdd() { super("Billing_DiscountManagerAdd"); }
+    public DiscountManagerAdd() { super("Billing_Concession manager Add"); }
 
     @Override protected com.kpj.pages.Billing_page.DiscountManagerAdd createScreen(Page page) { return new com.kpj.pages.Billing_page.DiscountManagerAdd(page); }
     @Override protected String reportTitle() { return "Billing - Discount Manager/CR - Add (read-only)"; }

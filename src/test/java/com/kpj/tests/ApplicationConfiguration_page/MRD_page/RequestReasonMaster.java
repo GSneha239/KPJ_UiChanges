@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class RequestReasonMaster extends MasterSaveFlow {
 
-    public RequestReasonMaster() { super("ApplicationConfig_MRD_RequestReasonMaster"); }
+    public RequestReasonMaster() { super("ApplicationConfig_MRD_Requested For Reason"); }
 
     public static void main(String[] args) {
         RequestReasonMaster t = new RequestReasonMaster();

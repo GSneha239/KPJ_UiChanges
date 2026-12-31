@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class DiscardReasonMaster extends MasterSaveFlow {
 
-    public DiscardReasonMaster() { super("ApplicationConfig_MRD_DiscardReasonMaster"); }
+    public DiscardReasonMaster() { super("ApplicationConfig_MRD_Discard Reason"); }
 
     public static void main(String[] args) {
         DiscardReasonMaster t = new DiscardReasonMaster();
@@ -20,7 +20,7 @@ public class DiscardReasonMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - MRD - Discard Reason Master", "Application Configuration > MRD > Discard Reason Master",
+        meta("Application Configuration - MRD - Discard Reason", "Application Configuration > MRD > Discard Reason Master",
                 "Enter Code and Description, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.MRD_page.DiscardReasonMaster screen =

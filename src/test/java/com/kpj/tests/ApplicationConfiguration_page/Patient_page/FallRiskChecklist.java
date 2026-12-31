@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class FallRiskChecklist extends MasterSaveFlow {
 
-    public FallRiskChecklist() { super("ApplicationConfig_Patient_FallRiskChecklist"); }
+    public FallRiskChecklist() { super("ApplicationConfig_Patient_Fall Risk Checklist Master"); }
 
     public static void main(String[] args) {
         FallRiskChecklist t = new FallRiskChecklist();

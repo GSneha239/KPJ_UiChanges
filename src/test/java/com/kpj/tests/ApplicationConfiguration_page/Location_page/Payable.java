@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Payable extends MasterSaveFlow {
 
-    public Payable() { super("ApplicationConfig_Location_Payable"); }
+    public Payable() { super("ApplicationConfig_Location_Payable Master"); }
 
     public static void main(String[] args) {
         Payable t = new Payable();
@@ -20,7 +20,7 @@ public class Payable extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Location - Payable", "Application Configuration > Location > Payable",
+        meta("Application Configuration - Location - Payable Master", "Application Configuration > Location > Payable Master",
                 "Enter IC Number, Code, Payable Type and Name, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Location_page.Payable screen =

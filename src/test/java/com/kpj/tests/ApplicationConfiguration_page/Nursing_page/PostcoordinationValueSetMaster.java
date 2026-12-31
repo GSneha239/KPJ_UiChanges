@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class PostcoordinationValueSetMaster extends MasterSaveFlow {
 
-    public PostcoordinationValueSetMaster() { super("ApplicationConfig_Nursing_PostcoordinationValueSetMaster"); }
+    public PostcoordinationValueSetMaster() { super("ApplicationConfig_Nursing_Postcoordination Value Sets Master"); }
 
     public static void main(String[] args) {
         PostcoordinationValueSetMaster t = new PostcoordinationValueSetMaster();
@@ -20,7 +20,7 @@ public class PostcoordinationValueSetMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Nursing - Postcoordination Value Set Master", "Application Configuration > Nursing > Postcoordination Value Set Master",
+        meta("Application Configuration - Nursing - Postcoordination Value Sets Master", "Application Configuration > Nursing > Postcoordination Value Sets Master",
                 "Enter ICD-11 Code, Axis Type and an Extension Code, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Nursing_page.PostcoordinationValueSetMaster screen =

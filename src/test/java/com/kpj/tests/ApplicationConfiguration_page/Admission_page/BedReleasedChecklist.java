@@ -24,7 +24,7 @@ import java.util.List;
  */
 public class BedReleasedChecklist extends DevHisBase {
 
-    public BedReleasedChecklist() { super("ApplicationConfig_Admission_BedReleasedChecklist"); }
+    public BedReleasedChecklist() { super("ApplicationConfig_Admission_Bed Release Check List"); }
 
     public static void main(String[] args) {
         BedReleasedChecklist t = new BedReleasedChecklist();
@@ -36,7 +36,7 @@ public class BedReleasedChecklist extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Admission - Bed Released CheckList", "Application Configuration > Admission > Bed Released CheckList",
+        meta("Application Configuration - Admission - Bed Release Check List", "Application Configuration > Admission > Bed Released CheckList",
                 "Read the existing checklist items; Add; enter a new Code + Remark (not in the table); Submit; verify the success toast. SAVES A REAL CHECKLIST ITEM.");
 
         new LoginPage(page).login(BASE, USER, PASS);

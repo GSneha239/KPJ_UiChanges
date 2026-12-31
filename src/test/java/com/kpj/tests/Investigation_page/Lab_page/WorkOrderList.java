@@ -36,7 +36,7 @@ public class WorkOrderList extends DevHisBase {
 
     private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    public WorkOrderList() { super("Investigation_Lab_WorkOrderList"); }
+    public WorkOrderList() { super("Investigation_Lab_Lab Work Order List"); }
 
     public static void main(String[] args) {
         WorkOrderList t = new WorkOrderList();
@@ -48,7 +48,7 @@ public class WorkOrderList extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Investigation - Lab - Work Order List", "Investigation > Lab > Work Order List",
+        meta("Investigation - Lab - Lab Work Order List", "Investigation > Lab > Work Order List",
                 "Open the screen, enter a one-month date range, Search, check the records in Test Details, find one patient by MRN, then select the patient and book an appointment from the Appointment button (creates a real appointment).");
 
         String counter = System.getProperty("counter", COUNTER_FOR_MENU);

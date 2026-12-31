@@ -49,7 +49,7 @@ public class MORoster extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public MORoster() { super("AncillaryServices_DoctorRoster_MORoster"); }
+    public MORoster() { super("AncillaryServices_DoctorRoster_Medical Officer Roster (Summary)"); }
 
     public static void main(String[] args) {
         MORoster t = new MORoster();
@@ -61,7 +61,7 @@ public class MORoster extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Ancillary Services - Doctor Roster - MO Roster", "Ancillary Services > Doctor Roster > MO Roster",
+        meta("Ancillary Services - Doctor Roster - Medical Officer Roster (Summary)", "Ancillary Services > Doctor Roster > MO Roster (Medical Officer)",
                 "&#9888; Creates a REAL MO roster: New Roster, pick From/To dates, pick Department + Shift + "
                         + "Medical Officer, Add, Save.");
 

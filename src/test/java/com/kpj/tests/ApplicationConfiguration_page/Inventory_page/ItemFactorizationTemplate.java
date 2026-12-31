@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ItemFactorizationTemplate extends MasterSaveFlow {
 
-    public ItemFactorizationTemplate() { super("ApplicationConfiguration_Inventory_ItemFactorizationTemplate"); }
+    public ItemFactorizationTemplate() { super("ApplicationConfiguration_Inventory_Compounding - repacking template"); }
 
     public static void main(String[] args) {
         ItemFactorizationTemplate t = new ItemFactorizationTemplate();
@@ -20,7 +20,7 @@ public class ItemFactorizationTemplate extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Inventory - Item Factorization Compounding Template", "Application Configuration > Inventory > Item Factorization Compounding Template",
+        meta("Application Configuration - Inventory - Compounding / repacking template", "Application Configuration > Inventory > Compounding/Repacking Template",
                 "Enter the template details, finished product and ingredient, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Inventory_page.ItemFactorizationTemplate screen =

@@ -13,7 +13,7 @@ public class TelemedicineAppointment extends BookingBase {
 
     private static final String DEPARTMENT = System.getProperty("appt.department", "GENERAL SURGERY");
 
-    public TelemedicineAppointment() { super("Telemedicine_Appointment"); }
+    public TelemedicineAppointment() { super("Telemedicine_Book Appointment"); }
 
     public static void main(String[] args) {
         TelemedicineAppointment t = new TelemedicineAppointment();
@@ -22,7 +22,7 @@ public class TelemedicineAppointment extends BookingBase {
 
     @Override
     protected void body() {
-        meta("Telemedicine - Appointment", "Telemedicine > Appointment (/telemedicine/appointments/book?patient=new)",
+        meta("Telemedicine - Book Appointment", "Telemedicine > Appointment",
                 "&#9888; Books 1 new telemedicine appointment: fill details, pick a free slot, Add, Save; the appointment report opens in a new tab.");
         NewUi ui = new NewUi(page);
         ui.login(BASE, USER, PASS);

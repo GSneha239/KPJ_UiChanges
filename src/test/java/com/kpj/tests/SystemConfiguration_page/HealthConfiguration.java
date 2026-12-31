@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 
 /**
  * System Configuration &gt; <b>Configuration Health</b> ({@code /config/health}) - read-only test. Report:
- * {@code test-output/reports/SystemConfiguration_Health.html} (template layout, with Known Defects and Developer Findings;
+ * {@code test-output/reports/SystemConfiguration_Configuration Health.html} (template layout, with Known Defects and Developer Findings;
  * rows carry no numbers).
  *
  * <p>This screen is a report of configuration problems for the logged-in hospital. It has no data-entry fields, no grid, no
@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
 public class HealthConfiguration extends DevHisBase {
 
     public HealthConfiguration() {
-        super("SystemConfiguration_Health");
+        super("SystemConfiguration_Configuration Health");
         if (System.getProperty("devhis.report.plain", "").isBlank()) System.setProperty("devhis.report.plain", "SystemConfiguration_Health");
     }
 

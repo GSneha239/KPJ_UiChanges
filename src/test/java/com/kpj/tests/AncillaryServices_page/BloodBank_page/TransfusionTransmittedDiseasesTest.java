@@ -28,7 +28,7 @@ import static com.kpj.pages.AncillaryServices_page.BloodBank_page.TransfusionTra
  *
  * <p>Built on {@link ReadOnlyScenarioTestBase}: the {@code ReadOnlyScreen} write guard is installed and proven BEFORE login, each
  * Excel case is one JUnit test and one report row (descriptive name - no test IDs), and the report is written to
- * {@code test-output/reports/Ancillary_Services_BloodBank_Transfusion_Transmitted_Diseases.html} in the template layout with a
+ * {@code test-output/reports/Ancillary Services_BloodBank_Transfusion Transmitted Diseases.html} in the template layout with a
  * Known Defects section.</p>
  *
  * <p><b>Statuses.</b> PASS; FAIL (the reason says APPLICATION DEFECT or AUTOMATION / LOCATOR FAILURE); SKIPPED (the Excel precondition's test data does not exist on this environment); BLOCKED (not executed because

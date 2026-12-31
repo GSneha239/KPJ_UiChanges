@@ -11,7 +11,7 @@ import java.time.LocalDate;
  */
 public class SupplierReturnNote extends DevHisBase {
 
-    public SupplierReturnNote() { super("Inventory_Purchase_SupplierReturnNote"); }
+    public SupplierReturnNote() { super("Inventory_Purchase_Goods return note"); }
 
     public static void main(String[] args) {
         SupplierReturnNote t = new SupplierReturnNote();
@@ -23,7 +23,7 @@ public class SupplierReturnNote extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Supplier Return Note", "Inventory > Purchase > Goods Return Note",
+        meta("Goods return note", "Inventory > Purchase > Goods Return Note List",
                 "&#9888; Creates a REAL supplier return note: New, Search item, pick a GRN from the last 12 months, "
                         + "return the quantity, Save, then check the list and its Type / Status buttons.");
 

@@ -1,7 +1,7 @@
 @echo off
 rem Runs ONLY the Billing - Discount Manager/CR - List test (READ-ONLY - write calls are aborted in the browser; Save / Approve / Print are never clicked).
 rem   Console log -> test-output\billing-discountmanagerlist-run.log
-rem   Report      -> test-output\reports\Billing_DiscountManagerList.html
+rem   Report      -> test-output\reports\Billing_Concession manager.html
 rem Needs DEVHIS_USER and DEVHIS_PASS set first:   set DEVHIS_USER=yourLogin   /   set DEVHIS_PASS=yourPassword
 rem DEVHIS_URL defaults to hisdemo. The test data (MRN 1000338059 / 1100338591) was verified on devhis; scenarios whose data
 rem is missing on the chosen environment are reported SKIPPED (TEST DATA NOT AVAILABLE), not failed.
@@ -14,7 +14,7 @@ echo START %DATE% %TIME% DEVHIS_URL=%DEVHIS_URL% > test-output\billing-discountm
 call mvn test "-Dtest=com.kpj.tests.Billing_page.DiscountManagerList" -Ddevhis.postrun=off >> test-output\billing-discountmanagerlist-run.log 2>&1
 set "RC=%ERRORLEVEL%"
 echo EXIT=%RC% END %DATE% %TIME% >> test-output\billing-discountmanagerlist-run.log
-echo Report: %CD%\test-output\reports\Billing_DiscountManagerList.html
+echo Report: %CD%\test-output\reports\Billing_Concession manager.html
 echo Log   : %CD%\test-output\billing-discountmanagerlist-run.log
 rem A non-zero exit is expected while DEFECT-01 / DEFECT-02 (and the other reported defects) are still open.
 exit /b %RC%

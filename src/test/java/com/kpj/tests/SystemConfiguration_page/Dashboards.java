@@ -13,7 +13,7 @@ import java.util.stream.Collectors;
 
 /**
  * System Configuration &gt; <b>Configure Dashboard</b> ({@code /config/dashboards}; the task calls it Dashboards) - read-only test.
- * Report: {@code test-output/reports/SystemConfiguration_Dashboards.html} (template layout, with Known Defects and Developer
+ * Report: {@code test-output/reports/SystemConfiguration_Configure Dashboard.html} (template layout, with Known Defects and Developer
  * Findings; rows carry no numbers).
  *
  * <p>The screen lets an administrator choose up to four dashboard panels for one user. When it was inspected on 22 Dec 2026 it had
@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
 public class Dashboards extends DevHisBase {
 
     public Dashboards() {
-        super("SystemConfiguration_Dashboards");
+        super("SystemConfiguration_Configure Dashboard");
         if (System.getProperty("devhis.report.plain", "").isBlank()) System.setProperty("devhis.report.plain", "SystemConfiguration_Dashboards");
     }
 

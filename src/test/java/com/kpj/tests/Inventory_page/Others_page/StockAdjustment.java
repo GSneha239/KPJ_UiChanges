@@ -22,7 +22,7 @@ import java.util.stream.Stream;
  * Inventory &gt; Others &gt; <b>Stock Adjustment</b> — READ-ONLY functional checks of the Stock Adjustment list screen (#/StockAdjustmentList).
  *
  * <p>Every check is its own test case (SA-01 … SA-31) and appears as its own JUnit test (a dynamic test named after the case), as its own
- * row in the HTML report {@code test-output/reports/Inventory_Others_StockAdjustment.html} (Description = test steps, Expected, Actual,
+ * row in the HTML report {@code test-output/reports/Inventory_Others_Stock Adjustment List.html} (Description = test steps, Expected, Actual,
  * Status PASS / FAIL / SKIPPED / MANUAL, screenshot) and in the aggregate TSV. One login is shared by all cases; the report lists the cases
  * in ID order whatever order they ran in.</p>
  *
@@ -36,7 +36,7 @@ import java.util.stream.Stream;
  */
 public class StockAdjustment extends DevHisBase {
 
-    public StockAdjustment() { super("Inventory_Others_StockAdjustment"); }
+    public StockAdjustment() { super("Inventory_Others_Stock Adjustment List"); }
 
     public static void main(String[] args) {
         StockAdjustment t = new StockAdjustment();
@@ -204,7 +204,7 @@ public class StockAdjustment extends DevHisBase {
     @Override
     protected void body() {
         String startedAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss"));
-        meta("Inventory - Others - Stock Adjustment", "Inventory > Others > Stock Adjustment (#/StockAdjustmentList)",
+        meta("Inventory - Others - Stock Adjustment List", "Inventory > Others > Stock Adjustment (#/StockAdjustmentList)",
                 "READ-ONLY run: write APIs are blocked; New, the grid's Approved checkbox (it approves at once), export and confirm-Ok are never clicked."
                         + " Each row below is one test case; the Description column holds its test steps. MANUAL = needs a data change or a human check;"
                         + " SKIPPED = not available on this screen or not exercisable with the data present. FAIL rows marked DEFECT are application"

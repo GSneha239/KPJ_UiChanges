@@ -31,7 +31,7 @@ public class RadiologyResultEntry extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public RadiologyResultEntry() { super("Investigation_Radiology_RadiologyResultEntry"); }
+    public RadiologyResultEntry() { super("Investigation_Radiology_Result Entry"); }
 
     public static void main(String[] args) {
         RadiologyResultEntry t = new RadiologyResultEntry();

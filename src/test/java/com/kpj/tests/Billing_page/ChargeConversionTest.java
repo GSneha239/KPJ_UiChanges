@@ -24,7 +24,7 @@ import static com.kpj.pages.Billing_page.ChargeConversionPage.*;
 /**
  * Billing &gt; Charge Conversion - READ-ONLY functional scenarios derived from the live inspection of 2026-12-08 (devhis build
  * v2026.12.07.637) and the screen's controller source. The screen has <b>no tab control</b>: patient block, services grid, Convert and
- * Cancel. One JUnit test per behaviour, one report row each; report {@code test-output/reports/Billing_Charge_Conversion.html}.
+ * Cancel. One JUnit test per behaviour, one report row each; report {@code test-output/reports/Billing_Charge Conversion.html}.
  *
  * <p><b>Safety.</b> The framework write guard is installed and proven before login; this class adds the screen allow-list (only
  * {@code /api/ChargeConversion/Fetch GetServices} may reach the screen's API; {@code IUD} is aborted). Convert is clicked only for its

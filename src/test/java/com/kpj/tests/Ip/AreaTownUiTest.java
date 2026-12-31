@@ -3,7 +3,7 @@ package com.kpj.tests.Ip;
 /** Application Configuration > General > Area / Town on the redesigned UI. Creates a real record. */
 public class AreaTownUiTest extends GeneralMasterUiBase {
 
-    public AreaTownUiTest() { super("ApplicationConfiguration_General_AreaTown", "Area Master", "/config/general/areas"); }
+    public AreaTownUiTest() { super("ApplicationConfiguration_General_Area Master", "Area Master", "/config/general/areas"); }
 
     @Override
     protected void screen() {

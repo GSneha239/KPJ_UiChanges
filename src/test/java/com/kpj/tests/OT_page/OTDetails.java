@@ -34,7 +34,7 @@ public class OTDetails extends DevHisBase {
     protected NewUi ui;
 
     public OTDetails() {
-        super("OT_OTDetails");
+        super("OT_Procedure Details");
         this.route = "/ot/details";
         this.newRoute = "/ot/details/new";
         this.subGroup = null;

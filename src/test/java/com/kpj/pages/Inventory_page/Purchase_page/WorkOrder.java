@@ -124,14 +124,31 @@ public class WorkOrder extends BasePage {
         return toast;
     }
 
-    /** Ticks Cancel on the order and confirms; only ever call this for the order the test created. */
-    public String cancel(String number) {
+    private Locator cancelBox(String number) { return rowOf(number).locator("input[aria-label^='Cancel work order']").first(); }
+
+    private Locator question() { return page.locator("[role=dialog]:visible, [role=alertdialog]:visible").last(); }
+
+    /** Selects Cancel WO on the order; what the window that opens asks. Only ever call this for the order the test created. */
+    public String selectCancel(String number) {
         closeMessages();
-        rowOf(number).locator("input[aria-label^='Cancel work order']").first().click();
+        cancelBox(number).click();
         ui.pause(1500);
-        Locator dialog = page.locator("[role=dialog]:visible, [role=alertdialog]:visible").last();
-        if (dialog.count() == 0) return "";
-        return ui.submit(dialog.locator("button:visible").filter(text("OK")).first());
+        return question().count() == 0 ? "" : PurchaseUi.clean(question().innerText());
+    }
+
+    /** Clicks OK in the window that Cancel WO opened; the message shown. */
+    public String confirmCancel() { return ui.submit(question().locator("button:visible").filter(text("OK")).first()); }
+
+    /** True when the list shows the order as cancelled and Cancel WO stays selected. */
+    public boolean isCancelled(String number) { return rowText(number).contains("Cancelled") && cancelBox(number).isChecked(); }
+
+    /** The value in the first line of Work order items under this heading; an order must be selected. */
+    public String itemValue(String head) {
+        Locator table = page.locator("main table").nth(1);
+        List<String> heads = table.locator("thead th").allInnerTexts();
+        for (int i = 0; i < heads.size(); i++)
+            if (PurchaseUi.clean(heads.get(i)).equalsIgnoreCase(head)) return PurchaseUi.clean(table.locator("tbody tr").first().locator("td").nth(i).innerText());
+        return "";
     }
 
     // ---- new work order ----------------------------------------------------------------------------------------------

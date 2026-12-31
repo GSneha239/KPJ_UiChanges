@@ -46,7 +46,7 @@ public class PurchaseRequestApproval extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public PurchaseRequestApproval() { super("Inventory_Purchase_PurchaseRequestApproval"); }
+    public PurchaseRequestApproval() { super("Inventory_Purchase_Purchase request approved"); }
 
     public static void main(String[] args) {
         PurchaseRequestApproval t = new PurchaseRequestApproval();
@@ -58,7 +58,7 @@ public class PurchaseRequestApproval extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - Purchase - Purchase Request Approval", "Inventory > Purchase > Purchase Request Approval",
+        meta("Inventory - Purchase - Purchase request approved", "Inventory > Purchase > Purchase Request Approval",
                 "&#9888; APPROVES one REAL purchase request and REJECTS a different one: search by date "
                         + "range, then [Approve PR] tick Approved PR for an item and Approve PR, then "
                         + "[Reject PR] tick Reject for another item and Reject PR.");

@@ -18,7 +18,7 @@ import com.kpj.pages.LoginPage;
  */
 public class Emergency_Registration_Unconscious extends DevHisBase {
 
-    public Emergency_Registration_Unconscious() { super("emergency_EmergencyRegistrationUnconscious"); }
+    public Emergency_Registration_Unconscious() { super("emergency_Emergency Registration"); }
 
     public static void main(String[] args) {
         Emergency_Registration_Unconscious t = new Emergency_Registration_Unconscious();
@@ -30,7 +30,7 @@ public class Emergency_Registration_Unconscious extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Emergency - Emergency Registration (Unconscious)", "Emergency > Emergency Registration",
+        meta("Emergency - Emergency Registration", "Emergency > Emergency Registration",
                 "Register an unconscious emergency patient on the redesigned nHIS UI.");
 
         LoginPage loginPage = new LoginPage(page);

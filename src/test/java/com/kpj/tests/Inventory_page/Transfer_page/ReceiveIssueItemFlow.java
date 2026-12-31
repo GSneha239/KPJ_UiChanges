@@ -41,7 +41,7 @@ public class ReceiveIssueItemFlow extends DevHisBase {
     /** Stores tried in Flow 2, preference order (the user's screenshot); every ordered pair (From &ne; To) is tried until one works. */
     private static final String[] PREFERRED_STORES = { "Pharmacy (Central)", "Pharmacy Main Store", "Pharmay Store New" };
 
-    public ReceiveIssueItemFlow() { super("Inventory_Transfer_ReceiveIssueItemFlow"); }
+    public ReceiveIssueItemFlow() { super("Inventory_Transfer_Receive issue item"); }
 
     public static void main(String[] args) {
         ReceiveIssueItemFlow t = new ReceiveIssueItemFlow();
@@ -76,7 +76,7 @@ public class ReceiveIssueItemFlow extends DevHisBase {
         String to = System.getProperty("rii.todate", today.format(f));
         String from = System.getProperty("rii.fromdate", today.minusYears(1).format(f));
 
-        meta("Inventory - Transfer - Receive Issue Item", "Inventory > Transfer > Receive Issue Item (#/ReceiveIssueItemList, #/add-ReceiveIssueItem)",
+        meta("Inventory - Transfer - Receive issue item", "Inventory > Transfer > Receive Issue Item (#/ReceiveIssueItemList, #/add-ReceiveIssueItem)",
                 "&#9888; RECEIVES a real pending transfer. Flow 1 (list): a one-year date range, select a record, Print (report tab). Flow 2 (New): the same date "
                         + "range, Transferred From / Received To (every ordered pair of Pharmacy (Central) / Pharmacy Main Store / Pharmay Store New is tried until "
                         + "one both lists a record and has a record with pending items), Search, double-click, Save, the report opens in a new tab.");

@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class AllocationLocationMaster extends MasterSaveFlow {
 
-    public AllocationLocationMaster() { super("ApplicationConfig_MRD_AllocationLocationMaster"); }
+    public AllocationLocationMaster() { super("ApplicationConfig_MRD_Allocation Location"); }
 
     public static void main(String[] args) {
         AllocationLocationMaster t = new AllocationLocationMaster();
@@ -20,7 +20,7 @@ public class AllocationLocationMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - MRD - Allocation Location Master", "Application Configuration > MRD > Allocation Location Master",
+        meta("Application Configuration - MRD - Allocation Location", "Application Configuration > MRD > Allocation Location Master",
                 "Enter Code and Description, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.MRD_page.AllocationLocationMaster screen =

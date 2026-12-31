@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ItemClassMaster extends MasterSaveFlow {
 
-    public ItemClassMaster() { super("ApplicationConfiguration_Inventory_ItemClassMaster"); }
+    public ItemClassMaster() { super("ApplicationConfiguration_Inventory_Item Class Master (New)"); }
 
     public static void main(String[] args) {
         ItemClassMaster t = new ItemClassMaster();
@@ -20,7 +20,7 @@ public class ItemClassMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Inventory - Item Class Master", "Application Configuration > Inventory > Item Class Master",
+        meta("Application Configuration - Inventory - Item Class Master (New)", "Application Configuration > Inventory > Item Class Master (New)",
                 "Enter Code, Remark and Instruction, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Inventory_page.ItemClassMaster screen =

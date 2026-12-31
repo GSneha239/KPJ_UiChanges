@@ -11,7 +11,7 @@ import java.util.Locale;
 
 /**
  * System Configuration &gt; <b>Listing Screen Defaults</b> ({@code /config/listing-defaults}) - read-only test. Report:
- * {@code test-output/reports/SystemConfiguration_ListingDefaults.html} (template layout, with Known Defects and Developer Findings;
+ * {@code test-output/reports/SystemConfiguration_Listing Screen Defaults.html} (template layout, with Known Defects and Developer Findings;
  * rows carry no numbers).
  *
  * <p>The screen lets an administrator choose, for one listing screen at one hospital, the Old layout or a New layout with chosen
@@ -33,7 +33,7 @@ import java.util.Locale;
 public class ListingDefaults extends DevHisBase {
 
     public ListingDefaults() {
-        super("SystemConfiguration_ListingDefaults");
+        super("SystemConfiguration_Listing Screen Defaults");
         if (System.getProperty("devhis.report.plain", "").isBlank()) System.setProperty("devhis.report.plain", "SystemConfiguration_ListingDefaults");
     }
 

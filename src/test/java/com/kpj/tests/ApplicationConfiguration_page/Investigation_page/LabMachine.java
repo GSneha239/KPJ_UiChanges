@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class LabMachine extends MasterSaveFlow {
 
-    public LabMachine() { super("ApplicationConfig_Investigation_LabMachine"); }
+    public LabMachine() { super("ApplicationConfig_Investigation_Lab Machine Master"); }
 
     public static void main(String[] args) {
         LabMachine t = new LabMachine();
@@ -20,7 +20,7 @@ public class LabMachine extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Investigation - Lab Machine", "Application Configuration > Investigation > Lab Machine",
+        meta("Application Configuration - Investigation - Lab Machine Master", "Application Configuration > Investigation > Lab Machine Master",
                 "Enter the machine details and one parameter, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Investigation_page.LabMachine screen =

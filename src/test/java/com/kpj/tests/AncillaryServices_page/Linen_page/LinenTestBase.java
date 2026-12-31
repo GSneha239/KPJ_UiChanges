@@ -93,7 +93,7 @@ abstract class LinenTestBase extends DevHisBase {
 
     /** The report's "Step Name" column is not wanted on the Linen screens; the shared report writer is left as it is. */
     private void dropStepNameColumn() {
-        Path file = reportDir.resolve(testId.replaceAll("[^A-Za-z0-9._-]", "_") + ".html");
+        Path file = reportDir.resolve(testId.replaceAll("[^A-Za-z0-9 ._&()-]", "_") + ".html");
         try {
             String html = Files.readString(file, StandardCharsets.UTF_8).replace("<th>Step Name</th>", "");
             html = html.replaceAll("(<tr><td class='step-num'>\\d+</td>)<td>[^<]*</td>", "$1");

@@ -2,7 +2,7 @@
 rem Runs ONLY the Billing - Charge Conversion test (ChargeConversionTest; READ-ONLY: write APIs are aborted in the
 rem browser before they reach the server, and only GetServices may reach /api/ChargeConversion/).
 rem   Console log -> test-output\chargeconversion-run.log
-rem   Report      -> test-output\reports\Billing_Charge_Conversion.html
+rem   Report      -> test-output\reports\Billing_Charge Conversion.html
 rem
 rem Place this file in the Maven project root (mcp_kpj), next to pom.xml.
 rem Needs DEVHIS_USER and DEVHIS_PASS (e.g. once:  setx DEVHIS_USER yourLogin   and   setx DEVHIS_PASS yourPassword).
@@ -19,7 +19,7 @@ echo START %DATE% %TIME% DEVHIS_URL=%DEVHIS_URL% > test-output\chargeconversion-
 call mvn test "-Dtest=com.kpj.tests.Billing_page.ChargeConversionTest" "-Ddevhis.url=%DEVHIS_URL%" -Ddevhis.postrun=off >> test-output\chargeconversion-run.log 2>&1
 set "RC=%ERRORLEVEL%"
 echo EXIT=%RC% END %DATE% %TIME% >> test-output\chargeconversion-run.log
-echo Report : %CD%\test-output\reports\Billing_Charge_Conversion.html
+echo Report : %CD%\test-output\reports\Billing_Charge Conversion.html
 echo Log    : %CD%\test-output\chargeconversion-run.log
 exit /b %RC%
 :nocreds

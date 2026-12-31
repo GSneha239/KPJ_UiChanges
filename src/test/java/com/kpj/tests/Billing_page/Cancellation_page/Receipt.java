@@ -28,7 +28,7 @@ public class Receipt extends DevHisBase {
 
     private static final String PINNED_REASON = System.getProperty("receipt.reason", "").trim();
 
-    public Receipt() { super("Billing_Cancellation_Receipt"); }
+    public Receipt() { super("Billing_Receipt cancellation"); }
 
     public static void main(String[] args) {
         Receipt t = new Receipt();
@@ -40,7 +40,7 @@ public class Receipt extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Billing - Cancellation - Receipt", "Billing > Cancellation > Receipt",
+        meta("Billing - Receipt cancellation", "Billing > Cancellation > Receipt",
                 "&#9888; Cancels a REAL receipt: From Date, Receipt Type = Bill Receipt, Search, tick a receipt, cancellation reason (varies per run) + remark, Save, verify the toast and that the receipt leaves the list.");
 
         new LoginPage(page).login(BASE, USER, PASS);

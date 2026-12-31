@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Diagnosis extends MasterSaveFlow {
 
-    public Diagnosis() { super("ApplicationConfig_Nursing_Diagnosis"); }
+    public Diagnosis() { super("ApplicationConfig_Nursing_Diagnosis Master"); }
 
     public static void main(String[] args) {
         Diagnosis t = new Diagnosis();
@@ -20,7 +20,7 @@ public class Diagnosis extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Nursing - Diagnosis", "Application Configuration > Nursing > Diagnosis",
+        meta("Application Configuration - Nursing - Diagnosis Master", "Application Configuration > Nursing > Diagnosis Master",
                 "Search an existing diagnosis in the table, then check whether a new one can be entered.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Nursing_page.Diagnosis screen =

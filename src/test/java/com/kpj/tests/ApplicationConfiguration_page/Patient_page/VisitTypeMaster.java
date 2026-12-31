@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class VisitTypeMaster extends MasterSaveFlow {
 
-    public VisitTypeMaster() { super("ApplicationConfig_Patient_VisitTypeMaster"); }
+    public VisitTypeMaster() { super("ApplicationConfig_Patient_Visit Type"); }
 
     public static void main(String[] args) {
         VisitTypeMaster t = new VisitTypeMaster();

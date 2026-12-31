@@ -5,7 +5,7 @@ import com.microsoft.playwright.Locator;
 /** Nursing Station > Post Mortem Report (/nursing/post-mortem-template) on the redesigned UI: list, Add, deceased patient, template, Save. A REAL report is saved, only for a patient who has none. Option: -Dpm.mrn= */
 public class PostMortemUiTest extends IpUiBase {
 
-    public PostMortemUiTest() { super("NursingStation_PostMortem", "Post Mortem Report", "/nursing/post-mortem-template"); }
+    public PostMortemUiTest() { super("NursingStation_Post Mortem Template", "Post Mortem Template", "/nursing/post-mortem-template"); }
 
     @Override
     protected String area() { return "Nursing Station"; }

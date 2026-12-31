@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Equipment extends MasterSaveFlow {
 
-    public Equipment() { super("ApplicationConfiguration_Equipment_Equipment"); }
+    public Equipment() { super("ApplicationConfiguration_Equipment_Equipment Item Master"); }
 
     public static void main(String[] args) {
         Equipment t = new Equipment();
@@ -20,7 +20,7 @@ public class Equipment extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Equipment - Equipment", "Application Configuration > Equipment > Equipment",
+        meta("Application Configuration - Equipment - Equipment Item Master", "Application Configuration > Equipment > Equipment Item Master",
                 "Search an Item Code, verify the item is shown, open it and check its tabs. Changes no data.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Equipment_page.Equipment screen =

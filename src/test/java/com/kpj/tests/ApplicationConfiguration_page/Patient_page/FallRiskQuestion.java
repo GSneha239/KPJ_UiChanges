@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class FallRiskQuestion extends MasterSaveFlow {
 
-    public FallRiskQuestion() { super("ApplicationConfig_Patient_FallRiskQuestion"); }
+    public FallRiskQuestion() { super("ApplicationConfig_Patient_Questions for Fall Risk Master"); }
 
     public static void main(String[] args) {
         FallRiskQuestion t = new FallRiskQuestion();

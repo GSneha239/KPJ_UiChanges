@@ -19,7 +19,7 @@ import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertTha
  *
  * <pre>
  *   mvn test "-Dtest=com.kpj.tests.Inventory_page.POS_page.PaymentSettlementPayor" -Ddevhis.postrun=off
- *   report: test-output/reports/POS_PaymentSettlement_Payor.html
+ *   report: test-output/reports/POS_Payment settlement - Company.html
  * </pre>
  */
 public class PaymentSettlementPayor extends DevHisBase {
@@ -28,7 +28,7 @@ public class PaymentSettlementPayor extends DevHisBase {
     private static final String FROM = System.getProperty("pay.from", "01/01/2024");
     private int pass, fail, skipped, blocked;
 
-    public PaymentSettlementPayor() { super("POS_PaymentSettlement_Payor"); }
+    public PaymentSettlementPayor() { super("POS_Payment settlement - Company"); }
 
     public static void main(String[] args) {
         PaymentSettlementPayor t = new PaymentSettlementPayor();
@@ -77,7 +77,7 @@ public class PaymentSettlementPayor extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Inventory - POS - Payment Settlement - Payor (read-only)",
+        meta("Inventory - POS - Payment settlement - Company",
                 "Inventory > POS > Payment Settlement > Payor",
                 "Read-only checks derived from the 13/11/2026 manual execution. Write calls are blocked in the browser; "
                         + "settling a payment is SKIPPED. Payor under test: " + PAYOR + ", from " + FROM + ".");

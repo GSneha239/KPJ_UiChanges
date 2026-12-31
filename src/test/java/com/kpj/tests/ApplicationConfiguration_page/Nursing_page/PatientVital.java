@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class PatientVital extends MasterSaveFlow {
 
-    public PatientVital() { super("ApplicationConfig_Nursing_PatientVital"); }
+    public PatientVital() { super("ApplicationConfig_Nursing_Patient Vital Master"); }
 
     public static void main(String[] args) {
         PatientVital t = new PatientVital();
@@ -20,7 +20,7 @@ public class PatientVital extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Nursing - Patient Vital", "Application Configuration > Nursing > Patient Vital",
+        meta("Application Configuration - Nursing - Patient Vital Master", "Application Configuration > Nursing > Patient Vital Master",
                 "Enter Code, Remark, Default, Min and Max Value, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Nursing_page.PatientVital screen =

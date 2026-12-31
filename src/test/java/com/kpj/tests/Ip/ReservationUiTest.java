@@ -3,7 +3,7 @@ package com.kpj.tests.Ip;
 /** IP > Bed Management > Reservation (/ipd/reservation): the Pre-Admission List. */
 public class ReservationUiTest extends IpUiBase {
 
-    public ReservationUiTest() { super("Ip_Preadmission", "Reservation", "/ipd/reservation", "Bed Management"); }
+    public ReservationUiTest() { super("Ip_Pre-Admission List", "Pre-Admission List", "/ipd/reservation", "Bed Management"); }
 
     @Override
     protected String description() { return "Pre-Admission List: search, a row, Request MRD File, Export To Excel, Admission, Print and the New reservation form."; }

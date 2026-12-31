@@ -32,7 +32,7 @@ public class PostMortem extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public PostMortem() { super("NursingStation_PostMortem"); }
+    public PostMortem() { super("NursingStation_Post Mortem Template"); }
 
     public static void main(String[] args) {
         PostMortem t = new PostMortem();
@@ -44,7 +44,7 @@ public class PostMortem extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Nursing Station - Post Mortem Report", "Nursing Station > Post Mortem Report",
+        meta("Nursing Station - Post Mortem Template", "Nursing Station > Post Mortem Report",
                 "&#9888; Creates a REAL post mortem record: Add, search the patient by MRN, select the "
                         + "template, Save.");
 

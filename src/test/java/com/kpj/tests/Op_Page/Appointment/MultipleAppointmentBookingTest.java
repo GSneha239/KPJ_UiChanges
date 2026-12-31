@@ -7,7 +7,7 @@ import com.kpj.pages.Op_page.RegistrationPage.PatientProfile;
 /** OP > Appointment > Multiple Appointment Booking (/appointments/multiple) on the redesigned UI. */
 public class MultipleAppointmentBookingTest extends DevHisBase {
 
-    public MultipleAppointmentBookingTest() { super("Op_MultipleAppointment"); }
+    public MultipleAppointmentBookingTest() { super("Op_Multiple Appointment Booking"); }
 
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }

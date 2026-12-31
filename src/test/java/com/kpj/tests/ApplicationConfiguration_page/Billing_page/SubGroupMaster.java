@@ -16,7 +16,7 @@ import com.kpj.pages.LoginPage;
  */
 public class SubGroupMaster extends DevHisBase {
 
-    public SubGroupMaster() { super("ApplicationConfig_Billing_SubGroupMaster"); }
+    public SubGroupMaster() { super("ApplicationConfig_Billing_Sub Group"); }
 
     public static void main(String[] args) {
         SubGroupMaster t = new SubGroupMaster();
@@ -28,7 +28,7 @@ public class SubGroupMaster extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Sub Group", "Application Configuration > Billing > Sub Group",
+        meta("Application Configuration - Billing - Sub Group", "Application Configuration > Billing > SubGroup",
                 "Add a Sub Group: Add, select Location/Group, fill Sub Group Code/Name, select a row, Submit.");
 
         new LoginPage(page).login(BASE, USER, PASS);

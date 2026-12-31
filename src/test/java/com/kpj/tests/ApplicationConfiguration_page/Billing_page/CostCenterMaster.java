@@ -17,7 +17,7 @@ import java.util.List;
  */
 public class CostCenterMaster extends DevHisBase {
 
-    public CostCenterMaster() { super("ApplicationConfig_Billing_CostCenterMaster"); }
+    public CostCenterMaster() { super("ApplicationConfig_Billing_Cost centre list"); }
 
     public static void main(String[] args) {
         CostCenterMaster t = new CostCenterMaster();
@@ -29,7 +29,7 @@ public class CostCenterMaster extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Cost Centre", "Application Configuration > Billing > Cost Centre",
+        meta("Application Configuration - Billing - Cost centre list", "Application Configuration > Billing > Cost Center List",
                 "Confirm the Cost Centre master is read-only (maintained at the SDM site) and the list's own filter works.");
 
         new LoginPage(page).login(BASE, USER, PASS);

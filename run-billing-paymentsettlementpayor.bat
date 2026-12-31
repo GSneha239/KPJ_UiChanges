@@ -1,7 +1,7 @@
 @echo off
 rem Runs ONLY the Billing - Payment Settlement - Payor test (READ-ONLY - write calls are aborted in the browser; nothing is saved, settled, allocated or confirmed).
 rem   Console log -> test-output\billing-paymentsettlementpayor-run.log
-rem   Report      -> test-output\reports\Billing_PaymentSettlement_Payor.html
+rem   Report      -> test-output\reports\Billing_Payment settlement - Company.html
 rem Needs DEVHIS_USER and DEVHIS_PASS set first:   set DEVHIS_USER=yourLogin   /   set DEVHIS_PASS=yourPassword
 cd /d "%~dp0"
 if not exist test-output mkdir test-output
@@ -12,7 +12,7 @@ echo START %DATE% %TIME% DEVHIS_URL=%DEVHIS_URL% > test-output\billing-paymentse
 call mvn test "-Dtest=com.kpj.tests.Billing_page.PaymentSettlementPayor" -Ddevhis.postrun=off >> test-output\billing-paymentsettlementpayor-run.log 2>&1
 set "RC=%ERRORLEVEL%"
 echo EXIT=%RC% END %DATE% %TIME% >> test-output\billing-paymentsettlementpayor-run.log
-echo Report: %CD%\test-output\reports\Billing_PaymentSettlement_Payor.html
+echo Report: %CD%\test-output\reports\Billing_Payment settlement - Company.html
 echo Log   : %CD%\test-output\billing-paymentsettlementpayor-run.log
 exit /b %RC%
 :nocreds

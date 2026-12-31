@@ -28,7 +28,7 @@ public class ConsultantOnCall extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public ConsultantOnCall() { super("AncillaryServices_DoctorRoster_ConsultantOnCall"); }
+    public ConsultantOnCall() { super("AncillaryServices_DoctorRoster_Consultant On Call Roster (Summary)"); }
 
     public static void main(String[] args) {
         ConsultantOnCall t = new ConsultantOnCall();
@@ -40,7 +40,7 @@ public class ConsultantOnCall extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Ancillary Services - Doctor Roster - Consultant On Call", "Ancillary Services > Doctor Roster > Consultant On Call",
+        meta("Ancillary Services - Doctor Roster - Consultant On Call Roster (Summary)", "Ancillary Services > Doctor Roster > Consultant On Call",
                 "&#9888; Creates a REAL consultant on-call roster: New Roster, pick dates + department, "
                         + "pick doctor + duty + consultation room, Add, Save.");
 

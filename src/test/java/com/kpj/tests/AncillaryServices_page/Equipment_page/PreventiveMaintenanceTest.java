@@ -27,7 +27,7 @@ import static com.kpj.pages.AncillaryServices_page.Equipment_page.PreventiveMain
  *
  * <p>Built on {@link ReadOnlyScenarioTestBase}: the {@code ReadOnlyScreen} write guard is installed and proven BEFORE login,
  * each Excel case is one JUnit test and one report row (descriptive name - no test IDs), and the report is written to
- * {@code test-output/reports/Ancillary_Services_Equipment_Preventive_Maintenance.html} in the template layout with a Known
+ * {@code test-output/reports/Ancillary Services_Equipment_Preventive Maintenance.html} in the template layout with a Known
  * Defects section.</p>
  *
  * <p><b>Statuses.</b> PASS; FAIL (the reason says APPLICATION DEFECT, AUTOMATION / LOCATOR FAILURE, or MISMATCH WITH EXCEL

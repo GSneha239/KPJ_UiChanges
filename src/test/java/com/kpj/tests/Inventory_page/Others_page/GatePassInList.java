@@ -15,8 +15,8 @@ import static com.kpj.pages.Inventory_page.Others_page.GatePassInList.*;
 /**
  * Inventory &gt; <b>Gate Pass In List</b> — READ-ONLY functional + defect-verification cases GPI-01 … GPI-16.
  *
- * <p>Report {@code test-output/reports/Inventory_GatePassInList.html}, summary {@code Inventory_GatePassInList_summary.txt},
- * log {@code test-output/logs/Inventory_GatePassInList.log}, FAIL/BLOCKED PNGs in {@code test-output/screenshots/GatePassInList/}.</p>
+ * <p>Report {@code test-output/reports/Inventory_Gate pass in.html}, summary {@code Inventory_Gate pass in_summary.txt},
+ * log {@code test-output/logs/Inventory_Gate pass in.log}, FAIL/BLOCKED PNGs in {@code test-output/screenshots/GatePassInList/}.</p>
  *
  * <p>Expected results describe CORRECT behaviour: a defect makes the case FAIL (marked DEFECT); a case whose data does not exist (no Gate Pass
  * In / Gate Pass Out records) is BLOCKED. No Gate Pass is ever completed: Save is clicked only in GPI-12 / GPI-13 on a form verified to be
@@ -28,7 +28,7 @@ import static com.kpj.pages.Inventory_page.Others_page.GatePassInList.*;
 public class GatePassInList extends InventoryReadOnlyCases {
 
     public GatePassInList() {
-        super("Inventory_GatePassInList", "Inventory - Gate Pass In List", "Inventory > Gate Pass In List (#/GatePassInList, #/add-GatePass)", "GatePassInList");
+        super("Inventory_Gate pass in", "Inventory - Gate pass in", "Inventory > Gate Pass In List (#/GatePassInList, #/add-GatePass)", "GatePassInList");
     }
 
     public static void main(String[] args) {

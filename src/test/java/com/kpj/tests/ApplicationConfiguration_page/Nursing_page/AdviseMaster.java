@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class AdviseMaster extends MasterSaveFlow {
 
-    public AdviseMaster() { super("ApplicationConfig_Nursing_AdviseMaster"); }
+    public AdviseMaster() { super("ApplicationConfig_Nursing_Advise"); }
 
     public static void main(String[] args) {
         AdviseMaster t = new AdviseMaster();
@@ -20,7 +20,7 @@ public class AdviseMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Nursing - Advise Master", "Application Configuration > Nursing > Advise Master",
+        meta("Application Configuration - Nursing - Advise", "Application Configuration > Nursing > Advise Master",
                 "Enter Code and Remark, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Nursing_page.AdviseMaster screen =

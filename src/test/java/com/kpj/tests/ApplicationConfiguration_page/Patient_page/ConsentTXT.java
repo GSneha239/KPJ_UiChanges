@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ConsentTXT extends MasterSaveFlow {
 
-    public ConsentTXT() { super("ApplicationConfig_Patient_ConsentTXT"); }
+    public ConsentTXT() { super("ApplicationConfig_Patient_Consent New"); }
 
     public static void main(String[] args) {
         ConsentTXT t = new ConsentTXT();
@@ -20,7 +20,7 @@ public class ConsentTXT extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Patient - ConsentTXT", "Application Configuration > Patient > ConsentTXT",
+        meta("Application Configuration - Patient - Consent New", "Application Configuration > Patient > Consent New",
                 "Enter Code, Template Name, Consent Type and the consent text, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Patient_page.ConsentTXT screen =

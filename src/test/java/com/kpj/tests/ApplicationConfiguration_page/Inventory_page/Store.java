@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class Store extends MasterSaveFlow {
 
-    public Store() { super("ApplicationConfiguration_Inventory_Store"); }
+    public Store() { super("ApplicationConfiguration_Inventory_Store details"); }
 
     public static void main(String[] args) {
         Store t = new Store();
@@ -20,7 +20,7 @@ public class Store extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Inventory - Store", "Application Configuration > Inventory > Store",
+        meta("Application Configuration - Inventory - Store details", "Application Configuration > Inventory > Store Details",
                 "Enter the store details, Item Sale transaction and discount band, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Inventory_page.Store screen =

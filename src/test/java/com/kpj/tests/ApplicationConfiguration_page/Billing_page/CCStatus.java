@@ -22,7 +22,7 @@ import java.util.List;
  */
 public class CCStatus extends DevHisBase {
 
-    public CCStatus() { super("ApplicationConfig_Billing_CCStatus"); }
+    public CCStatus() { super("ApplicationConfig_Billing_Credit Admin Status"); }
 
     public static void main(String[] args) {
         CCStatus t = new CCStatus();
@@ -34,7 +34,7 @@ public class CCStatus extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - CC Status", "Application Configuration > Billing > CC Status",
+        meta("Application Configuration - Billing - Credit Admin Status", "Application Configuration > Billing > Credit Admin Status",
                 "Read the existing CC statuses; select Form Name, enter a new, unique Code + Description; Submit; verify the success toast. SAVES A REAL CC STATUS.");
 
         new LoginPage(page).login(BASE, USER, PASS);

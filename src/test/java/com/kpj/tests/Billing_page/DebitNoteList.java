@@ -1,53 +1,26 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.google.gson.JsonObject;
+import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.tests.BillingFlow;
 
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.Map;
 
-// The page object is named DebitNoteList - referenced by its fully-qualified name.
+import static com.kpj.pages.Billing_page.BillingScreen.of;
 
 /**
- * Billing &gt; <b>Debit Note List</b> — the WRITING flow (same layout as Inventory_Transfer_ReceiveIssueItemFlow).
- *
- * <ol>
- *   <li><b>Flow 1 (list):</b> open Billing &rarr; Debit Note List; From Date / To Date; <b>Search</b> &rarr; the debit notes are listed;
- *       <b>Print</b> on the first one &rarr; its report loads.</li>
- *   <li><b>Flow 2 (Add Debit Note):</b> click Add; From Date; MRN; <b>Find</b> &rarr; the patient's bills are listed; pick the bill; tick a
- *       service; Cash Counter; Remark; Debit Note Code Paymode; <b>Save</b> &rarr; "Validated" &rarr; "Debit Note Saved Successfully. Do you
- *       want to view the Debit Note?" &rarr; <b>View Debit Note</b> &rarr; the new note's report loads.</li>
- *   <li><b>Flow 3 (approval):</b> back on the list, today + MRN, Search &rarr; the new note is listed; <b>Verify</b> + Confirm &rarr;
- *       "Debit Note is Verified Successfully"; <b>Approve</b> + Confirm &rarr; "Debit Note is Approved Successfully"; the list shows who
- *       verified and approved it; <b>Print</b> the approved note.</li>
- *   <li><b>Flow 4 (decline):</b> save a second note the same way; <b>Verify</b> + Confirm; <b>Decline</b> + Confirm &rarr; "Debit Note is Declined".</li>
- *   <li><b>Flow 5 (reject):</b> save a third note; <b>Reject</b> + Confirm &rarr; "Debit Note is Rejected".</li>
- * </ol>
- *
- * <p>Options: {@code -Ddn.mrn=} (1100339089), {@code -Ddn.bill=} (OPB000000486), {@code -Ddn.billFrom=} / {@code -Ddn.listFrom=} (dd/MM/yyyy,
- * default one year ago), {@code -Ddn.counter=}, {@code -Ddn.paymode=} (first offered when empty), {@code -Dcounter=}.</p>
- *
- * <p>&#9888; A successful run SAVES 3 real debit notes (one service of the bill each): one approved, one declined, one rejected.</p>
- *
- * <pre>
- *   mvn test "-Dtest=com.kpj.tests.Billing_page.DebitNoteList" -Ddevhis.postrun=off
- * </pre>
+ * Billing &gt; Debit Note List of the redesigned nHIS UI: searches, filters, pages, the approval buttons, Print, and the form behind Add.
+ * When the form lets it, the test SAVES debit notes of one service on the bill of its own test patient ({@code -Ddn.mrn=}) and verifies, approves
+ * and rejects those. Debit notes of others are only looked at.
  */
-public class DebitNoteList extends DevHisBase {
+public class DebitNoteList extends BillingFlow {
 
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
-    private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final String PATIENT = System.getProperty("dn.mrn", "PRN-01-1340454"), PATIENT_NAME = "Sarah Test";
 
-    private final String mrn = System.getProperty("dn.mrn", "1100339089");
-    private final String billNo = System.getProperty("dn.bill", "OPB000000486");
-    private final String counterName = System.getProperty("dn.counter", "");
-    private final String paymodeName = System.getProperty("dn.paymode", "");
-    private final String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyMMddHHmmss"));
+    private com.kpj.pages.Billing_page.DebitNoteList dn;
+    private List<JsonObject> opd = List.of();
 
-    public DebitNoteList() { super("Billing_DebitNoteList"); }
+    public DebitNoteList() { super("Billing_Debit note list"); }
 
     public static void main(String[] args) {
         DebitNoteList t = new DebitNoteList();
@@ -57,216 +30,160 @@ public class DebitNoteList extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    private void stepL(String name, String desc, String expected, String actual, String status) {
-        byte[] png;
-        try { png = page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(40000)); } catch (Exception e) { png = null; }
-        if (png != null) step(png, name, desc, expected, actual, status);
-        else step(name, desc, expected, actual, status);
-    }
-
-    private static String rowText(Map<String, String> r) {
-        return r == null ? "(none)" : r.get("tranno") + " MRN " + r.get("mrno") + " amount " + r.get("amount") + "; verify " + r.get("verifyStatus")
-                + " by '" + r.get("verifiedBy") + "'; approve " + r.get("approvalStatus") + " by '" + r.get("approvedBy") + "'";
-    }
-
     @Override
     protected void body() {
-        LocalDate todayD = LocalDate.now();
-        String today = todayD.format(DMY);
-        String listFrom = System.getProperty("dn.listFrom", todayD.minusYears(1).format(DMY));
-        String billFrom = System.getProperty("dn.billFrom", todayD.minusYears(1).format(DMY));
-
-        meta("Billing - Debit Note List", "Billing > Debit Note List (#/DebitNoteList, #/add-OPIPDebitNote)",
-                "&#9888; SAVES 3 real debit notes for MRN " + mrn + " (bill " + billNo + "): approved, declined, rejected. Flow 1: dates, Search, Print. "
-                        + "Flow 2: Add, MRN, Find, bill, service, counter, remark, paymode, Save, View Debit Note. Flow 3: Verify, Approve, Print. Flow 4: 2nd note Verify, Decline. Flow 5: 3rd note Reject.");
-
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
-
-        com.kpj.pages.Billing_page.DebitNoteList dn = new com.kpj.pages.Billing_page.DebitNoteList(page);
-        dn.installMonitors();
-
-        // ======================================================= Flow 1: list — dates, Search, Print
-        boolean opened = dn.open();
-        stepL("Open Debit Note List", "Click Billing -> Debit Note List", "The Debit Note List is shown",
-                opened ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", opened ? "PASS" : "FAIL");
-        if (!opened) { addSummary("Result", "FAILED — Debit Note List not reached"); return; }
-
-        dn.setListDates(listFrom, today);
-        int st = dn.search();
-        List<Map<String, String>> rows = dn.gridRows();
-        stepL("Enter From Date / To Date and Search", "From Date " + listFrom + ", To Date " + today + "; Search", "The debit notes of the period are listed",
-                rows.isEmpty() ? "No debit note listed (HTTP " + st + ", messages " + dn.alerts() + ")" : rows.size() + " debit note(s) listed (HTTP " + st + ")",
-                rows.isEmpty() ? "FAIL" : "PASS");
-        if (!rows.isEmpty()) {
-            String no = rows.get(0).get("tranno");
-            String url = dn.printRow(no);
-            String probe = url.isEmpty() ? "" : dn.probeReport(url.replaceFirst("^https?://[^/]+", ""));
-            boolean printed = probe.startsWith("200");
-            stepL("Click Print on a debit note", "Print on " + no, "The debit note report loads",
-                    url.isEmpty() ? "FAILED — Print opened no report" : url + " -> " + probe, printed ? "PASS" : "FAIL");
+        meta("Billing - Debit note list", "Billing > Debit Note List", "Search the debit notes in every way, check the approval buttons and Print, and raise a debit note for a test patient.");
+        dn = new com.kpj.pages.Billing_page.DebitNoteList(page);
+        if (!start(dn)) return;
+        dn.guardSaves("debit-notes", "list|setup");
+        dn.guardSaves("op-ip-debit-note", "bills|charges|setup");
+        action("today", () -> {
+            int n = dn.notes("Search").size();
+            result("Search of today", "Click Search with the dates shown (today)", "The debit notes of today are listed, or a message says that there are none", dn.ok() && (n > 0 || dn.lastToast.toLowerCase().contains("no record")), n + " debit note(s). Message shown: \"" + dn.lastToast + "\"", "The list is empty and no message is shown.");
+        });
+        for (String type : List.of("IPD", "OPD")) action("search", () -> {
+            String dates = dn.lastYear("dn-from", "dn-to");
+            dn.tap(type);
+            List<JsonObject> list = dn.notes("Search");
+            if (type.equals("OPD")) opd = list;
+            result("Search " + type, "Enter a date range of 1 year, select " + type + " and click Search", "The debit notes of " + type + " bills are listed", dn.ok() && !list.isEmpty() && list.stream().allMatch(o -> of(o, "opd_ipd").equals(type.equals("OPD") ? "0" : "1")), dates + ". " + list.size() + " on page 1. First: " + first(dn.rows()), list.isEmpty() ? "No debit note is listed." : "Debit notes of the other patient type are listed too.");
+        });
+        if (!opd.isEmpty()) {
+            action("pages", this::pages);
+            action("bill", this::billFilter);
+            action("patient", this::patient);
+            action("approval", this::approvalButtons);
+            report("Print", "Click Print on the first debit note", "The debit note opens with the name of the patient", of(opd.get(0), "patientfullinfo"), () -> dn.rowButton("Print debit note", of(opd.get(0), "tranno")));
         }
-
-        // ======================================================= Flow 2: Add Debit Note — MRN, Find, bill, service, Save, View
-        boolean add = dn.openAddForm();
-        stepL("Click Add", "Click Add Debit Note", "The Add Debit Note form opens", add ? "Opened " + page.url() : "FAILED — still at " + page.url(), add ? "PASS" : "FAIL");
-        if (!add) { addSummary("Result", "FAILED — Add Debit Note did not open"); return; }
-
-        dn.setAddFromDate(billFrom);
-        dn.setAddMrn(mrn);
-        dn.addFind();
-        List<String> bills = dn.billRows();
-        stepL("Enter From Date and MRN; click Find", "From Date " + billFrom + "; MRN " + mrn + "; Find", "The patient's bills are listed",
-                bills.isEmpty() ? "FAILED — no bill for " + mrn + " (messages " + dn.alerts() + "); use -Ddn.mrn= / -Ddn.billFrom=" : bills.size() + " bill(s): " + bills,
-                bills.isEmpty() ? "FAIL" : "PASS");
-        if (bills.isEmpty()) { addSummary("Result", "FAILED — no bill for MRN " + mrn); return; }
-
-        if (bills.stream().anyMatch(b -> b.contains(billNo)) && !bills.get(0).contains(billNo)) dn.selectBill(billNo);
-        int services = dn.serviceCount();
-        boolean ticked = services > 0 && dn.tickService(0);
-        String amt = dn.debitAmount();
-        stepL("Pick the bill and tick a service", "Bill " + (bills.stream().anyMatch(b -> b.contains(billNo)) ? billNo : "first listed") + "; tick the first service",
-                "The service is ticked; Debit Amount is filled", ticked ? "Ticked " + dn.services().get(0) + "; Debit Amount " + amt : "FAILED — " + services + " service(s) listed",
-                ticked ? "PASS" : "FAIL");
-        if (!ticked) { addSummary("Result", "FAILED — no service could be ticked"); return; }
-
-        String cc = dn.pick(com.kpj.pages.Billing_page.DebitNoteList.A_COUNTER, counterName);
-        String remark = dn.typeRemark("Nota debit ujian automasi " + stamp);
-        String pm = dn.pick(com.kpj.pages.Billing_page.DebitNoteList.A_PAYMODE, paymodeName);
-        boolean filled = !pm.isEmpty();
-        stepL("Select Cash Counter, Remark and Debit Note Code Paymode", "Cash Counter \"" + cc + "\"; Remark \"" + remark + "\"; Paymode \"" + pm + "\"",
-                "The fields are filled", filled ? "Filled" : "FAILED — no Debit Note Code Paymode offered", filled ? "PASS" : "FAIL");
-        if (!filled) { addSummary("Result", "FAILED — no Debit Note Code Paymode"); return; }
-
-        com.kpj.pages.Billing_page.DebitNoteList.Outcome o = dn.save();
-        boolean saved = o.sent() && o.status == 200 && "1".equals(o.resultStatus());
-        String dialog = saved ? dn.waitDialog(5000) : "";
-        String id = o.responseId();
-        stepL("Click Save and answer Validated", "Click Save; confirm \"Validated\"", "'Debit Note Saved Successfully. Do you want to view the Debit Note?'",
-                (saved ? "Saved - id " + id + "; dialog '" + dialog + "'" : "FAILED") + " - " + o, saved && dialog.toLowerCase().contains("saved successfully") ? "PASS" : "FAIL");
-        if (!saved) { addSummary("Result", "FAILED — Save: " + o); return; }
-
-        dn.clearCaptured();
-        dn.clickDialogButton("view debit note");
-        List<String> urls = dn.openedUrls();
-        String vUrl = urls.isEmpty() ? "" : com.kpj.pages.Billing_page.DebitNoteList.absolute(urls.get(0));
-        String vProbe = vUrl.isEmpty() ? "" : dn.probeReport(vUrl.replaceFirst("^https?://[^/]+", ""));
-        boolean viewed = vUrl.contains("fintransheaderid=" + id) && vProbe.startsWith("200");
-        stepL("Click View Debit Note", "In the success dialog click View Debit Note", "The new debit note's report loads",
-                vUrl.isEmpty() ? "FAILED — no report opened" : vUrl + " -> " + vProbe, viewed ? "PASS" : "FAIL");
-
-        // ======================================================= Flow 3: list — find the new note, Verify, Approve, Print
-        if (dn.isOnRoute(com.kpj.pages.Billing_page.DebitNoteList.ADD_ROUTE)) dn.backToList();
-        if (!dn.onList()) dn.reopen();
-        dn.setListDates(today, today);
-        dn.setNgInput(com.kpj.pages.Billing_page.DebitNoteList.L_MRN, mrn);
-        dn.search();
-        Map<String, String> row = dn.rowById(id);
-        String no = row == null ? "" : row.get("tranno");
-        stepL("Search today for the MRN", "From/To " + today + "; MRN " + mrn + "; Search", "The new debit note is listed, not yet verified",
-                row == null ? "FAILED — debit note id " + id + " is not listed" : rowText(row), row != null ? "PASS" : "FAIL");
-        if (row == null) { addSummary("Debit note saved", "id " + id + " (" + amt + ") - not listed"); addSummary("Result", "FAILED — the new note is not listed"); return; }
-
-        com.kpj.pages.Billing_page.DebitNoteList.Outcome v = dn.verifyOrReject(no, true);
-        Map<String, String> rv = dn.rowById(id);
-        boolean verified = v.sent() && "1".equals(v.resultStatus()) && v.alerts.toString().toLowerCase().contains("verified successfully")
-                && rv != null && "true".equals(rv.get("verifyStatus")) && !rv.get("verifiedBy").isEmpty();
-        stepL("Click Verify and tick Confirm", "On " + no + ": Verify; Confirm", "'Debit Note is Verified Successfully'; Verified By filled",
-                v + "; row " + rowText(rv), verified ? "PASS" : "FAIL");
-        if (!verified) { addSummary("Result", "FAILED — Verify: " + v); return; }
-
-        com.kpj.pages.Billing_page.DebitNoteList.Outcome a = dn.approveOrDecline(no, true);
-        Map<String, String> ra = dn.rowById(id);
-        boolean approved = a.sent() && "1".equals(a.resultStatus()) && a.alerts.toString().toLowerCase().contains("approved successfully")
-                && ra != null && "true".equals(ra.get("approvalStatus")) && !ra.get("approvedBy").isEmpty();
-        stepL("Click Approve and tick Confirm", "On " + no + ": Approve; Confirm", "'Debit Note is Approved Successfully'; Approved By filled",
-                a + "; row " + rowText(ra), approved ? "PASS" : "FAIL");
-
-        String pUrl = dn.printRow(no);
-        String pProbe = pUrl.isEmpty() ? "" : dn.probeReport(pUrl.replaceFirst("^https?://[^/]+", ""));
-        stepL("Click Print on the approved note", "Print on " + no, "The approved debit note's report loads",
-                pUrl.isEmpty() ? "FAILED — Print opened no report" : pUrl + " -> " + pProbe, pProbe.startsWith("200") ? "PASS" : "FAIL");
-
-        // ======================================================= Flow 4: second note — Save, Verify, Decline
-        String[] b = createNote(dn, "B", billFrom, today);
-        boolean declined = false;
-        if (b[0].isEmpty()) {
-            stepL("Flow 4 - Save a second debit note", "Add; MRN " + mrn + "; Find; bill; tick a service; counter; remark; paymode; Save; Validated; Close",
-                    "The note is saved and listed", "FAILED — " + b[2], "FAIL");
-        } else {
-            stepL("Flow 4 - Save a second debit note", "Add; MRN " + mrn + "; Find; bill; tick a service; counter; remark; paymode; Save; Validated; Close",
-                    "The note is saved and listed", "Saved " + b[1] + " (id " + b[0] + ") - " + b[2], "PASS");
-            com.kpj.pages.Billing_page.DebitNoteList.Outcome v2 = dn.verifyOrReject(b[1], true);
-            boolean v2ok = v2.sent() && "1".equals(v2.resultStatus()) && v2.alerts.toString().toLowerCase().contains("verified successfully");
-            stepL("Flow 4 - Verify the second note", "On " + b[1] + ": Verify; Confirm", "'Debit Note is Verified Successfully'",
-                    v2 + "; row " + rowText(dn.rowById(b[0])), v2ok ? "PASS" : "FAIL");
-            if (v2ok) {
-                com.kpj.pages.Billing_page.DebitNoteList.Outcome d = dn.approveOrDecline(b[1], false);
-                Map<String, String> rd = dn.rowById(b[0]);
-                declined = d.sent() && "1".equals(d.resultStatus()) && d.alerts.toString().toLowerCase().contains("declined")
-                        && rd != null && "false".equals(rd.get("approvalStatus")) && !rd.get("approvedBy").isEmpty();
-                stepL("Flow 4 - Click Decline and tick Confirm", "On " + b[1] + ": Decline; Confirm", "'Debit Note is Declined'; Approved By filled; status declined",
-                        d + "; row " + rowText(rd), declined ? "PASS" : "FAIL");
-            }
-        }
-
-        // ======================================================= Flow 5: third note — Save, Reject
-        String[] c = createNote(dn, "C", billFrom, today);
-        boolean rejected = false;
-        if (c[0].isEmpty()) {
-            stepL("Flow 5 - Save a third debit note", "Add; MRN " + mrn + "; Find; bill; tick a service; counter; remark; paymode; Save; Validated; Close",
-                    "The note is saved and listed", "FAILED — " + c[2], "FAIL");
-        } else {
-            stepL("Flow 5 - Save a third debit note", "Add; MRN " + mrn + "; Find; bill; tick a service; counter; remark; paymode; Save; Validated; Close",
-                    "The note is saved and listed", "Saved " + c[1] + " (id " + c[0] + ") - " + c[2], "PASS");
-            com.kpj.pages.Billing_page.DebitNoteList.Outcome r = dn.verifyOrReject(c[1], false);
-            Map<String, String> rr = dn.rowById(c[0]);
-            rejected = r.sent() && "1".equals(r.resultStatus()) && r.alerts.toString().toLowerCase().contains("rejected")
-                    && rr != null && "false".equals(rr.get("verifyStatus")) && !rr.get("verifiedBy").isEmpty();
-            stepL("Flow 5 - Click Reject and tick Confirm", "On " + c[1] + ": Reject; Confirm", "'Debit Note is Rejected'; Verify By filled; status rejected",
-                    r + "; row " + rowText(rr), rejected ? "PASS" : "FAIL");
-        }
-
-        addSummary("Debit notes saved", no + " (id " + id + ", " + amt + ") approved; " + (b[1].isEmpty() ? "B not saved" : b[1] + " declined")
-                + "; " + (c[1].isEmpty() ? "C not saved" : c[1] + " rejected") + " - MRN " + mrn);
-        addSummary("Approval", (verified ? "verified" : "not verified") + " / " + (approved ? "approved" : "not approved")
-                + "; decline " + (declined ? "done" : "not confirmed") + "; reject " + (rejected ? "done" : "not confirmed"));
-        addSummary("Result", saved && verified && approved && declined && rejected
-                ? "3 debit notes saved: " + no + " approved, " + b[1] + " declined, " + c[1] + " rejected" : "Not confirmed (approve " + a + ")");
+        action("add", this::form);
+        summary();
     }
 
-    /**
-     * Add Debit Note for the MRN / bill, tick the first service, counter, remark, paymode, Save (Validated), Close the success
-     * dialog, then find it on the list (today + MRN). Returns {id, tranno, log}; id is "" when it was not saved or not listed.
-     */
-    private String[] createNote(com.kpj.pages.Billing_page.DebitNoteList dn, String label, String billFrom, String today) {
-        if (dn.isOnRoute(com.kpj.pages.Billing_page.DebitNoteList.ADD_ROUTE)) dn.backToList();
-        if (!dn.onList() && !dn.reopen()) return new String[]{"", "", "Debit Note List not reached"};
-        if (!dn.openAddForm()) return new String[]{"", "", "Add Debit Note did not open"};
-        dn.setAddFromDate(billFrom);
-        dn.setAddMrn(mrn);
-        dn.addFind();
-        List<String> bills = dn.billRows();
-        if (bills.isEmpty()) return new String[]{"", "", "no bill for " + mrn + " (messages " + dn.alerts() + ")"};
-        if (bills.stream().anyMatch(x -> x.contains(billNo)) && !bills.get(0).contains(billNo)) dn.selectBill(billNo);
-        if (dn.serviceCount() == 0 || !dn.tickService(0)) return new String[]{"", "", "no service could be ticked"};
-        String amt = dn.debitAmount();
-        dn.pick(com.kpj.pages.Billing_page.DebitNoteList.A_COUNTER, counterName);
-        dn.typeRemark("Nota debit ujian automasi " + label + " " + stamp);
-        if (dn.pick(com.kpj.pages.Billing_page.DebitNoteList.A_PAYMODE, paymodeName).isEmpty()) return new String[]{"", "", "no Debit Note Code Paymode offered"};
-        com.kpj.pages.Billing_page.DebitNoteList.Outcome o = dn.save();
-        if (!(o.sent() && o.status == 200 && "1".equals(o.resultStatus()))) return new String[]{"", "", "Save: " + o};
-        String id = o.responseId();
-        dn.waitDialog(5000);
-        dn.clickDialogButton("^close$");
-        if (dn.isOnRoute(com.kpj.pages.Billing_page.DebitNoteList.ADD_ROUTE)) dn.backToList();
-        if (!dn.onList()) dn.reopen();
-        dn.setListDates(today, today);
-        dn.setNgInput(com.kpj.pages.Billing_page.DebitNoteList.L_MRN, mrn);
-        dn.search();
-        Map<String, String> row = dn.rowById(id);
-        if (row == null) return new String[]{"", "", "saved as id " + id + " (" + amt + ") but not listed"};
-        return new String[]{id, row.get("tranno"), "amount " + amt + "; " + rowText(row)};
+    private List<JsonObject> year() {
+        page.locator("#dn-mrn").fill("");
+        page.locator("#dn-bill").fill("");
+        dn.lastYear("dn-from", "dn-to");
+        dn.tap("OPD");
+        return dn.notes("Search");
+    }
+
+    private void pages() {
+        List<JsonObject> next = dn.notes("Next");
+        result("Next page", "Click Next", "Page 2 shows other debit notes", dn.number("Page (\\d+)") == 2 && next.stream().noneMatch(o -> opd.stream().anyMatch(p -> of(p, "id").equals(of(o, "id")))), "Page 2: " + next.size() + " debit note(s). First: " + first(dn.rows()), "The same debit notes are shown again.");
+        List<JsonObject> back = dn.notes("Prev");
+        result("Previous page", "Click Prev", "Page 1 is shown again", dn.number("Page (\\d+)") == 1 && !back.isEmpty() && of(back.get(0), "id").equals(of(opd.get(0), "id")), "Page 1 is shown again", "Page 1 is not shown.");
+    }
+
+    private void billFilter() {
+        String no = of(opd.get(opd.size() - 1), "tranno");
+        year();
+        page.locator("#dn-bill").fill(no);
+        List<JsonObject> one = dn.notes("Search");
+        result("Search by Bill no.", "Enter " + no + " in Bill no. and click Search", "Only this debit note is listed", one.size() == 1 && of(one.get(0), "tranno").equals(no), no + " is listed", one.size() + " debit notes are listed: the bill number is not used in the search.");
+        page.locator("#dn-bill").fill("XX999999999");
+        List<JsonObject> none = dn.notes("Search");
+        result("Search by an unknown Bill no.", "Enter XX999999999 in Bill no. and click Search", "Nothing is listed", none.isEmpty(), "Message shown: \"" + dn.lastToast + "\"", none.size() + " debit notes are listed: the bill number is not used in the search.");
+    }
+
+    private void patient() {
+        year();
+        String mrn = of(opd.get(0), "mrno");
+        patientSteps("dn-mrn", mrn);
+        List<JsonObject> mine = dn.notes("Search");
+        result("Search by MRN", "Click Search", "Only the debit notes of this patient are listed", !mine.isEmpty() && mine.stream().allMatch(o -> of(o, "mrno").equals(mrn)), mine.size() + " debit note(s) of " + mrn, "Debit notes of other patients are listed, or none.");
+    }
+
+    /** Only selects an answer: Confirm is not clicked on the debit notes of others. */
+    private void approvalButtons() {
+        List<JsonObject> list = year();
+        JsonObject done = list.stream().filter(o -> !of(o, "verifiedby").isEmpty()).findFirst().orElse(null), waiting = list.stream().filter(o -> of(o, "verifiedby").isEmpty()).findFirst().orElse(null);
+        if (done != null) {
+            String no = of(done, "tranno");
+            result("Verified debit note", "Look at Verify / reject of " + no, "A decision that was made can't be changed", !dn.open(no, "Verify") && !dn.confirm(no, "Verify").isEnabled(), "Verify, Reject and Confirm are disabled", "The decision can still be changed.");
+        }
+        if (waiting == null) { manual("Debit note that is not verified", "Select Verify", "Confirm can be clicked", "Not tested: every debit note on page 1 is verified."); return; }
+        String no = of(waiting, "tranno");
+        boolean before = dn.confirm(no, "Verify").isEnabled(), after = dn.choose(no, "Verify");
+        result("Debit note that is not verified", "Select Verify on " + no + "; Confirm is not clicked", "Confirm can only be clicked after Verify or Reject is selected", !before && after, "Confirm is disabled before and enabled after the selection", "Confirm is " + (before ? "enabled before" : "still disabled after") + " the selection.");
+        year();
+    }
+
+    // ---- raising a debit note ---------------------------------------------------------------------
+
+    private void form() {
+        dn.tap("Add");
+        page.waitForURL("**/op-ip-debit-note", new com.microsoft.playwright.Page.WaitForURLOptions().setTimeout(15000));
+        page.waitForTimeout(1500);
+        result("Add", "Click Add", "The form OP/IP debit note opens", dn.heading().equals("OP/IP debit note"), "The form is open", "The heading is \"" + dn.heading() + "\".");
+        refused("Save", "Add - Save without a patient", "Click Save on the empty form", "A message asks for the MRN", "The empty debit note is sent to be saved.");
+        page.locator("#dn-mrn").fill("9999999999");
+        String said = dn.tapAndWait("Find patient", 5000);
+        result("Add - Find patient with an unknown MRN", "Enter 9999999999 and click Find patient", "A message says that the patient is not found", !said.isEmpty(), "Message shown: \"" + said + "\"", "Nothing happens and no message is shown.");
+        if (!fill("Add - ")) return;
+        String no = save("Add - ");
+        if (no == null) return;
+        decide(no, "Verify", "verified");
+        decide(no, "Approve", "approved");
+        dn.tap("Add");
+        page.waitForTimeout(2500);
+        String second = fill("Second debit note - ") ? save("Second debit note - ") : null;
+        if (second != null) decide(second, "Reject", "rejected");
+    }
+
+    private boolean fill(String step) {
+        page.locator("#dn-mrn").fill(PATIENT);
+        List<JsonObject> bills = dn.bills();
+        page.waitForTimeout(1500);
+        if (!result(step + "Find patient", "Enter MRN " + PATIENT + " and click Find patient", "The bills of the patient are listed", !bills.isEmpty(), bills.size() + " bill(s). First: " + first(dn.rows()), "No bill is listed.")) return false;
+        dn.lastYear("dn-from", "dn-to");
+        page.locator("main .ag-row[row-index='0'] [col-id=tranno]").first().click();
+        page.waitForTimeout(1800);
+        int charged = dn.lines();
+        result(step + "Select a bill", "Click the bill " + of(bills.get(0), "tranno"), "The services of the bill are listed", charged > 0, charged + " service(s) listed", "No service is listed.");
+        boolean added = dn.addService();
+        result(step + "Add without a service", "Click Add with nothing entered", "A message asks for a service", !added && !dn.lastToast.isEmpty(), "Message shown: \"" + dn.lastToast + "\"", "No message is shown.");
+        dn.fresh();
+        String service = dn.service("Registration", "1");
+        added = dn.ok() && dn.addService();
+        String quantity = dn.lastLine("quantity");
+        result(step + "Add a service", "Enter the service " + service + " and quantity 1 and click Add", "The service is listed with quantity 1", added && quantity.matches("1(\\.0+)?"), "Listed: " + dn.lastLine("servicename") + ", quantity " + quantity + ", amount " + dn.lastLine("totalamount"), added ? "The quantity of the new line shows \"" + quantity + "\" instead of 1." : "The service is not added.");
+        if (!added) return false;
+        dn.fresh();
+        dn.selectLine(COST_CENTER);
+        String paymode = dn.option("dn-pm", "Late Charges", "Debit note code paymode");
+        page.locator("#dn-rem").fill("Automation " + dn.stamp);
+        return result(step + "Enter the details", "Select the new service and its cost centre, the paymode and enter a remark", "All details are entered and the debit amount is shown", dn.ok() && !dn.find("Debit amount ([\\d.,]+)").matches("|0\\.00"), COST_CENTER + ", " + paymode + ", debit amount " + dn.find("Debit amount ([\\d.,]+)"), "Not all details could be entered.");
+    }
+
+    /** Saves the debit note and finds it in the list; its number, or null. */
+    private String save(String step) {
+        dn.tap("Save");
+        for (int i = 0; i < 24 && dn.windowText().isEmpty(); i++) page.waitForTimeout(250);
+        String asked = dn.windowText();
+        if (!result(step + "Save", "Click Save", "The question to validate the cost centres is shown, so that the debit note can be saved", asked.contains("Validated"), "Question shown: \"" + BillingScreen.cut(asked, 150) + "\"", "Nothing happens: no question and no message is shown, and the debit note is not saved.")) {
+            manual("Save, verify, approve, decline and reject a debit note", "Save a debit note, then use Verify / reject and Approve / decline with Confirm", "A success message appears each time and the decision is stored", "Not tested: the app does not save a debit note, so this test has none of its own. The debit notes of others are not changed.");
+            return null;
+        }
+        dn.fresh();
+        dn.letSave = true;
+        try { dn.closeWindowWith("Validated"); page.waitForTimeout(3000); } finally { dn.letSave = false; }
+        String shown = dn.windowText().isEmpty() ? dn.lastToast : dn.windowText();
+        result(step + "Save - verify success message", "Click Validated and read the message shown", "A success message appears", shown.toLowerCase().contains("success"), "Message shown: \"" + BillingScreen.cut(shown, 150) + "\"", "Message shown: \"" + BillingScreen.cut(shown, 150) + "\".");
+        dn.closeWindow();
+        dn.navigateViaMenu();
+        JsonObject mine = year().stream().filter(o -> of(o, "mrno").equals(PATIENT) && of(o, "remark").equals("Automation " + dn.stamp) && of(o, "verifiedby").isEmpty()).findFirst().orElse(null);
+        result(step + "Save - verify entered data is stored", "Search the list again", "The debit note is listed with its remark", mine != null, mine == null ? "" : of(mine, "tranno") + ", " + PATIENT_NAME + ", " + of(mine, "totalbillamount"), "The debit note is not listed.");
+        return mine == null ? null : of(mine, "tranno");
+    }
+
+    private void decide(String no, String choice, String done) {
+        dn.choose(no, choice);
+        dn.letSave = true;
+        String said;
+        try { said = dn.confirmChoice(no, choice); } finally { dn.letSave = false; }
+        result(choice + " - verify success message", "Select " + choice + " on " + no + " and click Confirm", "A message says that the debit note is " + done, said.toLowerCase().contains(done), "Message shown: \"" + said + "\"", "Message shown: \"" + said + "\".");
+        JsonObject now = year().stream().filter(o -> of(o, "tranno").equals(no)).findFirst().orElse(null);
+        String by = now == null ? "" : of(now, choice.equals("Approve") ? "approvedby" : "verifiedby");
+        result(choice + " - verify it is stored", "Search again", "The list shows who " + done + " it", !by.isEmpty(), no + ": " + done + " by " + by, "The decision is not shown in the list.");
     }
 }

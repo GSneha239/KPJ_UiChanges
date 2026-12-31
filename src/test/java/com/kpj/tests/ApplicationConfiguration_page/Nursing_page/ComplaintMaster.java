@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ComplaintMaster extends MasterSaveFlow {
 
-    public ComplaintMaster() { super("ApplicationConfig_Nursing_ComplaintMaster"); }
+    public ComplaintMaster() { super("ApplicationConfig_Nursing_Complaint"); }
 
     public static void main(String[] args) {
         ComplaintMaster t = new ComplaintMaster();

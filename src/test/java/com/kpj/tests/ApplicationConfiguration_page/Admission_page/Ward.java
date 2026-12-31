@@ -21,7 +21,7 @@ import com.kpj.pages.LoginPage;
  */
 public class Ward extends DevHisBase {
 
-    public Ward() { super("ApplicationConfig_Admission_Ward"); }
+    public Ward() { super("ApplicationConfig_Admission_Ward Master"); }
 
     public static void main(String[] args) {
         Ward t = new Ward();
@@ -33,7 +33,7 @@ public class Ward extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Admission - Ward", "Application Configuration > Admission > Ward",
+        meta("Application Configuration - Admission - Ward Master", "Application Configuration > Admission > Ward Master",
                 "Add, enter Code + Remark, select a Floor, Submit. Known defect: ward/save returns HTTP 500.");
 
         new LoginPage(page).login(BASE, USER, PASS);

@@ -18,7 +18,7 @@ import com.kpj.pages.LoginPage;
  */
 public class Payor extends DevHisBase {
 
-    public Payor() { super("ApplicationConfig_Billing_Payor"); }
+    public Payor() { super("ApplicationConfig_Billing_Payor master"); }
 
     public static void main(String[] args) {
         Payor t = new Payor();
@@ -30,7 +30,7 @@ public class Payor extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Payor", "Application Configuration > Billing > Payor",
+        meta("Application Configuration - Billing - Payor master", "Application Configuration > Billing > Receivable Master",
                 "Add a Payor: Add, fill Payable Code/Payor name/phone/contact/email, pick Payor Type + Status, Submit.");
 
         new LoginPage(page).login(BASE, USER, PASS);

@@ -945,7 +945,7 @@ public abstract class DevHisBase {
         // so nothing else is written to the folder.
         String reportFile = rid.replaceFirst("^TC\\d+_", "");
         if (reportFile.isBlank()) reportFile = rid;
-        reportFile = reportFile.replaceAll("[^A-Za-z0-9._-]", "_") + ".html";
+        reportFile = reportFile.replaceAll("[^A-Za-z0-9 ._&()-]", "_") + ".html";
         boolean anyFailed = false;
         for (String[] s : steps) if ("FAIL".equalsIgnoreCase(s[5])) { anyFailed = true; break; }
         if (anyFailed) summaryRows.addAll(diagnosticRows);

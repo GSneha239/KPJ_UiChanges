@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class RackMaster extends MasterSaveFlow {
 
-    public RackMaster() { super("ApplicationConfig_MRD_RackMaster"); }
+    public RackMaster() { super("ApplicationConfig_MRD_Rack"); }
 
     public static void main(String[] args) {
         RackMaster t = new RackMaster();
@@ -20,7 +20,7 @@ public class RackMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - MRD - Rack Master", "Application Configuration > MRD > Rack Master",
+        meta("Application Configuration - MRD - Rack", "Application Configuration > MRD > Rack Master",
                 "Enter Code and Description, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.MRD_page.RackMaster screen =

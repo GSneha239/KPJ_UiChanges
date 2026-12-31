@@ -18,7 +18,7 @@ import com.kpj.pages.LoginPage;
  */
 public class PricingPolicyService extends DevHisBase {
 
-    public PricingPolicyService() { super("ApplicationConfig_Billing_PricingPolicyService"); }
+    public PricingPolicyService() { super("ApplicationConfig_Billing_Pricing Policy Service Master"); }
 
     public static void main(String[] args) {
         PricingPolicyService t = new PricingPolicyService();
@@ -30,7 +30,7 @@ public class PricingPolicyService extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Billing - Pricing Policy Service", "Application Configuration > Billing > Pricing Policy Service",
+        meta("Application Configuration - Billing - Pricing Policy Service Master", "Application Configuration > Billing > Pricing Policy Service Master",
                 "Open a service row's Edit form, edit the Out Patient class rate, Save changes.");
 
         new LoginPage(page).login(BASE, USER, PASS);

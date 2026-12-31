@@ -46,7 +46,7 @@ public class DoctorShareSettlementTest extends ReadOnlyScenarioTestBase<DoctorSh
     private int blockedCount = 0;
 
     public DoctorShareSettlementTest() {
-        super("Billing_DoctorShareSettlement");
+        super("Billing_DoctorShare_Doctor settlement");
         useTemplateReport("Doctor Share - Settlement");
         addKnownDefect("From Date later than To Date is accepted (no validation message, search still runs)", "Seen manually: From 12/12/2026, To 11/12/2026 returned 200 with no message.",
                 "Search with an inverted date range and read the message and the request.", () -> invalidRangeObs);

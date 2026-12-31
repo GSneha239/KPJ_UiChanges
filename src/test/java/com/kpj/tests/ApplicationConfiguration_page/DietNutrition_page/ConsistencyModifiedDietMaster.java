@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ConsistencyModifiedDietMaster extends MasterSaveFlow {
 
-    public ConsistencyModifiedDietMaster() { super("ApplicationConfig_Diet_ConsistencyModifiedDietMaster"); }
+    public ConsistencyModifiedDietMaster() { super("ApplicationConfig_Diet_Consistency & Texture Modified Diet Master"); }
 
     public static void main(String[] args) {
         ConsistencyModifiedDietMaster t = new ConsistencyModifiedDietMaster();
@@ -20,7 +20,7 @@ public class ConsistencyModifiedDietMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Diet And Nutrition - Consistency Modified Diet Master", "Application Configuration > Diet And Nutrition > Consistency Modified Diet Master",
+        meta("Application Configuration - Diet And Nutrition - Consistency & Texture Modified Diet Master", "Application Configuration > Diet And Nutrition > Consistency & Texture Modified Diet Master",
                 "Enter Code and Description, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.DietNutrition_page.ConsistencyModifiedDietMaster screen =

@@ -38,7 +38,7 @@ public class GatePassOutList extends DevHisBase {
     /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
     public static final String COUNTER_FOR_MENU = "OPD-B-01";
 
-    public GatePassOutList() { super("Inventory_Others_GatePassOutList"); }
+    public GatePassOutList() { super("Inventory_Others_Gate pass out"); }
 
     public static void main(String[] args) {
         GatePassOutList t = new GatePassOutList();
@@ -50,7 +50,7 @@ public class GatePassOutList extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Gate Pass Out List", "Inventory > Others > Gate Pass Out List",
+        meta("Gate pass out", "Inventory > Others > Gate Pass Out List",
                 "&#9888; Creates ONE REAL Gate Pass Out record: [New] click New, select Store, select "
                         + "Supplier, enter Item Code/Item Name/Quantity, enter Issue To, click Save, "
                         + "verify the success toast. Note: this screen's own Item Code/Item Name "

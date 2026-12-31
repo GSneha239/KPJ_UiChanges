@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class FactSheetMaster extends MasterSaveFlow {
 
-    public FactSheetMaster() { super("ApplicationConfiguration_OTConfiguration_FactSheetMaster"); }
+    public FactSheetMaster() { super("ApplicationConfiguration_OTConfiguration_Fact Sheet"); }
 
     public static void main(String[] args) {
         FactSheetMaster t = new FactSheetMaster();
@@ -20,7 +20,7 @@ public class FactSheetMaster extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - OT Configuration - Fact Sheet Master", "Application Configuration > OT Configuration > Fact Sheet Master",
+        meta("Application Configuration - OT Configuration - Fact Sheet", "Application Configuration > OT Configuration > Fact Sheet Master",
                 "Enter Code and Remark, Submit, verify the success message and the saved record.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.OTConfiguration_page.FactSheetMaster screen =

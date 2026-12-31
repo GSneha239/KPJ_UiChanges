@@ -48,7 +48,7 @@ public class LaboratoryWorkOrder extends DevHisBase {
     private final List<String> serviceCodes = Arrays.asList(System.getProperty("lwo.serviceCodes", "LAB1082,LAB1083,LAB1087,LAB1056,LAB1023,LAB1072").split("\\s*,\\s*"));
     private final String remark = "Tangguh ke esok - ujian automasi";
 
-    public LaboratoryWorkOrder() { super("Investigation_Lab_LaboratoryWorkOrder"); }
+    public LaboratoryWorkOrder() { super("Investigation_Lab_Pathology Work Order"); }
 
     public static void main(String[] args) {
         LaboratoryWorkOrder t = new LaboratoryWorkOrder();
@@ -76,7 +76,7 @@ public class LaboratoryWorkOrder extends DevHisBase {
         String today = todayD.format(DMY), tomorrow = todayD.plusDays(1).format(DMY);
         String from = System.getProperty("lwo.from", todayD.minusYears(1).format(DMY));
 
-        meta("Investigation - Lab - Laboratory Work Order", "Investigation > Lab > Laboratory Work Order (#/PathologyWorkOrder, #/add-PathologyWorkOrder/1)",
+        meta("Investigation - Lab - Pathology Work Order", "Investigation > Lab > Laboratory Work Order (#/PathologyWorkOrder, #/add-PathologyWorkOrder/1)",
                 "&#9888; CREATES a real lab order for MRN " + ipdMrn + " and reschedules its test to tomorrow. Flow 1 (list): Sub Group, dates, Search, "
                         + "List of Orders, tick a test. Flow 2 (New): MRN, Services, Priority, Submit (Yes) - the new order is listed. Flow 3: Reschedule the new test.");
 

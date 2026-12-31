@@ -8,7 +8,7 @@ import com.kpj.tests.ApplicationConfiguration_page.MasterSaveFlow;
  */
 public class ConsultationRoom extends MasterSaveFlow {
 
-    public ConsultationRoom() { super("ApplicationConfig_Location_ConsultationRoom"); }
+    public ConsultationRoom() { super("ApplicationConfig_Location_Room No"); }
 
     public static void main(String[] args) {
         ConsultationRoom t = new ConsultationRoom();
@@ -20,7 +20,7 @@ public class ConsultationRoom extends MasterSaveFlow {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Location - Consultation Room", "Application Configuration > Location > Consultation Room",
+        meta("Application Configuration - Location - Room No", "Application Configuration > Location > Cabin",
                 "Enter Code and Remark, Submit, verify the success message and the saved record in the table.");
         signIn();
         com.kpj.pages.ApplicationConfiguration_page.Location_page.ConsultationRoom screen =

@@ -3,7 +3,7 @@ rem Runs ONLY the Ancillary Services - MRD - Outpatient Queue Management test (R
 rem No Close Visit / Revoke Visit / New Case / Generate Queue / Call Patient / Call for Triage / Cancel Visit / Convert IPD Charges /
 rem Request MRD File / Patient Record History button and no Save / Submit / Confirm button is ever clicked.
 rem   Console log -> test-output\mrd-outpatientqueuemanagement-run.log
-rem   Report      -> test-output\reports\Ancillary_Services_MRD_Outpatient_Queue_Management.html
+rem   Report      -> test-output\reports\Ancillary Services_MRD_Outpatient Queue Management.html
 rem   FAIL/BLOCKED/SKIPPED screenshots -> test-output\screenshots\
 rem Needs DEVHIS_USER and DEVHIS_PASS (session:  set DEVHIS_USER=yourLogin  /  set DEVHIS_PASS=yourPassword, or once with setx).
 rem DEVHIS_URL defaults to https://hisdemo.sancyberhad.com (override: set DEVHIS_URL=https://devhis.sancyberhad.com).
@@ -19,7 +19,7 @@ echo START %DATE% %TIME% DEVHIS_URL=%DEVHIS_URL% > test-output\mrd-outpatientque
 call mvn test "-Dtest=com.kpj.tests.AncillaryServices_page.MRD_page.OutPatientQueueManagementReadOnlyTest" -Ddevhis.postrun=off -Ddevhis.report.stepNumbers=off -Ddevhis.report.plain=Ancillary_Services_MRD_Outpatient_Queue_Management %OQM_OPTS% >> test-output\mrd-outpatientqueuemanagement-run.log 2>&1
 set "RC=%ERRORLEVEL%"
 echo EXIT=%RC% END %DATE% %TIME% >> test-output\mrd-outpatientqueuemanagement-run.log
-echo Report : %CD%\test-output\reports\Ancillary_Services_MRD_Outpatient_Queue_Management.html
+echo Report : %CD%\test-output\reports\Ancillary Services_MRD_Outpatient Queue Management.html
 echo Log    : %CD%\test-output\mrd-outpatientqueuemanagement-run.log
 rem A non-zero exit means at least one scenario FAILED or was BLOCKED (see the report for the reason); SKIPPED and BLOCKED - WRITE ACTION RESTRICTED rows do not fail Maven.
 exit /b %RC%

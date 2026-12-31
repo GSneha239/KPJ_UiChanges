@@ -20,7 +20,7 @@ import com.kpj.pages.LoginPage;
  */
 public class AutoCharges extends DevHisBase {
 
-    public AutoCharges() { super("ApplicationConfig_Admission_AutoCharges"); }
+    public AutoCharges() { super("ApplicationConfig_Admission_Auto Charges Master"); }
 
     public static void main(String[] args) {
         AutoCharges t = new AutoCharges();
@@ -32,7 +32,7 @@ public class AutoCharges extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Application Configuration - Admission - Auto Charges", "Application Configuration > Admission > Auto Charges",
+        meta("Application Configuration - Admission - Auto Charges Master", "Application Configuration > Admission > Auto Charges",
                 "Add, pick a random Service, add it to the SERVICES list, Submit. SAVES A REAL AUTO CHARGE.");
 
         new LoginPage(page).login(BASE, USER, PASS);

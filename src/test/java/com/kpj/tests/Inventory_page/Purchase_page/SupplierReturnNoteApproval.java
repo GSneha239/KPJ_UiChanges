@@ -15,7 +15,7 @@ public class SupplierReturnNoteApproval extends DevHisBase {
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    public SupplierReturnNoteApproval() { super("Inventory_Purchase_SupplierReturnNoteApproval"); }
+    public SupplierReturnNoteApproval() { super("Inventory_Purchase_Approved goods return note"); }
 
     public static void main(String[] args) {
         SupplierReturnNoteApproval t = new SupplierReturnNoteApproval();
@@ -41,7 +41,7 @@ public class SupplierReturnNoteApproval extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Supplier Return Note Approval", "Inventory > Purchase > Approved Goods Return Note List",
+        meta("Approved goods return note", "Inventory > Purchase > Approved Goods Return Note List",
                 "&#9888; Creates a REAL Loan In, then prints, modifies and approves that same record.");
         String supplier = System.getProperty("supplier", "Vendor 1");
         String store = System.getProperty("store", "Pharmacy Main Store");
