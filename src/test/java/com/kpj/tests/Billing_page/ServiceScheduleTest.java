@@ -10,7 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static com.kpj.pages.Billing_page.BillingScreen.of;
+import static com.kpj.pages.Billing_page.BillingPageScreen.of;
 
 /**
  * Billing &gt; Service Schedule of the redesigned nHIS UI: every patient type and status, the patient searches, the filters, the schedule of a

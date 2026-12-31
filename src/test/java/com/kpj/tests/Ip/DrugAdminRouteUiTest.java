@@ -17,8 +17,6 @@ public class DrugAdminRouteUiTest extends GeneralMasterUiBase {
         String code = type("#cm-code", "DR" + stamp), remark = type("#cm-desc", "Auto drug admin route " + stamp);
         check("Enter code and remark", "Type the Route Code and Remark", "Both are entered", code + " / " + remark, !code.isEmpty() && !remark.isEmpty());
         submit();
-        verifyListed(remark);
-        String row = mainText();
-        check("Verify the code in the row", "Look at the found row", "The row shows the entered Code too", row.contains(code) ? code + " / " + remark : "The code " + code + " is not shown", row.contains(code));
+        verifyStored("Code", code, "Code", code, "Remark", remark);
     }
 }

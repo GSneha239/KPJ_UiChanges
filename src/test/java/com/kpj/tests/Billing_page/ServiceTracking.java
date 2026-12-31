@@ -5,7 +5,7 @@ import com.kpj.tests.BillingFlow;
 
 import java.util.List;
 
-import static com.kpj.pages.Billing_page.BillingScreen.of;
+import static com.kpj.pages.Billing_page.BillingPageScreen.of;
 
 /**
  * Billing &gt; Service Tracking of the redesigned nHIS UI (menu entry "Service Consumption"): every patient type and status, the patient

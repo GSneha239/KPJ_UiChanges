@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.ChargesFlow;
 
 /** Billing &gt; IPD Bill for the admitted patient made for these tests: every window, filter and tab, the charges and an interim bill. The admission is never closed. */
@@ -18,7 +18,7 @@ public class IpdBill extends ChargesFlow {
     @Override
     protected void body() {
         meta("Billing - IPD Bill", "Billing > IPD Bill", "Open the bill of the admitted test patient " + INPATIENT + ", use every button and tab, save the charges, and save an interim bill.");
-        if (!start(new BillingScreen(page, "", "IPD Bill", "/billing/ipd-bill"))) return;
+        if (!start(new BillingPageScreen(page, "", "IPD Bill", "/billing/ipd-bill"))) return;
         searchPatientWindow();
         if (!findPatient("ipdMrn", INPATIENT)) { summary(); return; }
         approvedAmount("SELFPAY / CASH CUSTOMER"); // the window lists only the amounts of the payor of the bill
@@ -27,7 +27,7 @@ public class IpdBill extends ChargesFlow {
         action("surcharge", () -> {
             String said = screen.tapAndWait("Add Surcharge", 4000);
             if (said.contains("Not Any Surcharge")) manual("Add Surcharge", "Click Add Surcharge", "A surcharge is added", "No surcharge service is set up in this system. Message shown: \"" + said + "\"");
-            else result("Add Surcharge", "Click Add Surcharge", "A surcharge is added", said.toLowerCase().contains("success") || !screen.windowText().isEmpty(), "Shown: " + said + " " + BillingScreen.cut(screen.windowText(), 150), "Nothing happened. " + said);
+            else result("Add Surcharge", "Click Add Surcharge", "A surcharge is added", said.toLowerCase().contains("success") || !screen.windowText().isEmpty(), "Shown: " + said + " " + BillingPageScreen.cut(screen.windowText(), 150), "Nothing happened. " + said);
         });
         action("get bill", () -> {
             String said = screen.tapAndWait("Get Bill", 5000);

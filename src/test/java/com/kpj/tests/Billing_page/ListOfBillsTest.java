@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 /** Billing &gt; List Of Bills (menu entry "Bill List"): every filter, tab and row button. Nothing is sent outside this system. */
@@ -20,7 +20,7 @@ public class ListOfBillsTest extends BillingFlow {
     @Override
     protected void body() {
         meta("Billing - List Of Bills", "Billing > List Of Bills (Bill List)", "Search the bills of 1 year with every filter, then print, view, set the status and attach a document for the test bill " + BILL + ".");
-        if (!start(new BillingScreen(page, "", "Bill List", "/billing/bill-list"))) return;
+        if (!start(new BillingPageScreen(page, "", "Bill List", "/billing/bill-list"))) return;
         String dates = screen.lastYear("bl-from", "bl-to");
         if (!result("Enter From Date and To Date", "Enter a date range of 1 year", "The dates are accepted", screen.ok(), dates, "The dates were not accepted.")) { summary(); return; }
 
@@ -103,7 +103,7 @@ public class ListOfBillsTest extends BillingFlow {
     private void rowLook(String title, String name, String mustShow) {
         action(name, () -> {
             boolean open = screen.rowWindow(title, BILL);
-            result(name, "Click " + name + " for the bill", "The window opens", open && screen.windowText().contains(mustShow), "The window opened: " + BillingScreen.cut(screen.windowText(), 180), "The window did not open.");
+            result(name, "Click " + name + " for the bill", "The window opens", open && screen.windowText().contains(mustShow), "The window opened: " + BillingPageScreen.cut(screen.windowText(), 180), "The window did not open.");
         });
     }
 

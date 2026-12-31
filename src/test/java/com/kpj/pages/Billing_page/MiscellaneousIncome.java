@@ -6,7 +6,7 @@ import com.microsoft.playwright.Page;
 import java.util.List;
 
 /** Billing &gt; Miscellaneous &gt; Miscellaneous Income of the redesigned nHIS UI (heading "Miscellaneous income"). */
-public class MiscellaneousIncome extends BillingScreen {
+public class MiscellaneousIncome extends BillingPageScreen {
 
     public MiscellaneousIncome(Page page) { super(page, "Miscellaneous", "Miscellaneous Income", "/billing/misc-income"); }
 

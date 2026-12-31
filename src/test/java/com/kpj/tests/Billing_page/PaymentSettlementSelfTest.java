@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 /** Billing &gt; Payment Settlement &gt; Self: the searches, the four tabs and the payment window. No bill is settled. */
@@ -19,7 +19,7 @@ public class PaymentSettlementSelfTest extends BillingFlow {
     @Override
     protected void body() {
         meta("Billing - Self payment settlement", "Billing > Payment Settlement > Self", "Search the unpaid bills of 1 year, open every tab, select a bill and open the payment window. The window is closed without a payment.");
-        if (!start(new BillingScreen(page, "Payment Settlement", "Self", "/billing/self-settlement"))) return;
+        if (!start(new BillingPageScreen(page, "Payment Settlement", "Self", "/billing/self-settlement"))) return;
         screen.tap("All");
         if (!page.locator("#ss-from").isEnabled()) screen.box("Date range", true);
         String dates = screen.lastYear("ss-from", "ss-to");
@@ -44,7 +44,7 @@ public class PaymentSettlementSelfTest extends BillingFlow {
             String said = screen.tapAndWait("Settle bill", 4000), shown = screen.windowText();
             if (said.contains("till is not open")) { manual("Settle bill", "Select the bill and click Settle bill", "The payment window opens", "The payment window cannot be opened: the till of this login is not open. Message shown: \"" + said + "\"."); return; }
             boolean open = !shown.isEmpty();
-            result("Settle bill - open the payment window", "Select the bill and click Settle bill", "The payment window shows the amount", open && shown.contains("Payment"), "The window opened: " + BillingScreen.cut(shown, 200) + ". It is closed with Cancel: the bill of this patient is not paid by the test", "The payment window did not open.");
+            result("Settle bill - open the payment window", "Select the bill and click Settle bill", "The payment window shows the amount", open && shown.contains("Payment"), "The window opened: " + BillingPageScreen.cut(shown, 200) + ". It is closed with Cancel: the bill of this patient is not paid by the test", "The payment window did not open.");
         });
         tabs("List of outstanding bills", "List of payments", "Block patient listing", "Recovery list");
         summary();

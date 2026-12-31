@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.pages.SidebarMenu;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /** A screen of Investigation, Lab, Histopathology: a filter, the List of Orders and the Test Details of the selected order. */
-public class HistoScreen extends BillingScreen {
+public class HistoScreen extends BillingPageScreen {
 
     /** Only these patients, and patients with "Test" in their name, are used for saving. No other patient's record is ever changed. */
     private static final String OWN = System.getProperty("histo.mrn", "");

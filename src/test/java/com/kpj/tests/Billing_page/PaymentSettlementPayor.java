@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 /** Billing &gt; Payment Settlement &gt; Payor (menu entry "Company"): the searches, the deposits and bills, the allocations and the demand letter. No bill is settled. */
@@ -18,7 +18,7 @@ public class PaymentSettlementPayor extends BillingFlow {
     @Override
     protected void body() {
         meta("Billing - Payment settlement - Company", "Billing > Payment Settlement > Company", "Search the unpaid bills of the payor " + PAYOR + " for 1 year, look at its deposits and allocations, and print the demand letter. No bill is settled.");
-        if (!start(new BillingScreen(page, "Payment Settlement", "Company", "/billing/company-settlement"))) return;
+        if (!start(new BillingPageScreen(page, "Payment Settlement", "Company", "/billing/company-settlement"))) return;
         action("no payor", () -> {
             String said = screen.tapAndWait("Search", 3000);
             result("Search without Payor", "Click Search without a Payor", "A message asks for the Payor", !said.isEmpty(), "Message shown: \"" + said + "\"", "Nothing happened and no message explains that the Payor is required.");
@@ -53,7 +53,7 @@ public class PaymentSettlementPayor extends BillingFlow {
             screen.fresh();
             screen.tapAndWait("Settle bill", 4000);
             boolean open = !screen.windowText().isEmpty();
-            result("Settle bill without a selection", "Click Settle bill with no deposit and no bill selected", "A message asks to select a bill", !open && !screen.lastToast.isEmpty(), "Message shown: \"" + screen.lastToast + "\"", "No message appeared. " + BillingScreen.cut(screen.windowText(), 150));
+            result("Settle bill without a selection", "Click Settle bill with no deposit and no bill selected", "A message asks to select a bill", !open && !screen.lastToast.isEmpty(), "Message shown: \"" + screen.lastToast + "\"", "No message appeared. " + BillingPageScreen.cut(screen.windowText(), 150));
             screen.toastPng = null;
             manual("Settle a bill", "Look at the Settle bill button; no bill is settled", "The bill is settled", "Settling uses up a real deposit of the payor for the bill of another patient, so the test does not do it.");
         });
@@ -67,7 +67,7 @@ public class PaymentSettlementPayor extends BillingFlow {
             screen.inRow("button:text-is('Bill details')", "").click();
             page.waitForTimeout(3000);
             String window = screen.windowText(), now = screen.text();
-            result("Bill details", "Click Bill details for the first allocation", "The bills paid by the allocation are shown", !window.isEmpty() || !now.equals(before), "Shown: " + BillingScreen.cut(window.isEmpty() ? now.substring(Math.max(0, now.length() - 200)) : window, 200), "Nothing opened.");
+            result("Bill details", "Click Bill details for the first allocation", "The bills paid by the allocation are shown", !window.isEmpty() || !now.equals(before), "Shown: " + BillingPageScreen.cut(window.isEmpty() ? now.substring(Math.max(0, now.length() - 200)) : window, 200), "Nothing opened.");
         });
         summary();
     }

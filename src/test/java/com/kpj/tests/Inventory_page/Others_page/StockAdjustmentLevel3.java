@@ -1,142 +1,88 @@
 package com.kpj.tests.Inventory_page.Others_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
-import com.kpj.pages.PdfReport;
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
 
-// The page object is also named StockAdjustmentLevel3 — referenced by its fully-qualified name.
-
-/**
- * Inventory &gt; Others &gt; <b>Stock Adjustment Level 3</b>.
- *
- * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists).</li>
- *   <li>Open <b>Inventory</b> → <b>Others</b> → <b>Stock Adjustment Level 3</b>.</li>
- *   <li>Enter the <b>From Date</b> and <b>To Date</b>.</li>
- *   <li>Click <b>Search</b>.</li>
- *   <li>In the list of stock, click on the tick symbol to choose any one row.</li>
- *   <li>Verify the selected row's items appear in <b>Stock Management Details</b>.</li>
- *   <li>Click <b>Print</b>; verify PDF report generation.</li>
- * </ol>
- *
- * <p>Sibling of {@link com.kpj.pages.Inventory_page.Others_page.StockAdjustmentLevel2} in the
- * {@code Inventory_page.Others_page} submodule, confirmed at route {@code #/StockAdjustmentLevel3} and
- * confirmed live to be structurally identical to that sibling (same ng-models, same handlers, same two
- * {@code ui-grid} components) — only the route and the server-side approval level differ. Every lesson
- * from that sibling carries over unchanged: the real "tick symbol" is {@code ui-grid}'s own
- * row-selection icon, distinct from a neighbouring, entirely inert {@code isapproved} checkbox column —
- * see the page object's class doc for the full detail. PDF generation is judged with {@link PdfReport},
- * the same helper already proven across this module. {@code describeControls()} is dumped into the
- * report at each stage so anything still fuzzy can be pinned exactly once this has run against the live
- * screen.</p>
- */
+/** Inventory &gt; Others &gt; Stock Adjustment Level 3 on the new UI. SAVES TWO REAL ADJUSTMENTS: one is approved at level 3, one is rejected there. */
 public class StockAdjustmentLevel3 extends DevHisBase {
 
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    static { InventorySteps.useServerClock(); }
+
+    private InventorySteps s;
+    private PurchaseUi ui;
 
     public StockAdjustmentLevel3() { super("Inventory_Others_StockAdjustmentLevel3"); }
 
-    public static void main(String[] args) {
-        StockAdjustmentLevel3 t = new StockAdjustmentLevel3();
-        try { t.run(); } finally { t.stop(); }
-    }
+    public static void main(String[] args) { StockAdjustmentLevel3 t = new StockAdjustmentLevel3(); try { t.run(); } finally { t.stop(); } }
 
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
     @Override
     protected void body() {
-        meta("Stock Adjustment Level 3", "Inventory > Others > Stock Adjustment Level 3",
-                "Search by date range, tick a row in the list of stock, verify Stock Management Details "
-                        + "populates, click Print and verify PDF report generation.");
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
+    }
 
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2020");
-        String to = System.getProperty("to", "31/12/2026");
+    private void steps() {
+        meta("Stock Adjustment Level 3", "Inventory > Others > Stock Adjustment Level 3 (/inventory/stock-adjustment-level3)", "&#9888; List, filters, Print, then saves TWO REAL adjustments: one is approved at level 3, the other is rejected.");
+        s.start("Stock Adjustment Level 3", "/inventory/stock-adjustment-level3");
+        s.adjustmentList("Pending", "Approved", "Rejected", "All");
+        approve();
+        reject();
+    }
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
+    /** Our adjustment on level 3; the test stops when it is not there. */
+    private Locator waiting(String number) {
+        Locator mine = s.adjustment(3, "Pending", number);
+        s.must("The adjustment waits on level 3", "Today, Pending, Search", number + " is listed", mine.count() > 0,
+                mine.count() > 0 ? PurchaseUi.clean(mine.first().innerText()) : number + " is not among " + s.rows(0).count() + " record(s); " + s.lastSearch);
+        s.selectAndVerify(mine.first());
+        return mine.first();
+    }
 
-        com.kpj.pages.Inventory_page.Others_page.StockAdjustmentLevel3 sal3 =
-                new com.kpj.pages.Inventory_page.Others_page.StockAdjustmentLevel3(page);
+    private void approve() {
+        String number = s.adjustmentFor(3, "Automated level 3 " + System.currentTimeMillis() % 100000000L);
+        Locator mine = waiting(number);
+        s.report("Print the adjustment", "Print");
+        String said = s.approveAdjustment(mine);
+        if (!s.check("[Approve] Approve at level 3", "Click Approve on " + number + ", Approve", "A success message is shown", PurchaseUi.isSuccess(said), said + (s.serverSaid.isEmpty() ? "" : "; server: " + s.serverSaid))) return;
+        listed("[Approve] It is listed under Approved", "Approved", number);
+    }
 
-        // 1) Navigate
-        boolean rendered = sal3.navigateViaMenu(BASE);
-        if (!rendered) addSummary("Inventory menu offered", sal3.lastMenu);
-        step(page, "Open Stock Adjustment Level 3 screen",
-                "Click Inventory -> Others -> Stock Adjustment Level 3",
-                "The Stock Adjustment Level 3 screen is shown",
-                rendered ? "Opened " + page.url()
-                           + (sal3.lastRoute.isEmpty() ? "" : " (menu route " + sal3.lastRoute + ")")
-                         : "Did NOT reach the screen (" + page.url() + ") — see the Inventory menu dump",
-                rendered ? "PASS" : "FAIL");
-        if (!rendered) { addSummary("Result", "FAILED — screen not reached"); return; }
+    private void reject() {
+        String number = s.adjustmentFor(3, "Automated reject " + System.currentTimeMillis() % 100000000L);
+        Locator mine = waiting(number);
+        Locator button = mine.locator("button:text-is('Reject')");
+        s.must("[Reject] Click Reject", "Click Reject on " + number, "The Reject Stock Adjustment popup opens", openReject(button), s.dialogOpen() ? "Popup open" : "Not opened. " + ui.toastNow());
 
-        boolean contentLoaded = sal3.waitForRealContent(15000);
-        addSummary("Content loaded", contentLoaded ? "yes" : "NO — still just the header shell after 15s");
+        s.dialogButton("OK").click();
+        String asked = "";
+        for (int i = 0; i < 12 && asked.isEmpty(); i++) { ui.pause(400); asked = ui.toastNow(); }
+        s.check("[Reject] OK without a remark", "Click OK with the remark empty", "A message asks for the remark", asked.toLowerCase().contains("remark"), asked.isEmpty() ? "No message" : asked);
 
-        addSummary("Screen controls", sal3.describeControls());
+        String why = "Automated rejection";
+        ui.fill(page.locator("#sar-t"), why);
+        String said = s.pressAndRead(s.dialogButton("OK"));
+        if (!s.check("[Reject] Enter the remark and click OK", "Remark " + why + ", OK", "A success message is shown", PurchaseUi.isSuccess(said), said + (s.serverSaid.isEmpty() ? "" : "; server: " + s.serverSaid))) return;
+        String row = listed("[Reject] It is listed under Rejected", "Rejected", number);
+        s.check("[Reject] The rejection remark is shown", "Look at Rejection Remark", why, row.contains(why), row);
+    }
 
-        // 2) Enter From Date / To Date
-        String dates = sal3.enterDateRange(from, to);
-        boolean datesOk = sal3.datesEntered(from, to);
-        step(page, "Enter from date and to date",
-                "Enter the From Date " + from + " and the To Date " + to,
-                "Both dates are entered",
-                datesOk ? "PASSES: " + dates : "FAILS: " + dates,
-                datesOk ? "PASS" : "FAIL");
+    private boolean openReject(Locator button) {
+        if (button.count() == 0) return false;
+        button.first().click();
+        for (int i = 0; i < 16 && !s.dialogOpen(); i++) ui.pause(500);
+        return s.dialogOpen();
+    }
 
-        // 3) Click Search
-        String search = sal3.clickSearch();
-        boolean rowsOk = sal3.rowsFound();
-        step(page, "Click Search", "Click Search",
-                "Results appear in the list of stock",
-                rowsOk ? "PASSES: " + search : "FAILS: " + search,
-                rowsOk ? "PASS" : "FAIL");
-        if (!rowsOk) { addSummary("Result", "FAILED — no row to select"); return; }
-
-        // 4) In list of stock, click on the tick symbol to choose any one of the row
-        String rowTick = sal3.clickFirstRowTick();
-        boolean rowTickOk = sal3.rowTickClicked();
-        step(page, "In list of stock, click on the tick symbol to choose any one of the row",
-                "Click on the tick symbol",
-                "The row is selected",
-                rowTickOk ? "PASSES: " + rowTick : "FAILS: " + rowTick,
-                rowTickOk ? "PASS" : "FAIL");
-        if (!rowTickOk) { addSummary("Result", "FAILED — no row could be selected"); return; }
-
-        // 5) Verify selected list appears in Stock Management Details
-        boolean detailsOk = sal3.detailsPopulated();
-        step(page, "Verify selected list appear in stock management details",
-                "Check Stock Management Details after selecting the row",
-                "The selected row's items appear in Stock Management Details",
-                detailsOk ? "PASSES: " + sal3.lastDetailsCount : "FAILS: " + sal3.lastDetailsCount,
-                detailsOk ? "PASS" : "FAIL");
-
-        // 6) Click Print; verify pdf generated
-        int tabsBeforePrint = sal3.clickPrint();
-        boolean printClickedOk = sal3.printClicked();
-        step(page, "Click Print", "Click Print",
-                "The Print action fires",
-                printClickedOk ? "PASSES: " + sal3.lastPrint : "FAILS: " + sal3.lastPrint,
-                printClickedOk ? "PASS" : "FAIL");
-        if (!printClickedOk) { addSummary("Result", "FAILED — the Print button was not found"); return; }
-
-        PdfReport.Result pdf = PdfReport.capture(page, tabsBeforePrint, 15000);
-        // The report opens in ANOTHER tab: step(page, ...) would photograph the app tab behind it. pdf.png is the PDF's first page, or the
-        // report tab itself when the server answered with an error page.
-        if (pdf.png != null && pdf.png.length > 0) {
-            step(pdf.png, "Verify pdf generated", "Wait for the report to open",
-                    "A non-blank PDF is generated", pdf.diagnostics, pdf.blank ? "FAIL" : "PASS");
-        } else {
-            step(page, "Verify pdf generated", "Wait for the report to open",
-                    "A non-blank PDF is generated", pdf.diagnostics, pdf.blank ? "FAIL" : "PASS");
-        }
-
-        addSummary("Row selected", sal3.lastRowTick);
-        addSummary("Stock Management Details", sal3.lastDetailsCount);
-        addSummary("Print PDF result", pdf.diagnostics);
+    private String listed(String step, String status, String number) {
+        Locator row = s.adjustment(3, status, number);
+        String text = row.count() > 0 ? PurchaseUi.clean(row.first().innerText()) : "";
+        s.check(step, status + ", Search", number + " is listed", !text.isEmpty(), text.isEmpty() ? number + " is not among " + s.rows(0).count() + " record(s)" : text);
+        return text;
     }
 }

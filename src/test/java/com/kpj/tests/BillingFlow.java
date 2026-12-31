@@ -1,6 +1,6 @@
 package com.kpj.tests;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.microsoft.playwright.Locator;
 
 import java.util.List;
@@ -13,11 +13,11 @@ public abstract class BillingFlow extends PatientActionFlow {
     protected static final String OUTPATIENT = System.getProperty("bill.opd.mrn", "PRN-01-1340445"), INPATIENT = System.getProperty("bill.ipd.mrn", "PRN-01-1340455");
     protected static final String COST_CENTER = System.getProperty("bill.costcenter", "Accident & Emergency");
 
-    protected BillingScreen screen;
+    protected BillingPageScreen screen;
 
     protected BillingFlow(String reportName) { super(reportName); }
 
-    protected boolean start(BillingScreen s) {
+    protected boolean start(BillingPageScreen s) {
         screen = s;
         list = s;
         s.useHospitalTime();
@@ -33,7 +33,7 @@ public abstract class BillingFlow extends PatientActionFlow {
     }
 
     /** Opens the screen again from the menu, empty. */
-    protected void reopen() { screen.closeWindow(); new BillingScreen(page, "", "Billing Dashboard", "/billing/dashboard").navigateViaMenu(); screen.navigateViaMenu(); }
+    protected void reopen() { screen.closeWindow(); new BillingPageScreen(page, "", "Billing Dashboard", "/billing/dashboard").navigateViaMenu(); screen.navigateViaMenu(); }
 
     /** A button that prints or exports; the report itself is the picture of the step. */
     protected void report(String name, String how, String expected, Supplier<Locator> button) { report(name, how, expected, "", button); }
@@ -78,8 +78,8 @@ public abstract class BillingFlow extends PatientActionFlow {
             boolean open = screen.pressOnScreen(button);
             if (!open && screen.lastToast.isEmpty() && page.locator(".toast:visible").count() > 0) screen.keepMessage();
             String shown = open ? screen.windowText() : "";
-            result(name, "Click " + button, expected, open && shown.matches("(?is).*(" + mustShow + ").*"), "The window opened: " + BillingScreen.cut(shown, 200),
-                    open ? "The window does not show the expected details: " + BillingScreen.cut(shown, 200) : "The window did not open.");
+            result(name, "Click " + button, expected, open && shown.matches("(?is).*(" + mustShow + ").*"), "The window opened: " + BillingPageScreen.cut(shown, 200),
+                    open ? "The window does not show the expected details: " + BillingPageScreen.cut(shown, 200) : "The window did not open.");
         });
     }
 
@@ -94,7 +94,7 @@ public abstract class BillingFlow extends PatientActionFlow {
         result("Find patient with an unknown MRN", "Enter 9999999999 and click Find patient", "A message says that the patient is not found", said.toLowerCase().contains("not found"), "Message shown: \"" + said + "\"", "No message was shown.");
         page.locator("#" + box).fill("");
         String found = screen.pressOnScreen("Search patient") ? screen.pickPatient(mrn) : "";
-        result("Search patient", "Click Search patient, enter MRN " + mrn + ", click Search and select the patient", "The patient is filled in", !found.isEmpty() && screen.value(box).equals(mrn), "Selected: " + BillingScreen.cut(found, 120), "The MRN box shows \"" + screen.value(box) + "\".");
+        result("Search patient", "Click Search patient, enter MRN " + mrn + ", click Search and select the patient", "The patient is filled in", !found.isEmpty() && screen.value(box).equals(mrn), "Selected: " + BillingPageScreen.cut(found, 120), "The MRN box shows \"" + screen.value(box) + "\".");
         page.locator("#" + box).fill(mrn);
         screen.tap("Find patient");
         for (int i = 0; i < 24 && !screen.text().contains("MRN: " + mrn); i++) page.waitForTimeout(250);
@@ -137,5 +137,5 @@ public abstract class BillingFlow extends PatientActionFlow {
         });
     }
 
-    protected static String first(List<String> rows) { return rows.isEmpty() ? "(none)" : BillingScreen.cut(rows.get(0), 170); }
+    protected static String first(List<String> rows) { return rows.isEmpty() ? "(none)" : BillingPageScreen.cut(rows.get(0), 170); }
 }

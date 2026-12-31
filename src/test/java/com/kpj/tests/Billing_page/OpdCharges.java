@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.ChargesFlow;
 
 /** Billing &gt; OPD Charges for the outpatient made for these tests: every window, filter and tab, a new service, and Save. */
@@ -18,7 +18,7 @@ public class OpdCharges extends ChargesFlow {
     @Override
     protected void body() {
         meta("Billing - OPD Charges", "Billing > OPD Charges", "Open the charges of the test patient " + OUTPATIENT + ", use every button and tab, add the service " + SERVICE + ", save, and check the charge is stored.");
-        if (!start(new BillingScreen(page, "", "OPD Charges", "/billing/opd-charges"))) return;
+        if (!start(new BillingPageScreen(page, "", "OPD Charges", "/billing/opd-charges"))) return;
         searchPatientWindow();
         if (!findPatient("ob-mrn", OUTPATIENT)) { summary(); return; }
         approvedAmount();
@@ -29,13 +29,13 @@ public class OpdCharges extends ChargesFlow {
         action("issues", () -> {
             boolean open = screen.rowWindow("Show", "MED-00001");
             if (!open) { screen.fresh(); screen.inRow("button:text-is('Show')", "MED-00001").click(); page.waitForTimeout(3000); open = !screen.windowText().isEmpty(); }
-            result("Issues of the medicine line", "Click Show for the medicine line", "The issued medicines are shown", open, "The window opened: " + BillingScreen.cut(screen.windowText(), 180), "The window did not open.");
+            result("Issues of the medicine line", "Click Show for the medicine line", "The issued medicines are shown", open, "The window opened: " + BillingPageScreen.cut(screen.windowText(), 180), "The window did not open.");
         });
         action("user details", () -> {
             screen.fresh();
             screen.inRow("button:text-is('View')", "MR1000").click();
             page.waitForTimeout(2500);
-            result("User details", "Click View for the registration fee", "The user who added the charge is shown", !screen.windowText().isEmpty(), "The window opened: " + BillingScreen.cut(screen.windowText(), 180), "The window did not open.");
+            result("User details", "Click View for the registration fee", "The user who added the charge is shown", !screen.windowText().isEmpty(), "The window opened: " + BillingPageScreen.cut(screen.windowText(), 180), "The window did not open.");
         });
         report("Excel", "Click Excel", "An Excel file with the charges is downloaded", () -> screen.button("Excel"));
         report("PDF", "Click PDF", "A PDF file with the charges is downloaded", () -> screen.button("PDF"));

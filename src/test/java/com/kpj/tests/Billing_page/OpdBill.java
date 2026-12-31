@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.ChargesFlow;
 
 /** Billing &gt; OPD Bill for the outpatient made for these tests: every window, filter and tab, and an interim bill. A final bill is not made: it closes the charges the next run needs. */
@@ -16,7 +16,7 @@ public class OpdBill extends ChargesFlow {
     @Override
     protected void body() {
         meta("Billing - OPD Bill", "Billing > OPD Bill", "Open the bill of the test patient " + OUTPATIENT + ", use every button and tab, and save an interim bill.");
-        if (!start(new BillingScreen(page, "", "OPD Bill", "/billing/opd-bill"))) return;
+        if (!start(new BillingPageScreen(page, "", "OPD Bill", "/billing/opd-bill"))) return;
         searchPatientWindow();
         if (!findPatient("ob-mrn", OUTPATIENT)) { summary(); return; }
         approvedAmount();
@@ -26,7 +26,7 @@ public class OpdBill extends ChargesFlow {
         action("surcharge", () -> {
             String said = screen.tapAndWait("Add surcharge", 4000);
             if (said.contains("Not Any Surcharge")) manual("Add surcharge", "Click Add surcharge", "A surcharge is added", "No surcharge service is set up in this system. Message shown: \"" + said + "\"");
-            else result("Add surcharge", "Click Add surcharge", "A surcharge is added", said.toLowerCase().contains("success") || !screen.windowText().isEmpty(), "Shown: " + said + " " + BillingScreen.cut(screen.windowText(), 150), "Nothing happened. " + said);
+            else result("Add surcharge", "Click Add surcharge", "A surcharge is added", said.toLowerCase().contains("success") || !screen.windowText().isEmpty(), "Shown: " + said + " " + BillingPageScreen.cut(screen.windowText(), 150), "Nothing happened. " + said);
         });
         filter("main input[placeholder='Filter services']");
         report("Excel", "Click Excel", "An Excel file with the charges is downloaded", () -> screen.button("Excel"));
@@ -66,7 +66,7 @@ public class OpdBill extends ChargesFlow {
             page.bringToFront();
         });
         if (interim[0]) action("interim stored", () -> {
-            BillingScreen bills = new BillingScreen(page, "", "Bill List", "/billing/bill-list");
+            BillingPageScreen bills = new BillingPageScreen(page, "", "Bill List", "/billing/bill-list");
             screen.closeWindow();
             bills.navigateViaMenu();
             bills.lastYear("bl-from", "bl-to");

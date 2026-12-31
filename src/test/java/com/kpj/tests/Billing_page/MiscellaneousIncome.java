@@ -1,12 +1,12 @@
 package com.kpj.tests.Billing_page;
 
 import com.google.gson.JsonObject;
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 import java.util.List;
 
-import static com.kpj.pages.Billing_page.BillingScreen.of;
+import static com.kpj.pages.Billing_page.BillingPageScreen.of;
 
 /**
  * Billing &gt; Miscellaneous &gt; Miscellaneous Income of the redesigned nHIS UI: search and filters, the messages, Save, Print, Clear and Delete.
@@ -112,7 +112,7 @@ public class MiscellaneousIncome extends BillingFlow {
         List<JsonObject> list = year();
         if (find(list) == null) { result("Delete", "Search the new income", "The new income is listed", false, "", "The income " + bill + " is not listed any more."); return; }
         boolean asks = mi.rowWindow("Delete " + bill, name);
-        result("Delete - question", "Click Delete on " + bill, "A question asks to confirm", asks, "Question shown: \"" + BillingScreen.cut(mi.windowText(), 150) + "\"", "No question is shown.");
+        result("Delete - question", "Click Delete on " + bill, "A question asks to confirm", asks, "Question shown: \"" + BillingPageScreen.cut(mi.windowText(), 150) + "\"", "No question is shown.");
         if (!asks) return;
         mi.closeWindowWith("(No|Cancel)");
         result("Delete - answer Cancel", "Click Cancel and search again", "The income is still listed", find(year()) != null, bill + " is still listed", "The income is gone although Cancel was clicked.");

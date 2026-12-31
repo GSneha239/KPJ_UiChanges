@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 /** Billing &gt; E-Invoice Dashboard (menu entry "E-Invoice List"). The screen searches at most 31 days, so 1 year is searched in steps of 31 days. */
@@ -16,7 +16,7 @@ public class EInvoiceDashboard extends BillingFlow {
     @Override
     protected void body() {
         meta("Billing - E-invoice list", "Billing > E-Invoice List", "Search the e-invoices of 1 year in steps of 31 days (the longest range the screen accepts), use every filter and tab, print, view and export. No e-invoice is sent or re-submitted.");
-        if (!start(new BillingScreen(page, "", "E-Invoice List", "/billing/e-invoice"))) return;
+        if (!start(new BillingPageScreen(page, "", "E-Invoice List", "/billing/e-invoice"))) return;
         java.time.LocalDate today = screen.now();
 
         action("limit", () -> {
@@ -79,7 +79,7 @@ public class EInvoiceDashboard extends BillingFlow {
             no.click();
             page.waitForTimeout(3000);
             String shown = screen.windowText();
-            result("Transaction details", "Click the transaction number " + name, "The details of the transaction open", !shown.isEmpty() || !page.url().contains("e-invoice"), "Opened: " + BillingScreen.cut(shown.isEmpty() ? screen.heading() : shown, 180), "Nothing opens and no message appears.");
+            result("Transaction details", "Click the transaction number " + name, "The details of the transaction open", !shown.isEmpty() || !page.url().contains("e-invoice"), "Opened: " + BillingPageScreen.cut(shown.isEmpty() ? screen.heading() : shown, 180), "Nothing opens and no message appears.");
         });
         action("status log", () -> {
             if (!page.url().contains("e-invoice")) reopenPeriod(today);
@@ -87,7 +87,7 @@ public class EInvoiceDashboard extends BillingFlow {
             view.click();
             page.waitForTimeout(2500);
             String shown = screen.windowText();
-            result("Status log", "Click View for the first e-invoice", "The status log opens", !shown.isEmpty(), "The window opened: " + BillingScreen.cut(shown, 180), "The window did not open.");
+            result("Status log", "Click View for the first e-invoice", "The status log opens", !shown.isEmpty(), "The window opened: " + BillingPageScreen.cut(shown, 180), "The window did not open.");
         });
         report("Export to Excel", "Click Export to Excel", "An Excel file with the e-invoices is downloaded", () -> screen.button("Export to Excel"));
         tabs("E-invoice bill list", "E-invoice cancel bill list", "E-invoice bill log list");

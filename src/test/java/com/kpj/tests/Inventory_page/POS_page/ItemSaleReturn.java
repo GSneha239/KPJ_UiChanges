@@ -1,39 +1,17 @@
 package com.kpj.tests.Inventory_page.POS_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.PdfReport;
+import com.kpj.pages.Inventory_page.POS_page.PharmacySale;
+import com.kpj.pages.newui.PurchaseUi;
 
 import java.time.LocalDate;
-import java.util.List;
+import java.time.format.DateTimeFormatter;
 
-// The page object is also named ItemSaleReturn — referenced by its fully-qualified name.
-
-/**
- * Inventory &gt; POS &gt; <b>Item Sale Return</b>.
- *
- * <ol>
- *   <li>Open <b>Inventory</b> → <b>POS</b> → <b>Item Sale Return</b>; click <b>New</b>.</li>
- *   <li>Enter the <b>MRN</b>, select the <b>Store</b> (Pharmacy Main Store), click <b>Get Sales</b>.</li>
- *   <li>In the <b>Sales Item Search</b> popup enter the <b>From</b> and <b>To</b> date, click <b>Search</b>, tick the sale's checkbox, tick the checkbox of the
- *       line that fills the table below, click <b>OK</b>.</li>
- *   <li>Enter the <b>Remark</b>; <b>Save</b>; verify the report opens in another tab and the success toast.</li>
- * </ol>
- *
- * <p><b>The MRN is not hardcoded</b> (regression use). A return needs a patient who has a sale with something left to return, so the MRNs come from the Patient
- * Search popup beside the MRN box ({@code -Dsalereturn.maxtries}, default 15) and each is tried — MRN, store, Get Sales, dates, Search, tick — until one has a sale
- * whose line still has a balance. That scan is silent; the steps are then run in order on the patient it found. {@code -Dsalereturn.mrn=} pins one. The dates are
- * picked in the popup's calendar (typed characters are discarded): From = today minus {@code -Dsalereturn.daysback} (default 30), To = today.</p>
- *
- * <p>The line's Return Quantity is not in the steps and stays blank — the screen returns the whole balance. The return is created "Awaiting approval"; this test
- * never verifies / approves it. It SAVES a real item sale return (stock is not changed until it is approved). Run it headed (the default): the report is a PDF tab
- * that headless Chromium cannot show. Pin the store with {@code -Dsalereturn.store=}.</p>
- */
+/** Inventory &gt; Point Of Sale &gt; Item Sale Return: saves a REAL sale, returns a part of it, and looks for the return in the list. */
 public class ItemSaleReturn extends DevHisBase {
 
-    static final String STORE = System.getProperty("salereturn.store", "Pharmacy Main Store");
-    static final int DAYS_BACK = Integer.getInteger("salereturn.daysback", 30);
-    static final int MAX_TRIES = Integer.getInteger("salereturn.maxtries", 15);
-    static final String PINNED_MRN = System.getProperty("salereturn.mrn", "");
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     public ItemSaleReturn() { super("Inventory_POS_ItemSaleReturn"); }
 
@@ -45,172 +23,153 @@ public class ItemSaleReturn extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    /** A screenshot of the main page: brought to the front first and retried — a headed window left in the background can stall Playwright's capture. */
-    private byte[] shot() {
-        for (int i = 0; i < 2; i++) {
-            try {
-                page.bringToFront();
-                return page.screenshot(new com.microsoft.playwright.Page.ScreenshotOptions().setTimeout(i == 0 ? 5000 : 8000));
-            } catch (Exception e) { System.out.println("shot attempt " + (i + 1) + " failed: " + String.valueOf(e.getMessage()).split("\\n")[0]); }
-        }
-        return null;
+    private boolean check(String name, String action, String expected, boolean ok, String actual) {
+        step(page, name, action, expected, actual == null || actual.isEmpty() ? "Nothing was shown" : actual, ok ? "PASS" : "FAIL");
+        return ok;
     }
 
-    private void stepShot(String name, String desc, String expected, String actual, String status) {
-        byte[] png = shot();
-        if (png != null) step(png, name, desc, expected, actual, status);
-        else step(page, name, desc, expected, actual, status);
+    private void skipped(String name, String action, String expected, String reason) { step(page, name, action, expected, reason, "SKIPPED"); }
+
+    /** Judges the report tab opened by the last click and closes it. */
+    private void report(String name, String action, int tabsBefore, PurchaseUi ui) {
+        PdfReport.Result r = PdfReport.capture(page, tabsBefore, 20000);
+        String expected = "The report opens in a new tab and carries content";
+        if (r.png != null && r.png.length > 0) step(r.png, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        else step(page, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        ui.closeOtherTabs();
     }
 
-    private static String dmy(LocalDate d) { return d.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")); }
+    /** The whole return for a new patient: a sale, Get sales, quantity 1 with a reason, Save. Returns the message shown. */
+    private String returnOne(com.kpj.pages.Inventory_page.POS_page.ItemSaleReturn sr, PharmacySale ps, String mrn, String store, String item, String code, String remark) {
+        String sold = ps.saleTo(store, mrn, "SELFPAY", item, code, "2");
+        if (!PurchaseUi.isSuccess(sold)) return "No sale could be saved for MRN " + mrn + ": " + sold;
+        if (!sr.openList() || !sr.openNew()) return "The new return form did not open";
+        sr.ui.findPatient("#r-mrn", mrn);
+        if (!sr.ui.chosen("r-store").contains(store)) sr.ui.choose("r-store", 0, store);
+        if (sr.getSales() <= 0) return "Get sales shows no sale of MRN " + mrn;
+        sr.pickSale(ps.saleNo);
+        sr.tickLine();
+        sr.returnQuantity("1");
+        sr.lineRemark();
+        sr.remark(remark);
+        return sr.save();
+    }
 
     @Override
     protected void body() {
-        meta("Inventory - POS - Item Sale Return", "Inventory > POS > Item Sale Return",
-                "New: MRN, store (Pharmacy Main Store), Get Sales; in the Sales Item Search popup pick from/to date, Search, tick the sale and its line, OK; "
-                        + "remark; Save; verify the report in another tab and the success toast. SAVES a real item sale return (awaiting approval).");
+        String mrn = System.getProperty("mrn", "1100338867");
+        String store = System.getProperty("pos.store", "Pharmacy Main Store");
+        String item = System.getProperty("pos.item", "Panadol"), code = System.getProperty("pos.code", "PH10000000");
+        String today = LocalDate.now().format(DAY), wide = LocalDate.now().minusMonths(2).format(DAY);
 
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
+        meta("Item Sale Return", "Inventory > Point Of Sale > Item Sale Return", "&#9888; Saves a REAL pharmacy sale for a test patient and a REAL return of a part of it; registers a NEW test patient when the first one has a return waiting for approval.");
 
-        com.kpj.pages.Inventory_page.POS_page.ItemSaleReturn isr = new com.kpj.pages.Inventory_page.POS_page.ItemSaleReturn(page);
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
-        // 1) Inventory > POS > Item Sale Return, New
-        boolean list = isr.navigateViaMenu();
-        stepShot("Open Item Sale Return", "Click Inventory -> POS -> Item Sale Return", "The Item Sale Return list is shown",
-                list ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", list ? "PASS" : "FAIL");
-        if (!list) { addSummary("Result", "FAILED — Item Sale Return not reached"); return; }
+        // ---- a sale of our own
+        PharmacySale ps = new PharmacySale(page);
+        String sold = ps.quickSale(store, mrn, item, code, "2");
+        boolean saved = PurchaseUi.isSuccess(sold);
+        if (saved) mrn = ps.saleMrn;
+        check("Save a pharmacy sale to work with", "Pharmacysale: store " + store + ", MRN " + mrn + ", " + code + " x 2, Save", "The sale is saved", saved,
+                sold + " " + ps.saleNo + " [" + ps.ui.lastHttp + "]");
 
-        boolean form = isr.clickNew();
-        stepShot("Click New", "Click New (AddItemsalereturn)", "The new Item Sale Return form is shown",
-                form ? "Form opened (" + page.url() + ")" : "The form did not open (" + page.url() + ")", form ? "PASS" : "FAIL");
-        if (!form) { addSummary("Result", "FAILED — the Item Sale Return form did not open"); return; }
+        com.kpj.pages.Inventory_page.POS_page.ItemSaleReturn sr = new com.kpj.pages.Inventory_page.POS_page.ItemSaleReturn(page);
+        PurchaseUi ui = sr.ui;
+        if (!check("Open Item Sale Return", "Click Inventory -> Point Of Sale -> Item Sale Return", "The list is shown", sr.openList(), page.url())) return;
+        String none = sr.print();
+        check("Print with no return ticked", "Click Print", "A message asks to select a return", none.toLowerCase().contains("select"), none);
+        ui.pickDate("sr-from", wide);
+        ui.pickDate("sr-to", today);
+        String unknown = ui.findPatient("#sr-mrn", "999999999999");
+        check("[List] MRN that does not exist", "Enter MRN 999999999999, Find Patient", "Patient Not Found", unknown.toLowerCase().contains("not found"), unknown);
+        int people = ui.patientPopup("Linda Carter");
+        check("[List] Search Patient popup", "Click Search Patient, type Linda Carter, Search", "Patients are listed", people > 0, people + " patient(s)");
 
-        // 2) find a patient with something to return (silent scan: MRN, store, Get Sales, dates, Search, tick)
-        LocalDate to = LocalDate.now(), from = to.minusDays(DAYS_BACK);
-        List<String> candidates = PINNED_MRN.isEmpty() ? isr.candidateMrns(MAX_TRIES, (MAX_TRIES + 9) / 10) : List.of(PINNED_MRN);
-        String chosen = "", chosenSale = "";
-        StringBuilder skipped = new StringBuilder();
-        int n = 0;
-        for (String mrn : candidates) {
-            n++;
-            isr.enterMrnAndSearch(mrn);
-            if (!isr.storeSelected()) isr.selectStore(STORE);
-            String why;
-            if (!isr.clickGetSales()) {
-                isr.dismissConfirms();
-                why = "no Sales Item Search popup";
-            } else {
-                isr.pickDate("ItemSale.fromdate", from);
-                isr.pickDate("ItemSale.todate", to);
-                List<String> sales = isr.clickSearchInPopup();
-                why = sales.isEmpty() ? "no sales in the range" : "sales found but nothing left to return";
-                for (int i = 0; i < sales.size(); i++) {
-                    if (isr.tickSale(i) && isr.firstBalance() > 0) { chosen = mrn; chosenSale = isr.lastSale; break; }
-                    isr.untickSale(i);
-                }
-                isr.closePopup();
-            }
-            System.out.println("ItemSaleReturn: candidate " + n + "/" + candidates.size() + " " + mrn + " -> " + (chosen.isEmpty() ? why : "returnable sale " + chosenSale));
-            if (!chosen.isEmpty()) break;
-            skipped.append(skipped.length() == 0 ? "" : ", ").append(mrn).append(" (").append(why).append(")");
+        if (!check("Click New", "Click New", "The return form opens", sr.openNew(), page.url())) return;
+        String empty = sr.save();
+        check("Save an empty form", "Click Save", "A message asks for the patient", empty.toLowerCase().contains("patient"), empty);
+        unknown = ui.findPatient("#r-mrn", "999999999999");
+        check("MRN that does not exist", "Enter MRN 999999999999, Find patient", "Patient Not Found", unknown.toLowerCase().contains("not found"), unknown);
+        String noNumber = sr.searchBySaleNo("");
+        check("Sale search without a number", "Click Sale search with the number empty", "A message asks for the sale number", noNumber.toLowerCase().contains("sales no") || noNumber.toLowerCase().contains("select patient"), noNumber);
+        String found = ui.findPatient("#r-mrn", mrn);
+        check("Enter MRN and click Find patient", "Enter MRN " + mrn + ", Find patient", "The patient is loaded", !found.toLowerCase().contains("not found"), found.isEmpty() ? "No error" : found);
+        String chosenStore = ui.chosen("r-store");
+        if (!chosenStore.contains(store)) chosenStore = ui.choose("r-store", 0, store);
+        check("Select Store", "Select " + store, "It is selected", chosenStore.contains(store), chosenStore);
+
+        int sales = sr.getSales();
+        if (!check("Click Get sales", "Click Get sales, Search in the popup", "The patient's sales are listed", sales > 0, sales < 0 ? "The popup did not open " + sr.lastMessage : sales + " sale(s)")) return;
+        String picked = sr.pickSale(ps.saleNo);
+        if (!check("Tick a sale and its item, OK", "Tick " + (ps.saleNo.isEmpty() ? "the first sale" : ps.saleNo) + ", tick its item, OK", "The item comes to the form", sr.lineCount() > 0, picked + ": " + sr.lineCount() + " item line(s)")) return;
+        if (!ps.saleNo.isEmpty()) check("The sale saved above is offered", "Look at the ticked sale", ps.saleNo, picked.contains(ps.saleNo), picked);
+        sr.tickLine();
+        String zero = sr.returnQuantity("0");
+        String zeroSave = sr.save();
+        check("Return quantity 0", "Return quantity 0, Save", "A message asks for a quantity or the remark", !zeroSave.isEmpty() && !PurchaseUi.isSuccess(zeroSave), "Quantity " + zero + ": " + zeroSave);
+        String tooMany = sr.returnQuantity("999");
+        check("Return more than was sold", "Return quantity 999", "It is brought down to what was sold", !tooMany.equals("999"), "The box shows " + tooMany);
+        String one = sr.returnQuantity("1");
+        String net = sr.netReturn();
+        check("Return a part", "Return quantity 1", "Net return amount is above 0", one.equals("1") && net.matches(".*[1-9].*"), "Quantity " + one + ", Net return amount " + net);
+        String reason = sr.lineRemark();
+        check("Reason on the line", "Open Remark on the line", "A reason can be chosen", !reason.isEmpty(), reason);
+        String noRemark = sr.save();
+        check("Save without the Remark", "Click Save", "Please Enter Remark", noRemark.toLowerCase().contains("remark"), noRemark);
+        String remark = "AUTO return " + System.currentTimeMillis() % 100000;
+        sr.remark(remark);
+        int tabs = page.context().pages().size();
+        String toast = sr.save();
+        // a return waits for approval and blocks the patient's next one, and the list does not show it to approve: use a new patient
+        if (toast.toLowerCase().contains("pending for approval")) {
+            skipped("Save the return for MRN " + mrn, "Remark " + remark + ", Save", "The return is saved", toast + " A new patient is used");
+            com.kpj.pages.Inventory_page.POS_page.CompanyPatient patient = new com.kpj.pages.Inventory_page.POS_page.CompanyPatient(page, ui);
+            com.kpj.pages.Op_page.RegistrationPage.PatientProfile p = com.kpj.pages.Op_page.RegistrationPage.PatientProfile.random();
+            String fresh = patient.register(p, ATTACH, "", "");
+            if (!check("Register a new patient for the return", "OP -> Registration, " + p.patientLine() + ", self pay, Save", "The patient is saved", !fresh.isEmpty(), fresh.isEmpty() ? patient.said : "MRN " + fresh)) return;
+            mrn = fresh;
+            toast = returnOne(sr, ps, mrn, store, item, code, remark);
         }
-        if (chosen.isEmpty()) {
-            stepShot("Enter MRN", "Enter an MRN (from the Patient Search popup — not hardcoded)", "A patient with a sale that still has a balance is found",
-                    "NO patient out of " + candidates.size() + " candidate(s) has a returnable sale between " + dmy(from) + " and " + dmy(to) + (skipped.length() == 0 ? "" : ": " + skipped)
-                            + " — run the Pharmacy Sale/Dispense test (or sell something) first", "FAIL");
-            addSummary("Result", "FAILED — no patient with a returnable sale");
-            return;
+        boolean done = PurchaseUi.isSuccess(toast);
+        if (!check("Click Save; verify success toast message", "Remark " + remark + ", Save", "The return is saved", done, toast + " [" + ui.lastHttp + "]")) return;
+        report("Verify the return report opens", "Look for the report", tabs, ui);
+
+        // ---- the return in the list
+        if (!page.url().replaceFirst("\\?.*", "").endsWith(com.kpj.pages.Inventory_page.POS_page.ItemSaleReturn.ROUTE)) sr.openList();
+        ui.ready("Search");
+        ui.choose("sr-store", 0, store);
+        ui.pickDate("sr-from", wide);
+        ui.pickDate("sr-to", today);
+        ui.findPatient("#sr-mrn", mrn);
+        String seen = "";
+        for (String type : new String[]{"Normal", "Credit Note", "All"}) {
+            boolean chosen = ui.option("Return type", type);
+            int n = sr.search();
+            if (seen.isEmpty()) seen = sr.rowWith(remark);
+            check("[Return type] " + type, "Choose " + type + ", Search", "The server answers", chosen && ui.searchStatus == 200, n + " return(s), server answered " + ui.searchStatus);
         }
-
-        // 3) the steps, on that patient
-        String held = isr.enterMrnAndSearch(chosen);
-        stepShot("Enter MRN", "Enter an MRN (from the Patient Search popup — not hardcoded) and search", "The MRN is entered",
-                isr.ok() ? "Entered " + held + " (found by trying the popup's patients in turn" + (skipped.length() == 0 ? "" : "; skipped before it: " + skipped) + ")" : "Problem — " + isr.problems,
-                isr.ok() ? "PASS" : "FAIL");
-        if (!isr.ok()) { addSummary("Result", "FAILED — MRN: " + isr.problems); return; }
-
-        String store = isr.selectStore(STORE);
-        stepShot("Select store", "Select the Store (" + STORE + ")", "The store is selected",
-                store.isEmpty() || !isr.ok() ? "Not selected — " + isr.problems : "Selected \"" + store + "\"", store.isEmpty() || !isr.ok() ? "FAIL" : "PASS");
-        if (store.isEmpty() || !isr.ok()) { addSummary("Result", "FAILED — store: " + isr.problems); return; }
-
-        boolean popup = isr.clickGetSales();
-        stepShot("Click Get Sales", "Click Get Sales", "The Sales Item Search popup opens",
-                popup ? "The popup is open" + (isr.lastPatient.isEmpty() ? "" : " — " + isr.patientName()) : "Problem — " + isr.problems, popup ? "PASS" : "FAIL");
-        if (!popup) { addSummary("Result", "FAILED — Get Sales: " + isr.problems); return; }
-
-        // 4) in the popup: from / to date, Search, the two ticks, OK
-        String f = isr.pickDate("ItemSale.fromdate", from);
-        String t = isr.ok() ? isr.pickDate("ItemSale.todate", to) : "";
-        stepShot("Enter from date and to date", "Pick the From date (" + dmy(from) + ") and the To date (" + dmy(to) + ") in the popup's calendars", "Both dates are entered",
-                isr.ok() && !f.isEmpty() && !t.isEmpty() ? "From " + f + ", To " + t : "Problem — " + isr.problems, isr.ok() && !f.isEmpty() && !t.isEmpty() ? "PASS" : "FAIL");
-        if (!isr.ok() || f.isEmpty() || t.isEmpty()) { addSummary("Result", "FAILED — dates: " + isr.problems); return; }
-
-        List<String> sales = isr.clickSearchInPopup();
-        int idx = -1;
-        for (int i = 0; i < sales.size(); i++) if (sales.get(i).contains(chosenSale)) idx = i;
-        stepShot("Click Search", "Click Search in the popup", "The patient's sales are listed in the table",
-                idx >= 0 ? sales.size() + " sale(s) listed, including " + chosenSale + ": " + sales : "The sale " + chosenSale + " is not listed (" + sales + ")", idx >= 0 ? "PASS" : "FAIL");
-        if (idx < 0) { addSummary("Result", "FAILED — the sale was not listed"); return; }
-
-        boolean sale = isr.tickSale(idx);
-        List<String> lines = isr.itemRows();
-        stepShot("Tick the checkbox to select the row in the table", "Tick the checkbox of sale " + chosenSale, "The row is ticked and its line(s) populate the table below",
-                sale && !lines.isEmpty() ? "Ticked " + chosenSale + "; the table below shows " + lines.size() + " line(s): " + lines : "Problem — " + (isr.ok() ? "the table below is empty" : isr.problems),
-                sale && !lines.isEmpty() ? "PASS" : "FAIL");
-        if (!sale || lines.isEmpty()) { addSummary("Result", "FAILED — sale row: " + isr.problems); return; }
-
-        boolean item = isr.tickItem();
-        stepShot("Tick the checkbox to select the row populated in the table below", "Tick the checkbox of the line in the table below", "The line is ticked",
-                item ? "Ticked: " + isr.lastItem : "Problem — " + isr.problems, item ? "PASS" : "FAIL");
-        if (!item) { addSummary("Result", "FAILED — line tick: " + isr.problems); return; }
-
-        int rows = isr.clickOk();
-        boolean landed = isr.ok() && rows >= 1 && isr.mainRowTicked();
-        stepShot("Click OK", "Click OK in the popup", "The popup closes and the line is listed in Item Sales Return Details",
-                landed ? "The popup closed; the details table has " + rows + " line(s): " + isr.lastMainRow : "Problem — " + (isr.ok() ? "the line is not ticked in the details table: " + isr.lastMainRow : isr.problems),
-                landed ? "PASS" : "FAIL");
-        if (!landed) { addSummary("Result", "FAILED — OK: " + isr.problems); return; }
-
-        // 5) remark, Save
-        String remark = isr.enterRemark("Item sale return - automation " + java.time.LocalTime.now().withNano(0));
-        stepShot("Enter remark", "Enter the Remark", "The remark is entered",
-                isr.ok() ? "Entered \"" + remark + "\"" : "Problem — " + isr.problems, isr.ok() ? "PASS" : "FAIL");
-        if (!isr.ok()) { addSummary("Result", "FAILED — remark: " + isr.problems); return; }
-
-        String toast = isr.clickSaveAndCapture();
-        boolean ok = isr.saveSucceeded() && isr.savedOnServer();
-        stepShot("Click Save", "Click Save (IUDSaleReturn)", "The item sale return is saved",
-                isr.lastSave + (toast.isEmpty() ? "; no toast appeared" : "; the screen answered \"" + toast + "\"") + "; the server answered " + isr.lastSaveAnswer,
-                toast.isEmpty() ? "FAIL" : "PASS");
-
-        boolean reportOk = !isr.reportBlank;
-        if (isr.reportPng != null && isr.reportPng.length > 0) {
-            step(isr.reportPng, "Verify the report is generated in another tab", "Look for the sales return report in the new tab", "A report opens in another tab and carries content",
-                    (reportOk ? "PASSES because " : "FAILS because ") + isr.lastReport, reportOk ? "PASS" : "FAIL");
+        String from = ui.pickDate("sr-from", wide);
+        ui.pickDate("sr-to", today);
+        int n = sr.search();
+        if (seen.isEmpty()) seen = sr.rowWith(remark);
+        check("Find the saved return in the list", from + " - " + today + ", " + store + ", MRN " + mrn + ", All, Search", "The return is listed", !seen.isEmpty(),
+                seen.isEmpty() ? "Not listed: " + n + " return(s) shown, server answered " + ui.searchStatus : seen);
+        if (seen.isEmpty()) {
+            for (String s : new String[]{"Print the return", "[Button] Modify"}) skipped(s, "Tick the saved return", "It works on the return", "The saved return is not in the list, so it cannot be ticked");
         } else {
-            stepShot("Verify the report is generated in another tab", "Look for the sales return report in the new tab", "A report opens in another tab and carries content",
-                    (reportOk ? "PASSES because " : "FAILS because ") + isr.lastReport, reportOk ? "PASS" : "FAIL");
+            sr.tick(remark);
+            tabs = page.context().pages().size();
+            sr.print();
+            report("Print the return", "Tick it, click Print", tabs, ui);
+            ui.action("Modify").click();
+            ui.pause(4000);
+            check("[Button] Modify", "Click Modify on the return", "It opens with its remark", ui.value("#r-rmk").equals(remark), ui.value("#r-rmk") + " " + page.url());
         }
+        check("[Button] Back", "Click New, then Back", "The list is shown", sr.openList() && sr.openNew() && sr.back(), page.url());
+        addSummary("Return", toast);
 
-        stepShot("Verify success toast message", "Read the toast shown after Save", "A success toast appears",
-                ok ? "PASSES because the toast is a success message: \"" + toast + "\" and the server confirmed the return (ResultStatus 1, " + isr.lastReturnNo + ")"
-                   : (toast.isEmpty() ? "FAILS because no toast appeared — server: " + isr.lastSaveAnswer
-                                      : "FAILS because the toast is not a success message: \"" + toast + "\" — server: " + isr.lastSaveAnswer),
-                ok ? "PASS" : "FAIL");
-
-        // 6) the new return on the list
-        String row = "";
-        if (ok && !isr.lastReturnNo.isEmpty()) {
-            row = isr.findOnList(isr.lastReturnNo);
-            stepShot("Verify the new item sale return is listed", "After Save the app returns to the list: Search today and look for the new return", "The new return is listed",
-                    row.isEmpty() ? "FAILS because " + isr.lastReturnNo + " was not found on the list for today" : "PASSES because the list shows: " + row, row.isEmpty() ? "FAIL" : "PASS");
-        }
-
-        addSummary("Patient / store", chosen + " — " + isr.patientName() + " / " + isr.lastStore);
-        addSummary("Sale returned", chosenSale + " — " + isr.lastItem);
-        addSummary("Return no.", isr.lastReturnNo.isEmpty() ? "(none — not saved)" : isr.lastReturnNo + " (awaiting approval)");
-        addSummary("Result", ok ? toast : (toast.isEmpty() ? "Not confirmed" : toast + " — " + isr.lastSaveAnswer));
+        addSummary("Patient", mrn);
     }
 }

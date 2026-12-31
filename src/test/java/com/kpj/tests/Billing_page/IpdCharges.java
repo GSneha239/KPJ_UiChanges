@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.ChargesFlow;
 import com.microsoft.playwright.Locator;
 
@@ -17,7 +17,7 @@ public class IpdCharges extends ChargesFlow {
     @Override
     protected void body() {
         meta("Billing - IPD Charges", "Billing > IPD Charges", "Use the buttons and tabs, open the charges of the admitted test patient " + INPATIENT + ", select the cost centers and save.");
-        if (!start(new BillingScreen(page, "", "IPD Charges", "/billing/ipd-charges"))) return;
+        if (!start(new BillingPageScreen(page, "", "IPD Charges", "/billing/ipd-charges"))) return;
         searchPatientWindow();
         look("Hourly Charges without a patient", "Hourly Charges", "A message asks for the MRN", "Enter MRN");
         action("get bill", () -> {

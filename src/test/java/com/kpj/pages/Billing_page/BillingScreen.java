@@ -1,442 +1,479 @@
 package com.kpj.pages.Billing_page;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.kpj.core.PdfUtil;
-import com.kpj.pages.PatientActionScreen;
-import com.kpj.pages.PdfReport;
+import com.kpj.pages.Inventory_page.ReadOnlyScreen;
 import com.microsoft.playwright.Download;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
-import com.microsoft.playwright.Response;
+import com.microsoft.playwright.options.AriaRole;
+import com.microsoft.playwright.options.WaitForSelectorState;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
-import java.util.regex.Matcher;
+import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
-/** A screen of the Billing module of the redesigned nHIS UI. It is only ever opened from the menu: reloading a page or going back signs the user out. */
-public class BillingScreen extends PatientActionScreen {
+/**
+ * Shared parts of the three Billing screens on the redesigned nHIS UI: side menu, search form, calendar, dropdowns,
+ * messages, the AG Grid table and the export buttons.
+ *
+ * <p>Read-only: under {@code /api/billing/} only GET requests and the screen's own search are let through.</p>
+ */
+public abstract class BillingScreen extends ReadOnlyScreen {
 
-    /** The questions the screen asked during the last save, in order. */
-    public final List<String> questions = new ArrayList<>();
-    /** The picture of the last report that was opened, or null. */
-    public byte[] reportPng;
-    /** The address of the last report that opened in a new tab, "" when it was downloaded. */
-    public String reportUrl = "";
-    /** The text printed on that report. */
-    public String reportText = "";
+    private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    public BillingScreen(Page page, String group, String name, String path) { super(page, "Billing", group, name, path, "", ""); }
+    /** Status of the last list request, 0 if none was seen. */
+    public volatile int lastListStatus;
+    public volatile int listRequests;
 
-    /** For the screens of another module that work the same way. */
-    protected BillingScreen(Page page, String module, String group, String name, String path) { super(page, module, group, name, path, "", ""); }
+    protected final List<String> attempted = new ArrayList<>();
+    protected volatile boolean lockdown;
 
-    // ---- requests -------------------------------------------------------------------------------
+    private final String route;
+    private final String listApi;
 
-    /** The requests that this test stopped, newest last: nothing in them was stored. */
-    public final List<String> halted = new ArrayList<>();
-    /** What the last request that was let through sent. */
-    public String sent = "";
-    /** A request that changes something is only let through while this is true. */
-    public boolean letSave = false;
-    /** What the last list asked for. */
-    public String request = "";
+    protected BillingScreen(Page page, String route, String listApi) {
+        super(page);
+        this.route = route;
+        this.listApi = listApi;
+    }
 
-    /** Stops every request of the screen that changes something, unless {@link #letSave} is on. {@code reads}: the endings of the addresses that only read. */
-    public void guardSaves(String part, String reads) {
-        page.route("**/api/billing/**/" + part + "/**", r -> {
-            String url = r.request().url().replaceAll("\\?.*", "");
-            boolean reading = r.request().method().equals("GET") || url.matches(".*/(" + reads + ")");
-            if (letSave && !reading) sent = String.valueOf(r.request().postData());
-            if (letSave || reading) { r.resume(); return; }
-            halted.add(String.valueOf(r.request().postData()));
-            System.out.println("BillingScreen: stopped " + url + " " + r.request().postData());
-            r.abort();
+    /** Today on the hospital's clock (the browser runs on the same one). */
+    public static LocalDate hospitalToday() {
+        return LocalDate.now(ZoneId.of(System.getProperty("devhis.timezone", "Asia/Kuala_Lumpur")));
+    }
+
+    // ---- safety ---------------------------------------------------------------
+
+    @Override
+    public void installGuards() {
+        super.installGuards();
+        page.route(url -> url.toLowerCase().contains("/api/"), request -> {
+            String url = request.request().url().toLowerCase();
+            String method = request.request().method().toUpperCase();
+            boolean read = "GET".equals(method) || "OPTIONS".equals(method) || url.replaceAll("\\?.*$", "").endsWith(listApi)
+                    || url.endsWith("/online-payments/list") || url.endsWith("/terminal-payments/search");
+            boolean change = url.contains("/api/billing/") && !read;
+            if ((change || lockdown) && !url.contains("internalmsgcount")) {
+                String record = method + " " + shortUrl(request.request().url());
+                attempted.add(record);
+                if (!lockdown) blockedWrites.add(record);
+                request.abort();
+            } else {
+                request.fallback();
+            }
+        });
+        page.onResponse(r -> {
+            if (r.url().toLowerCase().contains(listApi)) { lastListStatus = r.status(); listRequests++; }
         });
     }
 
-    /** Clicks a button that lists something and reads the records from the answer; empty when there are none. */
-    public List<JsonObject> records(String button, String address) {
-        List<JsonObject> found = new ArrayList<>();
-        List<Response> answers = new ArrayList<>();
-        Consumer<Response> listen = r -> { if (r.url().replaceAll("\\?.*", "").endsWith(address)) answers.add(r); };
-        request = "";
-        page.onResponse(listen);
+    // ---- navigation -------------------------------------------------------------
+
+    /** Leave for another Billing screen and come back through the menu (a browser reload signs the user out). */
+    public boolean reopen() {
+        String other = route.endsWith("online-payments") ? "/billing/terminal-payments" : "/billing/online-payments";
+        showBillingMenu();
+        page.locator("aside nav a[href='" + other + "']").first().click();
+        page.waitForTimeout(3000);
+        return openFromMenu();
+    }
+
+    /** Billing &gt; screen through the side menu (a typed address signs the user out). */
+    public boolean openFromMenu() {
         try {
-            if (!tap(button)) return found;
-            for (int i = 0; i < 160 && answers.isEmpty(); i++) page.waitForTimeout(250);
-            if (answers.isEmpty()) { problems.add("the list did not answer within 40 seconds"); return found; }
-            request = String.valueOf(answers.get(0).request().postData());
-            JsonElement all = JsonParser.parseString(answers.get(0).text());
-            if (all.isJsonArray()) for (JsonElement e : all.getAsJsonArray()) found.add(e.getAsJsonObject());
-        } catch (RuntimeException e) { System.out.println("BillingScreen.records: " + e.getMessage()); problems.add("the list could not be read"); }
-        finally { page.offResponse(listen); }
-        page.waitForTimeout(700);
-        if (message().count() > 0) keepMessage();
-        waitLoaded(30);
-        return found;
-    }
-
-    public static String of(JsonObject o, String key) { return !o.has(key) || o.get(key).isJsonNull() ? "" : o.get(key).getAsString().trim(); }
-
-    // ---- filters --------------------------------------------------------------------------------
-
-    public String lastYear(String fromId, String toId) { return enterLastYear(fromId, toId); }
-
-    public LocalDate now() { return today(); }
-
-    public String value(String id) {
-        try { return page.locator("#" + id).inputValue(new Locator.InputValueOptions().setTimeout(5000)); } catch (Exception e) { return ""; }
-    }
-
-    private Locator labelled(String label, int nth) {
-        return page.locator("main label").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*" + Pattern.quote(label).replace("\\Q", "").replace("\\E", "") + "\\s*$"))).nth(nth);
-    }
-
-    /** Selects or clears the checkbox or radio button with this label; {@code nth} tells apart labels that appear more than once. */
-    public void box(String label, int nth, boolean on) {
-        try {
-            Locator input = labelled(label, nth).locator("input");
-            input.setChecked(on, new Locator.SetCheckedOptions().setForce(true).setTimeout(8000));
-            page.waitForTimeout(400);
-            if (input.isChecked() != on) problems.add(label + " could not be " + (on ? "selected" : "cleared"));
-        } catch (Exception e) { problems.add(label + " could not be " + (on ? "selected" : "cleared")); }
-    }
-
-    public void box(String label, boolean on) { box(label, 0, on); }
-
-    /** Selects a value in a dropdown; the first real value for "". */
-    public String option(String id, String text, String what) {
-        if (!text.isEmpty()) return select(page.locator("p-select[inputid='" + id + "'], p-select:has(#" + id + ")").first(), text, new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*" + text.replaceAll("([().*+?\\[\\]])", "\\\\$1") + "(\\s*$|(?=[^A-Za-z ]))")), what); // "Valid" must not select "Invalid"
-        return select(page.locator("p-select[inputid='" + id + "']").first(), "", new Locator.FilterOptions().setHasText(Pattern.compile("^(?!\\s*(-|No results|Select|All\\s*$)).*\\S")), what);
-    }
-
-    /** Selects one value in a box that takes several values. */
-    public String several(String id, String text, String what) {
-        try {
-            page.locator("p-multiselect[inputid='" + id + "']").click(new Locator.ClickOptions().setTimeout(15000));
-            page.locator("[role=option]:visible").filter(new Locator.FilterOptions().setHasText(text)).first().click(new Locator.ClickOptions().setTimeout(15000));
-            page.keyboard().press("Escape");
-            page.waitForTimeout(600);
-            String shown = page.locator("p-multiselect[inputid='" + id + "']").innerText().replaceAll("\\s+", " ").trim();
-            if (!shown.contains(text)) problems.add(what + " shows \"" + shown + "\" instead of \"" + text + "\"");
-            return shown;
-        } catch (Exception e) { problems.add(what + " \"" + text + "\" could not be selected"); return ""; }
-    }
-
-    /** What a dropdown shows now. */
-    public String chosen(String id) {
-        try { return page.locator("p-select[inputid='" + id + "']").first().innerText(new Locator.InnerTextOptions().setTimeout(4000)).replaceAll("\\s+", " ").trim(); } catch (Exception e) { return ""; }
-    }
-
-    public String suggestion(String id, String text, String what) {
-        try {
-            page.locator("#" + id).fill("", new Locator.FillOptions().setTimeout(8000));
-            page.locator("#" + id).pressSequentially(text, new Locator.PressSequentiallyOptions().setDelay(60));
-            Locator option = page.locator("[role=option]:visible").first();
-            option.waitFor(new Locator.WaitForOptions().setTimeout(50000)); // the service search takes up to 30 seconds
-            String chosen = option.innerText().replaceAll("\\s+", " ").trim();
-            if (chosen.toLowerCase().contains("no result")) { problems.add(what + " has no entry for \"" + text + "\""); return ""; }
-            option.click();
-            page.waitForTimeout(900);
-            return chosen;
-        } catch (Exception e) { problems.add(what + " \"" + text + "\" was not found by the search"); return ""; }
-    }
-
-    /** Picks a patient in the Patient Search window. */
-    public String pickPatient(String mrn) {
-        try {
-            dialog().locator("#ps-mrn").fill(mrn);
-            click(dialogButton("Search"), "Search");
-            Locator row = dialog().locator("tbody tr").filter(new Locator.FilterOptions().setHasText(mrn)).first();
-            row.waitFor(new Locator.WaitForOptions().setTimeout(15000));
-            String found = row.innerText().replaceAll("\\s+", " ").trim();
-            row.locator("button, input").first().click(new Locator.ClickOptions().setTimeout(5000));
-            page.waitForTimeout(1800);
-            return found;
-        } catch (Exception e) { problems.add("the patient was not found in Patient Search"); return ""; }
-    }
-
-    // ---- buttons --------------------------------------------------------------------------------
-
-    /** Forgets the problems and the message of the step before. */
-    public void fresh() { begin(); }
-
-    /** Clicks a button of the screen. */
-    public boolean tap(String button) {
-        begin();
-        waitNoMessage();
-        boolean done = click(press(button).first(), button);
-        page.waitForTimeout(500);
-        return done;
-    }
-
-    public boolean has(String button) { return press(button).count() > 0; }
-
-    public boolean usable(String button) { return has(button) && press(button).first().isEnabled(); }
-
-    public Locator button(String text) { return press(text).first(); }
-
-    private void waitNoMessage() { for (int i = 0; i < 40 && message().count() > 0; i++) page.waitForTimeout(250); }
-
-    /** Clicks a button and waits for the answer of the server; the message shown, "" when none. */
-    public String tapAndWait(String button, int ms) {
-        if (!tap(button)) return "";
-        for (int t = 0; t < ms; t += 250) { if (message().count() > 0) { keepMessage(); break; } page.waitForTimeout(250); }
-        waitLoaded(60);
-        return lastToast;
-    }
-
-    /** Clicks the button of the open window and waits until the window closes or a message appears (returned, or ""). */
-    public String closeWindowWith(String button) {
-        pressInWindow(button);
-        for (int i = 0; i < 16 && lastToast.isEmpty() && !windowText().isEmpty(); i++) { if (message().count() > 0) keepMessage(); else page.waitForTimeout(250); }
-        return lastToast;
-    }
-
-    public void keepMessage() {
-        try { lastToast = message().innerText().replaceAll("\\s+", " ").trim(); toastPng = page.screenshot(); } catch (Exception e) { System.out.println("BillingScreen.keepMessage: " + e.getMessage()); }
-    }
-
-    public boolean openTabNamed(String tab) {
-        begin();
-        try {
-            page.locator("main [role=tab], main button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*" + tab + "\\s*\\(?\\d*\\)?\\s*$"))).first().click(new Locator.ClickOptions().setTimeout(8000));
-            page.waitForTimeout(1800);
-            return true;
-        } catch (Exception e) { problems.add("the tab " + tab + " could not be opened"); return false; }
-    }
-
-    // ---- reading --------------------------------------------------------------------------------
-
-    public String text() {
-        try { return page.locator("main").innerText(new Locator.InnerTextOptions().setTimeout(8000)).replaceAll("\\s+", " ").trim(); } catch (Exception e) { return ""; }
-    }
-
-    /** The first group of {@code regex} in the text of the screen, or "". */
-    public String find(String regex) {
-        Matcher m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(text());
-        return m.find() ? m.group(m.groupCount() > 0 ? 1 : 0).trim() : "";
-    }
-
-    public int number(String regex) {
-        String n = find(regex).replace(",", "");
-        return n.matches("\\d+") ? Integer.parseInt(n) : -1;
-    }
-
-    /** One text per record of the table on screen; a dropdown in a record counts as the value it shows. The tables of the tabs that are not open stay on the page, hidden. */
-    public List<String> rows() {
-        List<String> out = new ArrayList<>();
-        Object rows = page.evaluate("() => { const by = new Map(), n = c => { const s = c.querySelector('select'); return (s ? (s.selectedOptions[0] || {}).text || '' : c.textContent).replace(/\\s+/g, ' ').trim(); };"
-                + " [...document.querySelectorAll('main .ag-row')].filter(r => r.getClientRects().length > 0).forEach(r => { const g = [...document.querySelectorAll('main .ag-root')].indexOf(r.closest('.ag-root')), k = g + '/' + r.getAttribute('row-index');"
-                + " by.set(k, (by.get(k) || []).concat([...r.querySelectorAll('.ag-cell')].map(n).filter(Boolean))); });"
-                + " return [...by.values()].map(c => c.join(' | ')).filter(t => t && !/^Total\\b/.test(t)); }");
-        for (Object r : (List<?>) rows) out.add(String.valueOf(r));
-        return out;
-    }
-
-    /** True while the screen shows that it is loading. The table keeps a hidden "Loading..." text for screen readers, which does not count. */
-    private boolean loading() {
-        return Boolean.TRUE.equals(page.evaluate("() => { const main = document.querySelector('main') || document.body, walk = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);"
-                + " while (walk.nextNode()) { const e = walk.currentNode.parentElement; if (/Loading/.test(walk.currentNode.data) && !e.closest('[class*=aria-description]') && e.offsetWidth > 2) return true; }"
-                + " return false; }"));
-    }
-
-    /** Waits until the screen no longer says it is loading; false when it still does. */
-    public boolean waitLoaded(int seconds) {
-        page.waitForTimeout(800);
-        for (int i = 0; i < seconds * 2; i++) { if (!loading()) return true; page.waitForTimeout(500); }
-        return false;
-    }
-
-    /** Waits until the patient's charges are listed; the seconds it took, -1 when nothing was listed. */
-    public int waitCharges(int seconds) {
-        long start = System.currentTimeMillis();
-        page.waitForTimeout(1500);
-        while (System.currentTimeMillis() - start < seconds * 1000L) {
-            if (!loading() && button("Find patient").isEnabled() && !rows().isEmpty()) return (int) ((System.currentTimeMillis() - start) / 1000);
-            page.waitForTimeout(500);
+            showBillingMenu();
+            page.locator("aside nav a[href='" + route + "']").first().click();
+            form().waitFor(new Locator.WaitForOptions().setTimeout(30000));
+            page.waitForTimeout(3000);
+        } catch (Exception e) {
+            System.out.println("openFromMenu " + route + ": " + trim(String.valueOf(e.getMessage()), 300));
+            return false;
         }
-        return -1;
+        return page.url().contains(route);
     }
 
-    private void scrollTable(int x) {
-        page.evaluate("x => document.querySelectorAll('main .ag-body-horizontal-scroll-viewport, main .ag-center-cols-viewport').forEach(e => e.scrollLeft = x)", x);
-        page.waitForTimeout(250);
-    }
-
-    /** Brings a cell of a wide table into view: the table only draws the columns on screen. */
-    public Locator inRow(String css, String rowText) {
-        Locator row = rowText.isEmpty() ? page.locator("main .ag-row") : page.locator("main .ag-row").filter(new Locator.FilterOptions().setHasText(rowText));
-        for (int x = 0; x <= 6000 && row.count() == 0; x += 400) scrollTable(x); // the text of the record may be in a column that is not drawn now
-        String index = row.count() == 0 ? "" : String.valueOf(row.first().getAttribute("row-index"));
-        Locator found = page.locator("main .ag-row[row-index='" + index + "'] " + css);
-        for (int x = 0; x <= 6000; x += 400) {
-            scrollTable(x);
-            if (found.count() > 0 && found.first().isVisible()) return found.first();
+    private void showBillingMenu() {
+        for (int i = 0; i < 3 && !menuOpen(); i++) {
+            page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Toggle menu")).first().click();
+            page.waitForTimeout(800);
         }
-        return found.first();
+        Locator billing = page.locator("aside nav button[aria-expanded]").filter(new Locator.FilterOptions()
+                .setHasText(Pattern.compile("^\\s*Billing\\s*\\d*\\s*$"))).first();
+        billing.waitFor(new Locator.WaitForOptions().setTimeout(20000));
+        if (!"true".equals(billing.getAttribute("aria-expanded"))) billing.click();
     }
 
-    /** The whole record that shows this text, all columns together, or "": the table only draws the columns on screen. */
-    public String wholeRow(String text) {
-        java.util.Map<String, java.util.LinkedHashMap<String, String>> rows = new java.util.LinkedHashMap<>();
-        for (int x = 0; x <= 6000; x += 400) {
-            scrollTable(x);
-            for (Object c : (List<?>) page.evaluate("() => [...document.querySelectorAll('main .ag-row .ag-cell')].map(c => [c.closest('.ag-row').getAttribute('row-index'), c.getAttribute('col-id'), c.textContent.replace(/\\s+/g, ' ').trim()])")) {
-                List<?> cell = (List<?>) c;
-                if (!String.valueOf(cell.get(2)).isEmpty()) rows.computeIfAbsent(String.valueOf(cell.get(0)), k -> new java.util.LinkedHashMap<>()).put(String.valueOf(cell.get(1)), String.valueOf(cell.get(2)));
-            }
-        }
-        for (var row : rows.values()) { String all = String.join(" | ", row.values()); if (all.contains(text)) return all; }
-        return "";
+    private boolean menuOpen() {
+        return Boolean.TRUE.equals(page.evaluate("() => { const a = document.querySelector('aside'); if (!a) return false;"
+                + " const b = a.getBoundingClientRect(); return !a.classList.contains('mini') && b.width >= 200 && b.right > 8; }"));
     }
 
-    public Locator rowButton(String title, String rowText) { return inRow("button:is([title='" + title + "'], [aria-label='" + title + "'])", rowText); }
+    public void pause(int millis) { page.waitForTimeout(millis); }
 
-    /** Clicks a button in a row of the table and waits for its window. */
-    public boolean rowWindow(String title, String rowText) {
-        begin();
-        waitNoMessage();
-        if (!click(rowButton(title, rowText), title)) return false;
-        for (int i = 0; i < 40 && dialog().count() == 0; i++) page.waitForTimeout(250);
-        page.waitForTimeout(1000);
-        return dialog().count() > 0;
+    // ---- controls ---------------------------------------------------------------
+
+    protected Locator main() { return page.locator("main").first(); }
+    protected Locator form() { return page.locator("main form").first(); }
+    protected Locator field(String label) { return form().getByLabel(label, new Locator.GetByLabelOptions().setExact(true)).first(); }
+    public Locator fromDate() { return field("From date"); }
+    public Locator toDate() { return field("To date"); }
+
+    public Locator button(String text) {
+        return main().locator("button:visible").filter(new Locator.FilterOptions()
+                .setHasText(Pattern.compile("^\\s*" + literal(text) + "\\s*$", Pattern.CASE_INSENSITIVE))).first();
     }
 
-    /** Selects the cost center on every line of the table; the number of lines. */
-    public int costCenters(String costCenter) {
-        inRow(".ag-cell select", "");
-        Locator selects = page.locator("main .ag-row .ag-cell select:has(option:text-is('" + costCenter + "'))");
-        int n = selects.count();
-        for (int i = 0; i < n; i++) {
-            try { selects.nth(i).selectOption(costCenter, new Locator.SelectOptionOptions().setTimeout(5000)); page.waitForTimeout(200); }
-            catch (Exception e) { problems.add("the cost center of line " + (i + 1) + " could not be selected"); }
-        }
-        if (n == 0) problems.add("no line has a cost center to select");
-        return n;
-    }
+    public void press(Locator target) { target.click(new Locator.ClickOptions().setTimeout(10000)); }
 
-    /** Deletes a line that was just added and not saved, and confirms the question; false when it is still there. */
-    public boolean deleteLine(String service) {
-        int before = rows().size();
-        if (!click(inRow("button:text-is('Delete')", service), "Delete")) return false;
-        page.waitForTimeout(1200);
-        if (windowText().contains("want to delete")) click(dialogButton("Yes"), "Yes");
-        for (int i = 0; i < 16 && rows().size() >= before; i++) page.waitForTimeout(500);
-        return rows().size() < before;
-    }
+    /** Escape for a pattern that runs in the browser; {@code Pattern.quote} is not understood there. */
+    protected static String literal(String text) { return text.replaceAll("([\\\\^$.|?*+()\\[\\]{}])", "\\\\$1"); }
 
-    // ---- saving ---------------------------------------------------------------------------------
+    // ---- dates: the boxes are filled from their calendar -------------------------
+
+    private Locator calendars() { return page.getByRole(AriaRole.DIALOG, new Page.GetByRoleOptions().setName("Choose Date")); }
 
     /**
-     * Saves the bill or the charges and answers the questions the screen asks: yes to saving, no to closing the visit or the
-     * admission (the test patient is needed again). It stops at any window it does not know, such as a payment.
+     * Close any calendar left open: two can be open at once, and an open one can cover the next control. Escape first,
+     * then a click in the empty top-left corner; neither waits for an element, so closing can never time out.
      */
-    public String saveBill(String button) {
-        begin();
-        questions.clear();
-        waitNoMessage();
-        if (!click(press(button).last(), button)) return "";
-        for (int t = 0; t < 240; t++) {
-            if (message().count() > 0) { keepMessage(); return lastToast; }
-            if (dialog().count() > 0) {
-                String asked = windowText(), reply = asked.contains("close the ") ? "No"
-                        : asked.matches("(?is).*(proceed saving|general public).*") ? "Yes"
-                        : asked.contains("Advance amount is less") ? "Save" : asked.contains("Recalculate SST") ? "Continue" : "";
-                if (reply.isEmpty()) { problems.add("the screen opened a window that this test does not answer: " + cut(asked, 200)); return ""; }
-                if (questions.isEmpty() || !questions.get(questions.size() - 1).startsWith(cut(asked, 60))) questions.add(cut(asked, 230));
-                click(dialogButton(reply), reply);
-                page.waitForTimeout(900);
-                if (reply.equals("Continue")) return "RECALCULATE";
+    public void closeCalendars() {
+        for (int i = 0; i < 3 && calendars().count() > 0; i++) {
+            page.keyboard().press("Escape");
+            page.waitForTimeout(300);
+            if (calendars().count() > 0) {
+                page.mouse().click(2, 2);
+                page.waitForTimeout(500);
             }
-            page.waitForTimeout(250);
-        }
-        problems.add("no message appeared after clicking " + button);
-        return "";
-    }
-
-    // ---- reports --------------------------------------------------------------------------------
-
-    /** Clicks a button that prints or exports: the report is downloaded or shown in a new tab. What was produced, "" when nothing was. */
-    public String openReport(Locator button, String what) {
-        begin();
-        reportPng = null;
-        reportUrl = "";
-        reportText = "";
-        waitNoMessage();
-        int before = page.context().pages().size();
-        List<Download> files = new ArrayList<>();
-        List<Page> tabs = new ArrayList<>();
-        Consumer<Download> onFile = files::add;
-        Consumer<Page> onTab = p -> { tabs.add(p); p.onDownload(onFile); };
-        page.onDownload(onFile);
-        page.context().onPage(onTab);
-        try {
-            if (!click(button, what)) return "";
-            for (int t = 0; t < 120; t++) {
-                page.waitForTimeout(250);
-                if (!files.isEmpty()) return file(files.get(0));
-                if (message().count() > 0 && tabs.isEmpty()) { keepMessage(); problems.add("no report was produced"); return ""; }
-                if (t % 4 == 3 && !tabs.isEmpty()) {
-                    String said = tabText(tabs.get(0)), url = tabs.get(0).url();
-                    if (!url.startsWith("http") && t > 11 && said.length() > 40 && !said.contains("Preparing")) { // the screen writes the print page itself
-                        reportText = said;
-                        try { reportPng = tabs.get(0).screenshot(new Page.ScreenshotOptions().setTimeout(10000)); } catch (Exception e) { System.out.println("openReport picture: " + e.getMessage()); }
-                        return "a print page in a new tab: " + cut(said, 120);
-                    }
-                    if (url.startsWith("http") && !said.contains("Preparing")) {
-                        tabs.get(0).waitForTimeout(2500);
-                        if (!files.isEmpty()) return file(files.get(0));
-                        PdfReport.Result report = PdfReport.capture(page, before, 20000);
-                        System.out.println("REPORT " + what + ": " + report.diagnostics);
-                        reportUrl = report.url == null || report.url.isEmpty() ? url : report.url;
-                        reportPng = report.png;
-                        reportText = report.text;
-                        if (!report.blank) return "a report with " + Math.max(1, report.pdfPages) + " page(s) in a new tab";
-                        said = tabText(tabs.get(0));
-                        if (said.length() > 150 && !said.matches("(?is).*(server error|exception|sign in|password).*")) { // a report viewer: a web page, not a PDF
-                            reportText = said;
-                            return "a report page in a new tab";
-                        }
-                        problems.add(said.isEmpty() ? "the report in the new tab is empty" : "the new tab shows: " + cut(said, 200));
-                        return "";
-                    }
-                }
-            }
-            if (!tabs.isEmpty()) { reportUrl = tabs.get(0).url(); problems.add("the new tab stayed empty for 30 seconds"); try { reportPng = tabs.get(0).screenshot(new Page.ScreenshotOptions().setTimeout(5000)); } catch (Exception e) { System.out.println("openReport picture: " + e.getMessage()); } }
-            else problems.add("nothing was downloaded and no new tab opened");
-            return "";
-        } finally {
-            page.offDownload(onFile);
-            page.context().offPage(onTab);
-            for (Page p : tabs) try { p.close(); } catch (Exception e) { System.out.println("openReport close: " + e.getMessage()); }
-            page.bringToFront();
-            page.waitForTimeout(500);
         }
     }
 
-    private String file(Download file) {
+    public static boolean shows(Locator box, LocalDate date) { return box.inputValue().replace('-', '/').equals(date.format(DMY)); }
+
+    /**
+     * Pick a date in the box's calendar. False if the box does not show it afterwards (the day cannot be chosen).
+     * A calendar that does not respond in time is closed and opened again, up to three times.
+     */
+    public boolean pickDate(Locator box, LocalDate date) {
+        com.microsoft.playwright.TimeoutError problem = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (shows(box, date)) { closeCalendars(); return true; }
+            try {
+                return chooseInCalendar(box, date);
+            } catch (com.microsoft.playwright.TimeoutError e) {
+                problem = e;
+                closeCalendars();
+                page.waitForTimeout(800);
+            }
+        }
+        throw problem;
+    }
+
+    private boolean chooseInCalendar(Locator box, LocalDate date) {
+        String current = box.inputValue().replace('-', '/');
+        closeCalendars();
+        box.click(new Locator.ClickOptions().setTimeout(8000));
+        Locator calendar = calendars().last();
+        calendar.waitFor(new Locator.WaitForOptions().setTimeout(8000));
+        YearMonth wanted = YearMonth.from(date);
+        YearMonth expected = current.isEmpty() ? YearMonth.from(hospitalToday()) : YearMonth.from(LocalDate.parse(current, DMY));
+        if (Math.abs(ChronoUnit.MONTHS.between(shownMonth(calendar, expected), wanted)) > 24) jumpTo(calendar, date);
+        // follow the month the calendar says it is showing, so a missed click is made up for
+        YearMonth shown = shownMonth(calendar, expected);
+        for (int i = 0; i < 200 && !shown.equals(wanted); i++) {
+            String arrow = shown.isAfter(wanted) ? "Previous Month" : "Next Month";
+            calendar.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName(arrow))
+                    .click(new Locator.ClickOptions().setTimeout(5000));
+            page.waitForTimeout(150);
+            shown = shownMonth(calendar, shown.plusMonths(arrow.startsWith("Next") ? 1 : -1));
+        }
+        Locator cells = calendar.locator("[role='grid'] td");
+        List<String> days = new ArrayList<>();
+        for (int i = 0; i < 20 && days.size() < 28; i++) {          // the day grid may still be drawing
+            page.waitForTimeout(200);
+            days = cells.allInnerTexts().stream().map(String::trim).collect(Collectors.toList());
+        }
+        // the grid starts with the end of the previous month, so this month begins at the first cell reading "1"
+        cells.nth(days.indexOf("1") + date.getDayOfMonth() - 1).locator("span").first()
+                .click(new Locator.ClickOptions().setForce(true).setTimeout(5000));
+        for (int i = 0; i < 10 && !shows(box, date); i++) page.waitForTimeout(200);
+        boolean picked = shows(box, date);
+        closeCalendars();
+        return picked;
+    }
+
+    /** The month named in the calendar's heading; {@code otherwise} if the heading cannot be read. */
+    private YearMonth shownMonth(Locator calendar, YearMonth otherwise) {
+        Locator month = calendar.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Choose Month"));
+        Locator year = calendar.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Choose Year"));
+        if (month.count() == 0 || year.count() == 0) return otherwise;
+        String name = month.first().innerText().trim().toUpperCase();
+        for (java.time.Month m : java.time.Month.values()) {
+            if (name.length() >= 3 && m.name().startsWith(name)) {
+                return YearMonth.of(Integer.parseInt(year.first().innerText().trim()), m);
+            }
+        }
+        return otherwise;
+    }
+
+    /** Go straight to a distant month through the year and month lists. The arrows finish the job if this fails. */
+    private void jumpTo(Locator calendar, LocalDate date) {
         try {
-            byte[] data = Files.readAllBytes(file.path());
-            if (file.suggestedFilename().toLowerCase().endsWith(".pdf")) { reportPng = PdfUtil.firstPageToPng(data); reportText = PdfUtil.text(data); }
-            if (data.length < (file.suggestedFilename().toLowerCase().endsWith(".csv") ? 20 : 200)) // a list with one record is short
-                problems.add("the file " + file.suggestedFilename() + " is empty");
-            return "the file " + file.suggestedFilename() + " (" + data.length + " bytes)";
-        } catch (Exception e) { problems.add("the file could not be downloaded"); return ""; }
+            calendar.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Choose Year"))
+                    .click(new Locator.ClickOptions().setTimeout(3000));
+            calendar.getByText(String.valueOf(date.getYear()), new Locator.GetByTextOptions().setExact(true))
+                    .click(new Locator.ClickOptions().setTimeout(3000));
+            calendar.getByText(date.format(DateTimeFormatter.ofPattern("MMM", java.util.Locale.ENGLISH)),
+                    new Locator.GetByTextOptions().setExact(true)).click(new Locator.ClickOptions().setTimeout(3000));
+        } catch (com.microsoft.playwright.TimeoutError e) {
+            System.out.println("year list not usable: " + trim(String.valueOf(e.getMessage()), 200));
+        }
+        page.waitForTimeout(300);
     }
 
-    /** The text of a tab, with the frames in it. */
-    private static String tabText(Page tab) {
-        StringBuilder all = new StringBuilder();
-        try { for (var frame : tab.frames()) all.append(frame.locator("body").innerText(new Locator.InnerTextOptions().setTimeout(2000))).append(' '); } catch (Exception e) { System.out.println("tabText: " + e.getMessage().split("\n")[0]); }
-        return all.toString().replaceAll("\\s+", " ").trim();
+    public void setDate(Locator box, LocalDate date) {
+        if (!pickDate(box, date)) throw new IllegalStateException("could not pick " + date.format(DMY) + "; the box shows '" + box.inputValue() + "'");
     }
 
-    public static String cut(String text, int max) { return text.length() > max ? text.substring(0, max) + " ..." : text; }
+    /** True if the box is open for choosing a date: it is enabled and its calendar appears when clicked. */
+    public boolean canPick(Locator box) {
+        if (!box.isEnabled()) return false;
+        closeCalendars();
+        box.click();
+        page.waitForTimeout(600);
+        boolean open = calendars().count() > 0;
+        closeCalendars();
+        return open;
+    }
+
+    // ---- dropdowns ---------------------------------------------------------------
+
+    /** The n-th dropdown of the search form (date boxes are comboboxes too, so they are left out). */
+    protected Locator dropdown(int index) { return form().locator("[role='combobox']:not([placeholder='dd/mm/yyyy'])").nth(index); }
+
+    public String selected(Locator list) { return String.valueOf(list.evaluate("e => (e.value || e.innerText || '').trim()")); }
+
+    public void choose(Locator list, String text) {
+        if (selected(list).equals(text)) return;
+        closeCalendars();
+        list.click();
+        page.getByRole(AriaRole.OPTION, new Page.GetByRoleOptions().setName(text).setExact(true)).first()
+                .click(new Locator.ClickOptions().setTimeout(10000));
+        page.waitForTimeout(500);
+    }
+
+    public List<String> options(Locator list) {
+        list.click();
+        Locator all = page.getByRole(AriaRole.OPTION);
+        all.first().waitFor(new Locator.WaitForOptions().setTimeout(8000));
+        List<String> texts = all.allInnerTexts().stream().map(String::trim).collect(Collectors.toList());
+        page.keyboard().press("Escape");
+        all.first().waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.HIDDEN).setTimeout(5000));
+        return texts;
+    }
+
+    // ---- messages ----------------------------------------------------------------
+
+    /** Collect text that appears on the page from now on. Text inside the table is left out. */
+    public void clearMessages() {
+        try {
+            page.waitForFunction("() => ![...document.querySelectorAll('body *')].some(e => !e.children.length && !e.closest('.ag-root-wrapper')"
+                    + " && e.getClientRects().length && /^(no records found|please )/i.test((e.textContent || '').trim()))", null,
+                    new Page.WaitForFunctionOptions().setTimeout(12000));
+        } catch (Exception ignore) { }
+        page.evaluate("() => { window.__qaMessages = []; if (window.__qaWatch) return;"
+                + " const take = n => { const e = n.nodeType === 1 ? n : n.parentElement; if (!e || e.closest('.ag-root-wrapper')) return;"
+                + "   const t = (e.textContent || '').replace(/\\s+/g, ' ').trim(); if (t && t.length < 200) window.__qaMessages.push(t); };"
+                + " window.__qaWatch = new MutationObserver(all => all.forEach(m => { if (m.type === 'characterData') take(m.target); else m.addedNodes.forEach(take); }));"
+                + " window.__qaWatch.observe(document.body, {childList: true, subtree: true, characterData: true}); }");
+    }
+
+    /** Messages shown since {@link #clearMessages()}. */
+    public String messages() {
+        return String.valueOf(page.evaluate("() => [...new Set(window.__qaMessages || [])]"
+                + ".filter(t => /no records|please|cannot|greater|invalid|error|fail|copied/i.test(t)).slice(0, 3).join(' | ')"));
+    }
+
+    public boolean messageSeen(String fragment, int waitMs) {
+        try {
+            page.waitForFunction("f => (window.__qaMessages || []).some(t => t.toLowerCase().includes(f))", fragment.toLowerCase(),
+                    new Page.WaitForFunctionOptions().setTimeout(waitMs));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---- search -------------------------------------------------------------------
+
+    /** Press Search; returns the status of the list request it sends (0 = none sent). */
+    public int sendSearch() {
+        int before = listRequests;
+        clearMessages();
+        press(button("Search"));
+        for (int i = 0; i < 40 && listRequests == before; i++) page.waitForTimeout(250);
+        page.waitForTimeout(1500);
+        return listRequests == before ? 0 : lastListStatus;
+    }
+
+    // ---- table (AG Grid) ----------------------------------------------------------
+
+    /**
+     * Reads the visible grid. The grid only draws what is in view, so every scrollable part of it is stepped across and
+     * down. Returns {columns: [...], rows: [{column: value}]}.
+     */
+    private static final String READ_GRID = "async (needRows) => {"
+            + " const grid = [...document.querySelectorAll('main .ag-root-wrapper')].find(g => g.getClientRects().length > 0);"
+            + " if (!grid) throw new Error('table not found');"
+            + " const clean = s => (s || '').replace(/\\s+/g, ' ').trim(); const names = new Map(), order = new Map(), rows = new Map();"
+            + " const read = () => {"
+            + "   grid.querySelectorAll('.ag-header-cell[col-id]').forEach(h => { const t = h.querySelector('.ag-header-cell-text');"
+            + "     const id = h.getAttribute('col-id'); if (t && clean(t.textContent)) { names.set(id, clean(t.textContent));"
+            + "     order.set(id, Number(h.getAttribute('aria-colindex') || order.size)); } });"
+            + "   grid.querySelectorAll('.ag-row[row-index]').forEach(r => { const at = r.getAttribute('row-index');"
+            + "     const row = rows.get(at) || {}; r.querySelectorAll('.ag-cell[col-id]').forEach(c => row[c.getAttribute('col-id')] = clean(c.innerText));"
+            + "     rows.set(at, row); }); };"
+            + " const scrolls = (e, x) => { const s = getComputedStyle(e); return /(auto|scroll)/.test(x ? s.overflowX : s.overflowY)"
+            + "   && (x ? e.scrollWidth > e.clientWidth + 5 : e.scrollHeight > e.clientHeight + 5); };"
+            + " const parts = [...grid.querySelectorAll('*')]; const across = parts.filter(e => scrolls(e, true)), down = parts.filter(e => scrolls(e, false));"
+            + " const wait = () => new Promise(f => setTimeout(f, 120));"
+            + " const width = Math.max(0, ...across.map(e => e.scrollWidth)), height = Math.max(0, ...down.map(e => e.scrollHeight));"
+            + " for (let y = 0; ; y += 200) { down.forEach(e => e.scrollTop = y);"
+            + "   for (let x = 0; ; x += 300) { across.forEach(e => e.scrollLeft = x); await wait(); read(); if (x >= width) break; }"
+            + "   if (y >= height) break; }"
+            + " across.forEach(e => e.scrollLeft = 0); down.forEach(e => e.scrollTop = 0); await wait();"
+            + " const ids = [...names.keys()].sort((a, b) => order.get(a) - order.get(b));"
+            // an unreadable table must show up as an automation problem, never as missing columns or an empty list
+            + " if (!ids.length) throw new Error('table headings could not be read');"
+            + " const data = [...rows.keys()].sort((a, b) => a - b)"
+            + "   .map(k => Object.fromEntries(ids.map(i => [names.get(i), rows.get(k)[i] || ''])))"
+            + "   .filter(r => Object.values(r).some(v => v));"
+            + " if (needRows && !data.length && !/no (records|rows|matching)/i.test(grid.innerText)) throw new Error('table rows could not be read');"
+            + " return { columns: ids.map(i => names.get(i)), rows: data }; }";
+
+    @SuppressWarnings("unchecked")
+    public List<String> columns() {
+        return (List<String>) ((Map<String, Object>) page.evaluate(READ_GRID, false)).get("columns");
+    }
+
+    /** Rows of the current page after the column filters. */
+    @SuppressWarnings("unchecked")
+    public List<Map<String, String>> rows() {
+        return (List<Map<String, String>>) ((Map<String, Object>) page.evaluate(READ_GRID, true)).get("rows");
+    }
+
+    public void columnFilter(String column, String text) {
+        main().getByRole(AriaRole.TEXTBOX, new Locator.GetByRoleOptions().setName(column + " Filter Input").setExact(true))
+                .first().fill(text);
+        page.waitForTimeout(1200);
+    }
+
+    public Locator pageSize() { return page.getByRole(AriaRole.COMBOBOX, new Page.GetByRoleOptions().setName("Page Size")).first(); }
+
+    // ---- records, sorting, paging, copy and print --------------------------------
+
+    /** The "n record(s)" figure above the list, -1 if it is not shown. */
+    public int recordCount() {
+        java.util.regex.Matcher m = Pattern.compile("([\\d,]+) record\\(s\\)").matcher(main().innerText());
+        return m.find() ? Integer.parseInt(m.group(1).replace(",", "")) : -1;
+    }
+
+    public List<String> buttonTexts() {
+        return main().locator("button:visible:not([role='tab'])").allInnerTexts().stream().map(String::trim).filter(t -> !t.isEmpty())
+                .distinct().collect(Collectors.toList());
+    }
+
+    /** The first table-library error the browser console reported, "" if none. */
+    public String gridError() {
+        return consoleErrors.stream().filter(t -> t.contains("AG Grid")).findFirst().map(t -> " Browser console: " + trim(t, 200)).orElse("");
+    }
+
+    public boolean hasButton(String text) { return button(text).count() > 0; }
+
+    public void sortBy(String column) {
+        main().locator(".ag-header-cell-text:visible").filter(new Locator.FilterOptions()
+                .setHasText(Pattern.compile("^\\s*" + literal(column) + "\\s*$", Pattern.CASE_INSENSITIVE))).first().click();
+        page.waitForTimeout(1200);
+    }
+
+    public void pagerButton(String name) {
+        main().getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName(name).setExact(true)).first().click();
+        page.waitForTimeout(1200);
+    }
+
+    public boolean hasListSearch() { return main().locator("input[placeholder='Search in list']").count() > 0; }
+
+    public void searchInList(String text) {
+        main().locator("input[placeholder='Search in list']").first().fill(text);
+        page.waitForTimeout(1200);
+    }
+
+    /** Press Copy and return what was put on the clipboard ("" if nothing could be seen). */
+    public String copyList() {
+        page.evaluate("() => { window.__qaCopied = ''; const keep = t => window.__qaCopied = String(t || '');"
+                + " if (navigator.clipboard) { navigator.clipboard.writeText = async t => keep(t);"
+                + "   navigator.clipboard.write = async items => { for (const i of items) if (i.types.includes('text/plain'))"
+                + "     keep(await (await i.getType('text/plain')).text()); }; }"
+                + " document.addEventListener('copy', e => setTimeout(() => keep((e.clipboardData && e.clipboardData.getData('text/plain'))"
+                + "   || (document.activeElement && document.activeElement.value) || String(getSelection())), 0)); }");
+        button("Copy").click();
+        page.waitForTimeout(1500);
+        return String.valueOf(page.evaluate("() => window.__qaCopied || ''"));
+    }
+
+    /** Press Print without opening the print dialog; returns the text that would have been printed ("" if none). */
+    public String printList() {
+        String stub = "window.print = () => { const top = window.opener || window.top; top.__qaPrinted = document.body.innerText; };";
+        page.context().addInitScript(stub);      // for a print frame or window the screen creates
+        page.evaluate("() => { window.__qaPrinted = ''; " + stub + " }");
+        button("Print").click();
+        page.waitForTimeout(3000);
+        return String.valueOf(page.evaluate("() => window.__qaPrinted || ''"));
+    }
+
+    // ---- export -------------------------------------------------------------------
+
+    /** Press an export button (CSV, Excel, PDF); returns the saved file, or null if no download started. */
+    public Path export(String buttonText, Path folder) {
+        Locator entry = button(buttonText);
+        entry.waitFor(new Locator.WaitForOptions().setTimeout(8000));
+        boolean[] clicked = {false};
+        try {
+            Download d = page.waitForDownload(new Page.WaitForDownloadOptions().setTimeout(20000), () -> {
+                entry.click();
+                clicked[0] = true;
+            });
+            Files.createDirectories(folder);
+            Path file = folder.resolve(d.suggestedFilename());
+            d.saveAs(file);
+            return file;
+        } catch (com.microsoft.playwright.TimeoutError e) {
+            if (!clicked[0]) throw e;          // the button could not be pressed: automation, not the application
+            return null;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("could not save the download: " + e.getMessage(), e);
+        }
+    }
+
+    public static String textOf(Path file) throws java.io.IOException {
+        byte[] bytes = Files.readAllBytes(file);
+        boolean utf16 = bytes.length > 1 && (bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xfe;
+        return new String(bytes, utf16 ? StandardCharsets.UTF_16 : StandardCharsets.UTF_8);
+    }
+
+    /** Visible buttons, or links in table rows, whose text matches {@code action}. */
+    protected List<String> actionsMatching(String action) {
+        Pattern wanted = Pattern.compile("(?i)^\\s*(" + action + ")\\b.*");
+        return main().locator("button:visible, .ag-row a:visible").allInnerTexts().stream()
+                .filter(t -> wanted.matcher(t).matches()).map(String::trim).collect(Collectors.toList());
+    }
 }

@@ -8,7 +8,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 /** Billing &gt; Service Schedule of the redesigned nHIS UI (heading "Service schedule"). */
-public class ServiceSchedulePage extends BillingScreen {
+public class ServiceSchedulePage extends BillingPageScreen {
 
     public ServiceSchedulePage(Page page) { super(page, "", "Service Schedule", "/billing/service-schedule"); }
 

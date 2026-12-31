@@ -1,34 +1,28 @@
 package com.kpj.tests.Inventory_page.POS_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.PdfReport;
+import com.kpj.pages.Inventory_page.POS_page.CashDesk;
+import com.kpj.pages.Inventory_page.POS_page.CompanyPatient;
+import com.kpj.pages.Inventory_page.POS_page.OpdBill;
+import com.kpj.pages.Inventory_page.POS_page.PharmacyCompanySettlement;
+import com.kpj.pages.Inventory_page.POS_page.PharmacySale;
+import com.kpj.pages.Inventory_page.POS_page.SettlementPayment;
+import com.kpj.pages.Op_page.RegistrationPage.PatientProfile;
+import com.kpj.pages.newui.PurchaseUi;
 
-import java.util.List;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 
-import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
-
-/**
- * Inventory &gt; POS &gt; Payment Settlement &gt; <b>Payor</b> — READ-ONLY automated checks (PAY-01 … PAY-20).
- *
- * <p>Built from the manual execution of 13/11/2026 (POS_PaymentSettlement_Payor_Manual_Report.html). No payment is
- * settled: write calls are aborted in the browser, Settle Bill is only exercised up to its own validation, and the
- * settlement itself is reported SKIPPED. Expected results describe correct behaviour, so known defects (Payor shows a
- * value that is not selected, date filter on first search, raw JS date placeholder) are expected to FAIL.</p>
- *
- * <p>Data: payor {@code -Dpay.payor} (default "AIA BHD. (EB)", which had 66 deposits / 24 bills from 01/01/2024).</p>
- *
- * <pre>
- *   mvn test "-Dtest=com.kpj.tests.Inventory_page.POS_page.PaymentSettlementPayor" -Ddevhis.postrun=off
- *   report: test-output/reports/POS_Payment settlement - Company.html
- * </pre>
- */
+/** Inventory &gt; Point Of Sale &gt; Pharmacy Settlement &gt; Company (the old Payment Settlement &gt; Payor): search, amounts to be settled, bill details, demand letter, and a bill of our own settled by its company. When no patient can be registered, RM 1 is paid on one outstanding bill of the payor instead. */
 public class PaymentSettlementPayor extends DevHisBase {
 
-    private static final String PAYOR = System.getProperty("pay.payor", "AIA BHD. (EB)");
-    private static final String FROM = System.getProperty("pay.from", "01/01/2024");
-    private int pass, fail, skipped, blocked;
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-    public PaymentSettlementPayor() { super("POS_Payment settlement - Company"); }
+    /** -Dsettle.only=own: only the bill of our own and its payments, in a report of its own. */
+    private static final boolean OWN = "own".equals(System.getProperty("settle.only", ""));
+
+    public PaymentSettlementPayor() { super(OWN ? "POS_Payment settlement - Company Own" : "POS_Payment settlement - Company"); }
 
     public static void main(String[] args) {
         PaymentSettlementPayor t = new PaymentSettlementPayor();
@@ -38,279 +32,302 @@ public class PaymentSettlementPayor extends DevHisBase {
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    private interface Check { String[] run() throws Exception; }
-
-    /** One test case: {STATUS, actual}; duration appended; any exception = FAIL with its first line. */
-    private void tc(String id, String name, String desc, String expected, Check c) {
-        long t0 = System.currentTimeMillis();
-        String status, actual;
-        try {
-            String[] r = c.run();
-            status = r[0];
-            actual = r[1];
-        } catch (Throwable e) {
-            status = "FAIL";
-            actual = "FAILURE REASON - exception: " + String.valueOf(e.getMessage()).split("\\R")[0];
-        }
-        actual += " | duration " + String.format("%.1f", (System.currentTimeMillis() - t0) / 1000.0) + " s";
-        step(page, id + " " + name, desc, expected, actual, status);
-        switch (status) {
-            case "PASS": pass++; break;
-            case "SKIPPED": skipped++; break;
-            case "BLOCKED": blocked++; break;
-            default: fail++;
-        }
+    private boolean check(String name, String action, String expected, boolean ok, String actual) {
+        step(page, name, action, expected, actual == null || actual.isEmpty() ? "Nothing was shown" : actual, ok ? "PASS" : "FAIL");
+        return ok;
     }
 
-    private static String[] r(boolean ok, String actual) { return new String[]{ok ? "PASS" : "FAIL", actual}; }
+    private void skipped(String name, String action, String expected, String reason) { step(page, name, action, expected, reason, "SKIPPED"); }
 
-    /** Fresh screen, payor + date range ticked, searched. "" = ready, otherwise the reason it is not. */
-    private String loaded(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor pay) {
-        if (!pay.reopen()) return "screen did not open";
-        if (pay.pickOption(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.PAYOR, PAYOR).isEmpty()) return "payor '" + PAYOR + "' not in the list";
-        pay.setDateFilter(true);
-        pay.setFromDate(FROM);
-        int s = pay.search();
-        if (s != 200) return "bill search HTTP " + s;
-        return pay.billRows() > 0 || pay.depositRows() > 0 ? "" : "no deposits or bills for '" + PAYOR + "' since " + FROM;
+    /** Judges the report tab opened by the last click and closes it. */
+    private void report(String name, String action, int tabsBefore, PurchaseUi ui) {
+        PdfReport.Result r = PdfReport.capture(page, tabsBefore, 20000);
+        String expected = "The report opens in a new tab and carries content";
+        if (r.png != null && r.png.length > 0) step(r.png, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        else step(page, name, action, expected, r.diagnostics, r.blank ? "FAIL" : "PASS");
+        ui.closeOtherTabs();
+    }
+
+    /** The letter is a web page (Crystal viewer) with its text inside a frame. It comes from devhis.sancyberhad.com, which has its own data: it passes when it is generated. */
+    private void demandLetter(String action, int due, int tabsBefore, PurchaseUi ui) {
+        PdfReport.Result r = PdfReport.capture(page, tabsBefore, 20000);
+        String text = "";
+        java.util.List<com.microsoft.playwright.Page> open = page.context().pages();
+        if (open.size() > tabsBefore) for (com.microsoft.playwright.Frame frame : open.get(open.size() - 1).frames()) try {
+            String s = PurchaseUi.clean(String.valueOf(frame.evaluate("() => document.body ? document.body.innerText : ''")).replace('\u00a0', ' '));     // the letter is written with fixed spaces
+            if (s.contains("Demand Letter")) text = s;
+        } catch (RuntimeException ignore) { }
+        java.util.regex.Matcher people = java.util.regex.Pattern.compile("No\\. of Patient\\s*:\\s*(\\d+)").matcher(text);
+        int listed = people.find() ? Integer.parseInt(people.group(1)) : 0;
+        String actual = text.isEmpty() ? r.diagnostics : "The letter is generated. It shows No. of Patient : " + listed + "; the screen lists " + due + " bill(s) for the same payor and dates";
+        String expected = "The letter is generated", status = text.isEmpty() ? "FAIL" : "PASS";
+        if (r.png != null && r.png.length > 0) step(r.png, "[Button] Demand letter", action, expected, actual, status);
+        else step(page, "[Button] Demand letter", action, expected, actual, status);
+        ui.closeOtherTabs();
+    }
+
+    /** Opens today's till when it is not open yet: no payment can be saved without it. */
+    private boolean till(PurchaseUi ui) {
+        CashDesk desk = new CashDesk(page, ui);
+        if (!check("Open Cash Desk Management", "Click Billing -> Cash Desk Management", "The till status is shown", desk.open() && !desk.status().isEmpty(), "Till status " + desk.status())) return false;
+        if (desk.isOpen()) return check("The till is open", "Look at the till status", "Open", true, desk.status());
+        String said = desk.openTill(System.getProperty("pay.counter", ""), System.getProperty("pay.shift", "Afternoon Shift"), 10);
+        return check("Open the till; verify success toast message", "Afternoon Shift, 10 notes of RM10, Open Till", "The till is open", desk.isOpen(), said + " Till status " + desk.status() + " [" + ui.lastHttp + "]");
+    }
+
+    /** Bills the charges of our own new patient on credit in Billing &gt; OPD Bill. */
+    private boolean bill(PurchaseUi ui, String store, String mrn, boolean company) {
+        OpdBill ob = new OpdBill(page, ui);
+        if (!check("Open OPD Bill", "Click Billing -> OPD Bill", "The screen is shown", ob.open(), page.url())) return false;
+        String said = ob.find(mrn);
+        double part = company ? ob.company() : ob.self();
+        String sums = "Net " + ob.net() + ", Self " + ob.self() + ", Corporate / insurance " + ob.company();
+        if (!check("[OPD Bill] Enter MRN: the charges are listed", "Enter MRN " + mrn + ", Find patient", (company ? "Corporate / insurance" : "Self") + " is above 0", part > 0, sums + " " + said)) return false;
+        int billed = ob.charges(!company, store);
+        if (!check(company ? "[OPD Bill] Select Cost center" : "[OPD Bill] Keep only the new sale, select its Cost center", (company ? "" : "Untick Include in bill on the older charges; ") + "Cost center " + store,
+                company ? "Every charge has its cost center" : "1 charge stays in the bill", company ? billed > 0 : billed == 1, billed + " charge(s), Net " + ob.net())) return false;
+        boolean set = ob.set("Generate bill", true) && ob.chooseFinal() && ob.set("Credit", true);
+        check("[OPD Bill] Final bill on credit", "Tick Generate bill, Final and Credit", "They are ticked", set, set ? "Ticked" : "Not ticked");
+        said = ob.save();
+        return check("[OPD Bill] Click Save; verify success toast message", "Save, answer the questions", "The bill is saved", PurchaseUi.isSuccess(said), said + " after: " + ob.asked + " [server answered " + ob.status + "] " + ob.reply);
+    }
+
+    /** The bill of a pharmacy sale is refused (see the step above): bills the new patient's registration fee instead, so that the payments can be tested. */
+    private boolean billFee(PurchaseUi ui, String store, String mrn, boolean company) {
+        OpdBill ob = new OpdBill(page, ui);
+        if (!check("[OPD Bill] Open it again", "Click Billing -> OPD Bill", "The screen is shown", ob.open(), page.url())) return false;
+        String said = ob.find(mrn);
+        int billed = ob.withoutSales(store);
+        double part = company ? ob.company() : ob.self();
+        if (!check("[OPD Bill] Keep only the registration fee, select its Cost center", "MRN " + mrn + "; untick Include in bill on the pharmacy sale; Cost center " + store, "The fee stays in the bill", billed > 0 && part > 0,
+                billed + " charge(s), Net " + ob.net() + " " + said)) return false;
+        boolean set = ob.set("Generate bill", true) && ob.set("Final", true) && ob.set("Credit", true);
+        said = set ? ob.save() : "Generate bill, Final and Credit could not be ticked";
+        if (!check("[OPD Bill] Save the bill of the registration fee; verify success toast message", "Generate bill, Final, Credit, Save, answer the questions", "The bill is saved", PurchaseUi.isSuccess(said),
+                said + " after: " + ob.asked + " [server answered " + ob.status + "] " + ob.reply)) return false;
+        new PharmacyCompanySettlement(page).open();
+        ob.open();
+        ob.find(mrn);
+        int left = ob.unbilledFees();
+        if (check("[OPD Bill] The billed fee leaves the charges", "Final was already selected on the screen. Open OPD Bill again, MRN " + mrn + ", Find patient", "The registration fee is not listed any more", left == 0,
+                left == 0 ? "Not listed any more" : "The registration fee is still an unbilled charge although the screen said: " + said + ". The bill was saved as an interim bill")) return true;
+        ob.withoutSales(store);
+        set = ob.set("Generate bill", true) && ob.chooseFinal() && ob.set("Credit", true);
+        said = set ? ob.save() : "Generate bill, Final and Credit could not be ticked";
+        if (!check("[OPD Bill] Click Interim, then Final, and save again; verify success toast message", "Generate bill, Interim, Final, Credit, Save, answer the questions", "The bill is saved", PurchaseUi.isSuccess(said),
+                said + " after: " + ob.asked + " [server answered " + ob.status + "] " + ob.reply)) return false;
+        new PharmacyCompanySettlement(page).open();
+        ob.open();
+        ob.find(mrn);
+        left = ob.unbilledFees();
+        return check("[OPD Bill] The fee of the final bill leaves the charges", "Open OPD Bill again, MRN " + mrn + ", Find patient", "The registration fee is not listed any more", left == 0,
+                left == 0 ? "Not listed any more" : "The registration fee is still listed");
+    }
+
+    /** Ticks the bill, types the amount, pays it in cash; returns the message. */
+    private String pay(PharmacyCompanySettlement cs, SettlementPayment window, String bill, String amount) {
+        cs.tick(cs.bills().first(), true);
+        if (!amount.isEmpty()) cs.typeAmount(bill, amount);
+        String said = cs.settle();
+        if (!window.opened()) return "The Payment window did not open: " + said;
+        window.chooseMode("Cash");
+        String added = window.add();
+        if (window.lines() == 0) { window.cancel(); return "The payment was not added: " + added; }
+        return window.ok();
+    }
+
+    /** No patient of our own could be registered: pays RM 1 on one outstanding bill of the payor, so that the payment itself is still tested. */
+    private void settleOne(PharmacyCompanySettlement cs, PurchaseUi ui, String payor) {
+        cs.open();
+        String chosen = cs.choosePayor(payor);
+        int n = cs.search();
+        if (!check("[RM 1] Search the payor's outstanding bills", "Payor " + payor + ", Search", "One or more bills", chosen.contains(payor) && n > 0 && cs.bills().count() > 0, n + " bill(s), server answered " + ui.searchStatus)) return;
+        String bill = PharmacyCompanySettlement.nameOf(cs.bills().first());
+        cs.filterBills(bill);
+        cs.tick(cs.bills().first(), true);
+        double full = PharmacySale.number(cs.amount(bill));
+        cs.tick(cs.bills().first(), false);
+        if (!check("[RM 1] Tick a bill", "Tick " + bill, "Its company balance is above RM 1", full > 1, "Balance " + String.format("%.2f", full))) return;
+        int tabs = page.context().pages().size();
+        String said = pay(cs, new SettlementPayment(page, ui), bill, "1.00");
+        if (!check("[RM 1] Settle RM 1; verify success toast message", "Bill " + bill + ", amount 1.00, Settle bill, Cash, Add, OK", "Payment Settlement saved successfully", PurchaseUi.isSuccess(said), said + " [" + ui.lastHttp + "]")) return;
+        addSummary("Bill", bill + ", RM 1 of " + String.format("%.2f", full));
+        report("[RM 1] Verify the receipt opens", "Look for the receipt", tabs, ui);
+        cs.search();
+        String left = "";
+        if (cs.filterBills(bill) == 1) { cs.tick(cs.bills().first(), true); left = cs.amount(bill); cs.tick(cs.bills().first(), false); }
+        check("[RM 1] The balance goes down", "Search again, tick " + bill, String.format("%.2f", full) + " - 1.00 = " + String.format("%.2f", full - 1), Math.abs(PharmacySale.number(left) - (full - 1)) < 0.011, left.isEmpty() ? "The bill is not listed any more" : "Balance " + left);
+    }
+
+    /** Registers a patient with a company payor, saves a sale and its credit bill, then settles that bill here: a part first, then the rest. */
+    private void settleOwn(PharmacyCompanySettlement cs, PurchaseUi ui, String store, String item, String code) {
+        String type = System.getProperty("pay.type", "INSURANCE"), payor = System.getProperty("pay.own", "AIA BHD. (INDIVIDUAL)");
+        if (!till(ui)) return;
+        CompanyPatient patient = new CompanyPatient(page, ui);
+        String[] server = {""};
+        java.util.function.Consumer<com.microsoft.playwright.Response> listen = r -> { if (r.url().contains("/registration/save")) server[0] = "server answered " + r.status() + " " + r.statusText(); };
+        page.onResponse(listen);
+        PatientProfile p = PatientProfile.random();
+        String mrn = patient.register(p, ATTACH, type, payor);
+        if (mrn.isEmpty()) patient.said = server[0] + ": " + patient.said;
+        page.offResponse(listen);
+        if (!check("[Own bill] Register a patient with a company payor", "OP -> Registration, " + p.patientLine() + "; Payor " + payor + ", GL Approved, 500, a guarantee letter attached", "The patient is saved", !mrn.isEmpty(), mrn.isEmpty() ? patient.said : "MRN " + mrn + "; " + patient.payors)) {
+            settleOne(cs, ui, payor);
+            return;
+        }
+        PharmacySale ps = new PharmacySale(page);
+        String sold = ps.saleTo(store, mrn, payor, item, code, "5");
+        addSummary("Patient", mrn);
+        if (!check("[Own bill] Save a pharmacy sale for the company", "Pharmacysale: Credit In Bill > OPD, " + store + ", MRN " + mrn + ", " + payor + ", " + code + " x 5, Save", "The sale is saved", PurchaseUi.isSuccess(sold), sold + " " + ps.saleNo + " [" + ps.ui.lastHttp + "]")) return;
+        if (!bill(ui, store, mrn, true)) {
+            cs.open();
+            if (!billFee(ui, store, mrn, true)) return;
+        }
+
+        cs.open();
+        String chosen = cs.choosePayor(payor);
+        cs.ui.findPatient("#cs-mrn", mrn);
+        int n = cs.search();
+        if (!check("[Own bill] The bill is listed for the company", "Payor " + payor + ", MRN " + mrn + ", Search", "1 bill", chosen.contains(payor) && n == 1, n + " bill(s), server answered " + ui.searchStatus)) return;
+        String bill = PharmacyCompanySettlement.nameOf(cs.bills().first());
+        cs.tick(cs.bills().first(), true);
+        double full = PharmacySale.number(cs.amount(bill));
+        if (!check("[Own bill] Tick it", "Tick " + bill, "Its company balance is the amount to be settled", full > 0, "Amount " + full)) return;
+        cs.tick(cs.bills().first(), false);
+        SettlementPayment window = new SettlementPayment(page, ui);
+        String part = String.format("%.2f", Math.floor(full * 50) / 100), rest = String.format("%.2f", full - Double.parseDouble(part));
+        int tabs = page.context().pages().size();
+        String said = pay(cs, window, bill, part);
+        if (!check("[Own bill] Settle a part; verify success toast message", "Amount " + part + ", Settle bill, Cash, Add, OK", "Payment Settlement saved successfully", PurchaseUi.isSuccess(said), said + " [" + ui.lastHttp + "]")) return;
+        report("[Own bill] Verify the receipt opens", "Look for the receipt", tabs, ui);
+        n = cs.search();
+        String left = "";
+        if (n == 1) { cs.tick(cs.bills().first(), true); left = cs.amount(bill); cs.tick(cs.bills().first(), false); }
+        if (!check("[Own bill] The balance goes down", "Search again, tick " + bill, String.format("%.2f", full) + " - " + part + " = " + rest, n == 1 && Math.abs(PharmacySale.number(left) - Double.parseDouble(rest)) < 0.011, n + " bill(s), balance " + left)) return;
+        tabs = page.context().pages().size();
+        said = pay(cs, window, bill, "");
+        if (!check("[Own bill] Settle the rest; verify success toast message", "Settle bill, Cash, Add, OK", "Payment Settlement saved successfully", PurchaseUi.isSuccess(said), said + " [" + ui.lastHttp + "]")) return;
+        report("[Own bill] Verify the second receipt opens", "Look for the receipt", tabs, ui);
+        n = cs.search();
+        check("[Own bill] The settled bill leaves the list", "Search again", "0 bills", n == 0, n + " bill(s)");
+        addSummary("Bill", bill + ", " + full);
     }
 
     @Override
     protected void body() {
-        meta("Inventory - POS - Payment settlement - Company",
-                "Inventory > POS > Payment Settlement > Payor",
-                "Read-only checks derived from the 13/11/2026 manual execution. Write calls are blocked in the browser; "
-                        + "settling a payment is SKIPPED. Payor under test: " + PAYOR + ", from " + FROM + ".");
+        String store = System.getProperty("pos.store", "Pharmacy Main Store");
+        String item = System.getProperty("pos.item", "Panadol"), code = System.getProperty("pos.code", "PH10000000");
+        String today = LocalDate.now().format(DAY), wide = LocalDate.now().minusMonths(2).format(DAY);
 
-        com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor pay = new com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor(page);
-        pay.installGuards();
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login (existing LoginPage)", "Authenticated", "Logged in at " + page.url(), "PASS");
+        meta("Inventory - POS - Payment settlement - Company", "Inventory > Point Of Sale > Pharmacy Settlement > Company", "&#9888; Opens today's till (RM 100), registers a NEW test patient with a company payor, saves a REAL sale and credit bill for it and REAL payments that settle it. When the patient cannot be registered, a REAL payment of RM 1 is saved on one outstanding bill of that company; the other bills are only selected.");
+        String[] payors = System.getProperty("pay.payor", "AIA BHD. (EB);AIA BHD").split(";");
 
-        tc("PAY-01", "Page navigation", "Inventory > POS > Payment Settlement > Payor (sidebar)",
-                "#/CompanyPaymentSettlement opens with its Search button",
-                () -> { boolean ok = pay.open(); return r(ok, ok ? "Opened " + page.url() : "FAILURE REASON - screen did not open; at " + page.url()); });
+        new com.kpj.pages.newui.NewUi(page).login(BASE, USER, PASS);
+        step("Login", USER + " login", "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
 
-        tc("PAY-02", "Page title and layout", "Read header, tab title and sections",
-                "Header contains 'PAYMENT SETTLEMENT'; tab title 'Payor'; both tables present",
-                () -> {
-                    pay.open();
-                    assertThat(page.locator(".page_title").first()).containsText("PAYMENT SETTLEMENT",
-                            new com.microsoft.playwright.assertions.LocatorAssertions.ContainsTextOptions().setIgnoreCase(true).setTimeout(15000));
-                    List<String> dep = pay.tableHeaders(0), bill = pay.tableHeaders(1);
-                    boolean ok = "Payor".equalsIgnoreCase(page.title()) && dep.contains("Payment No.") && bill.contains("Bill No.");
-                    return r(ok, "Header '" + pay.headerText() + "', tab '" + page.title() + "' | deposit cols " + dep.size() + ", bill cols " + bill.size());
-                });
+        PharmacyCompanySettlement cs = new PharmacyCompanySettlement(page);
+        PurchaseUi ui = cs.ui;
+        if (!check("Open Company settlement", "Click Inventory -> Point Of Sale -> Pharmacy Settlement -> Company", "The screen is shown", cs.open(), page.url())) return;
+        if (OWN) { settleOwn(cs, ui, store, item, code); return; }
+        String m = ui.act(ui.button("Search"), 6000);
+        check("Search without a Payor", "Click Search", "Please Select The Payor", m.toLowerCase().contains("payor"), m);
+        m = cs.settle();
+        check("Settle bill with no bill ticked", "Click Settle bill", "Please Select Bills", m.toLowerCase().contains("select"), m);
+        m = ui.act(ui.button("Demand letter"), 5000);
+        check("Demand letter without a Payor", "Click Demand letter", "A message asks for the payor", m.toLowerCase().contains("receivable") || m.toLowerCase().contains("payor"), m);
+        m = ui.findPatient("#cs-mrn", "");
+        check("Find patient without an MRN", "Click Find patient with MRN empty", "Please Enter MRN No.", m.toLowerCase().contains("mrn"), m);
+        m = ui.findPatient("#cs-mrn", "999999999999");
+        check("MRN that does not exist", "Enter MRN 999999999999, Find patient", "Patient Not Found", m.toLowerCase().contains("not found"), m);
+        page.locator("#cs-mrn").fill("");
+        int people = ui.patientPopup("Linda Carter");
+        check("Search patient popup", "Click Search patient, type Linda Carter, Search", "Patients are listed", people > 0, people + " patient(s)");
 
-        tc("PAY-03", "Fields, dropdowns and buttons", "Inspect Payor, Reg. Type, MRN, Cash Counter, Search, Demand Letter, Settle Bill",
-                "All present; Payor list populated",
-                () -> {
-                    pay.open();
-                    int payors = pay.optionCount(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.PAYOR);
-                    int cash = pay.optionCount(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.CASH_COUNTER);
-                    boolean btns = pay.isVisible("[ng-click='PrintCompanySettlementReport()']") && pay.isVisible("[ng-click='fnIUDBill()']")
-                            && pay.isVisible("#mrn") && pay.isVisible("[ng-model='IsChecked']");
-                    return r(payors > 1 && btns, "Payor options=" + payors + ", Cash Counter options=" + cash + (cash <= 1 ? " (only '-Select-')" : "") + ", buttons/fields present=" + btns);
-                });
+        // ---- a payor with outstanding bills
+        int bills = 0;
+        String payor = "";
+        for (String name : payors) {
+            payor = cs.choosePayor(name.trim());
+            if (!check("Choose Payor " + name.trim(), "Type it in the Payor list, pick it", "It is selected", payor.contains(name.trim()), payor)) continue;
+            bills = cs.search();
+            check("Search " + name.trim(), "Click Search", "The server answers", ui.searchStatus == 200, bills + " bill(s), " + cs.heading("Pending deposit - receipt") + " deposit(s), server answered " + ui.searchStatus);
+            if (bills > 0) break;
+        }
+        if (cs.deposits().count() > 0) {
+            String deposit = PharmacyCompanySettlement.nameOf(cs.deposits().first());
+            int left = cs.filterDeposits(deposit);
+            check("[Deposits] Filter payment no.", "Type " + deposit, "Only deposits with that number are left", left >= 1 && left == page.locator("main input[aria-label^='Select deposit '][aria-label*='" + deposit + "']").count(), left + " deposit(s)");
+            cs.tick(cs.deposits().first(), true);
+            String total = cs.total("Total amount for allocation");
+            check("[Deposits] Tick one", "Tick " + deposit, "Total amount for allocation is above 0", total.matches(".*[1-9].*"), total);
+            cs.tick(cs.deposits().first(), false);
+            check("[Deposits] Untick it", "Untick " + deposit, "The total is 0 again", !cs.total("Total amount for allocation").matches(".*[1-9].*"), cs.total("Total amount for allocation"));
+            cs.filterDeposits("");
+        }
+        if (bills > 0 && cs.bills().count() > 0) {
+            String bill = PharmacyCompanySettlement.nameOf(cs.bills().first());
+            check("[Bills] Filter bill no.", "Type " + bill, "Only that bill is left", cs.filterBills(bill) == 1, cs.bills().count() + " bill(s)");
+            boolean closed = !cs.amountBox(bill).isEnabled();
+            cs.tick(cs.bills().first(), true);
+            String balance = cs.amount(bill);
+            check("[Bills] Tick a bill", "Tick " + bill, "Its company balance is filled in as the amount to be settled, and the box opens", closed && cs.amountBox(bill).isEnabled() && balance.matches(".*[1-9].*"), "Amount " + balance);
+            check("[Bills] Amount to be settled below the list", "Look at the total", balance, cs.total("Amount to be settled").replace(",", "").contains(balance), cs.total("Amount to be settled"));
+            double full = Double.parseDouble(balance.isEmpty() ? "0" : balance);
+            m = cs.typeAmount(bill, String.format("%.2f", full + 1));
+            check("[Bills] Amount above the balance", "Type " + String.format("%.2f", full + 1), "A message says it is above the payor balance", m.toLowerCase().contains("greater"), m);
+            m = cs.typeAmount(bill, "0");
+            check("[Bills] Amount 0", "Type 0", "A message asks for the amount", m.toLowerCase().contains("enter"), m);
+            String half = String.format("%.2f", Math.floor(full * 50) / 100);
+            cs.typeAmount(bill, half);
+            check("[Bills] A part of the balance", "Type " + half, "The total follows", cs.total("Amount to be settled").replace(",", "").contains(half), cs.total("Amount to be settled"));
+            m = cs.settle();
+            for (int i = 0; i < 10 && cs.paymentWindow().count() == 0; i++) ui.pause(500);
+            boolean window = cs.paymentWindow().count() > 0;
+            String text = window ? PurchaseUi.clean(cs.paymentWindow().innerText()) : m;
+            if (m.toLowerCase().contains("cash counter")) {
+                String counter = ui.choose("cs-cc", 0);
+                m = cs.settle();
+                ui.pause(3000);
+                window = cs.paymentWindow().count() > 0;
+                text = "Cash counter " + counter + ": " + (window ? PurchaseUi.clean(cs.paymentWindow().innerText()) : m);
+            }
+            check("Settle bill: the Payment window opens with the amount", "Click Settle bill", "The Payment window shows " + half, window && text.replace(",", "").contains(half), text.substring(0, Math.min(250, text.length())));
+            if (window) cs.closePopup();
+            cs.tick(cs.bills().first(), false);
+            cs.filterBills("");
+        } else skipped("[Bills] Tick, change the amount, Settle bill", "Tick a bill", "The amount is filled in", "No outstanding bill for " + String.join(", ", payors) + " (choose another with -Dpay.payor)");
 
-        tc("PAY-04", "Payor dropdown default", "Fresh screen: compare the Payor text shown with the selected value",
-                "Nothing selected is shown as '-Select-' (display matches the model)",
-                () -> {
-                    pay.reopen();
-                    String shown = pay.payorDisplayed(), model = pay.payorModel();
-                    boolean modelEmpty = model == null || model.equals("undefined") || model.equals("null") || model.isEmpty();
-                    boolean ok = !modelEmpty || shown.isEmpty() || shown.toLowerCase().contains("select");
-                    return r(ok, "Shown '" + shown + "', model '" + model + "'" + (ok ? "" : " - FAILURE REASON: a payor is displayed but none is selected"));
-                });
+        int tabs = page.context().pages().size();
+        page.getByLabel("From date").first().check();     // the letter takes the dates of the screen; the box is locked until From date is ticked
+        ui.pause(600);
+        String since = ui.pickDate("cs-from", wide);
+        int due = cs.search();
+        m = ui.act(ui.button("Demand letter"), 5000);
+        demandLetter("From " + since + ", click Demand letter for " + payor + (m.isEmpty() ? "" : " (" + m + ")"), due, tabs, ui);
+        page.getByLabel("From date").first().uncheck();
+        cs.search();
+        check("[Tab] List of allocation", "Click List of allocation", "The tab opens", cs.openTab("List of allocation"), "");
+        com.microsoft.playwright.Locator details = page.locator("main button:visible").filter(new com.microsoft.playwright.Locator.FilterOptions().setHasText("Bill details"));
+        if (details.count() > 0) {
+            details.first().scrollIntoViewIfNeeded();
+            details.first().click();
+            ui.pause(3000);
+            boolean open = page.locator("[role=dialog]:visible").filter(new com.microsoft.playwright.Locator.FilterOptions().setHasText("Bill Details")).count() > 0;
+            check("[Allocation] Bill details", "Click Bill details on the first allocation", "The popup opens", open, open ? "Opened" : ui.toastNow());
+            cs.closePopup();
+        } else skipped("[Allocation] Bill details", "Click Bill details", "The popup opens", "No allocation is listed for " + payor);
+        check("[Tab] List of outstanding bills", "Click List of outstanding bills", "The tab opens", cs.openTab("List of outstanding bills"), "");
+        for (String type : new String[]{"OPD", "IPD", "All"}) {
+            boolean chosen = ui.option("", type);
+            int n = cs.search();
+            check("[Patient type] " + type, "Choose " + type + ", Search", "The server answers", chosen && ui.searchStatus == 200, n + " bill(s), server answered " + ui.searchStatus);
+        }
+        page.getByLabel("From date").first().check();
+        String from = ui.pickDate("cs-from", wide);
+        int n = cs.search();
+        check("[Search] From date two months back", "Tick From date, pick " + wide + ", Search", "The date is shown and the server answers", from.equals(wide) && ui.searchStatus == 200, from + ": " + n + " bill(s)");
 
-        tc("PAY-05", "Search validation without Payor", "Fresh screen, click Search", "'Please Select The Payor'; no bill-list request",
-                () -> {
-                    pay.reopen();
-                    pay.clickSearchOnly();
-                    List<String> a = pay.waitForAlert(3000);
-                    return r(a.stream().anyMatch(x -> x.toLowerCase().contains("payor")), "Messages: " + a);
-                });
-
-        tc("PAY-06", "Payor list loads", "Payor '" + PAYOR + "', date filter on from " + FROM + ", Search",
-                "Bill-list API 200; pending deposits and bills listed",
-                () -> {
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{why.startsWith("no deposits") ? "BLOCKED" : "FAIL", why};
-                    return r(true, "API " + pay.lastBillStatus + "; deposits=" + pay.depositRows() + ", bills=" + pay.billRows()
-                            + " | first bill: " + String.join("", pay.tableRowTexts(1, 1)));
-                });
-
-        tc("PAY-07", "Reg. Type filter (OPD)", "Same search with Reg. Type = OPD",
-                "Request opd_ipd=0; only OP visit numbers listed",
-                () -> {
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{"BLOCKED", why};
-                    pay.clickRegType("0");
-                    pay.search();
-                    List<String> v = pay.billVisitNumbers();
-                    boolean ok = pay.lastBillRequest.contains("\"opd_ipd\":0") && v.stream().allMatch(x -> x.trim().toUpperCase().startsWith("OP"));
-                    return r(ok, "Request " + pay.lastBillRequest + " | " + v.size() + " bills: " + v);
-                });
-
-        tc("PAY-08", "Date filter checkbox on first search", "Fresh screen, From Date NOT ticked, choose payor, Search",
-                "With the box unticked no date range is applied (FromDate/ToDate null)",
-                () -> {
-                    pay.reopen();
-                    pay.pickOption(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.PAYOR, PAYOR);
-                    pay.setDateFilter(false);
-                    pay.search();
-                    boolean ok = pay.lastBillRequest.contains("\"FromDate\":null");
-                    return r(ok, "Ticked=" + pay.dateFilterOn() + "; request " + pay.lastBillRequest
-                            + (ok ? "" : " - FAILURE REASON: dates sent although the date filter is off"));
-                });
-
-        tc("PAY-09", "Date field placeholder", "Untick From Date and read the empty field's placeholder",
-                "A readable placeholder (e.g. dd/mm/yyyy) or none",
-                () -> {
-                    pay.reopen();
-                    pay.setDateFilter(true);
-                    pay.setDateFilter(false);
-                    String ph = pay.fromDatePlaceholder();
-                    boolean ok = !ph.contains("GMT");
-                    return r(ok, "Placeholder: '" + ph + "'");
-                });
-
-        tc("PAY-10", "Column search filters", "Payment No. and Bill No. column filters: no-match text, then cleared",
-                "No-match text hides all rows; clearing restores them",
-                () -> {
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{"BLOCKED", why};
-                    int d0 = pay.depositRows(), b0 = pay.billRows();
-                    pay.filterColumn("SearchAdvanceGridLst.ReceiptNo", "ZZZ_NO_MATCH");
-                    pay.filterColumn("SearchPharmacyServiceBillDetails.tranno", "ZZZ_NO_MATCH");
-                    int d1 = pay.depositRows(), b1 = pay.billRows();
-                    pay.filterColumn("SearchAdvanceGridLst.ReceiptNo", "");
-                    pay.filterColumn("SearchPharmacyServiceBillDetails.tranno", "");
-                    int d2 = pay.depositRows(), b2 = pay.billRows();
-                    return r(d1 <= 0 && b1 <= 0 && d2 == d0 && b2 == b0, "Deposits " + d0 + " -> " + d1 + " -> " + d2 + "; bills " + b0 + " -> " + b1 + " -> " + b2);
-                });
-
-        tc("PAY-11", "Select-all totals", "Tick all deposits and all bills, compare the totals, untick",
-                "Allocation total = sum of deposit balances; amount to be settled = sum of selected bills; both reset",
-                () -> {
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{"BLOCKED", why};
-                    pay.toggleSelectAll("advcrfnd.SelectAllAdvanceGridLst");
-                    String alloc = pay.inputValue(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.DEPOSIT_TOTAL);
-                    double depSum = pay.depositBalanceSum();
-                    pay.toggleSelectAll("SelectAllPharmacy");
-                    String settle = pay.inputValue(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.SETTLE_TOTAL);
-                    double billSum = pay.selectedBillSum();
-                    pay.toggleSelectAll("advcrfnd.SelectAllAdvanceGridLst");
-                    pay.toggleSelectAll("SelectAllPharmacy");
-                    String alloc0 = pay.inputValue(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.DEPOSIT_TOTAL);
-                    String settle0 = pay.inputValue(com.kpj.pages.Inventory_page.POS_page.PaymentSettlementPayor.SETTLE_TOTAL);
-                    boolean ok = Math.abs(num(alloc) - depSum) < 0.01 && Math.abs(num(settle) - billSum) < 0.01 && num(alloc0) == 0 && num(settle0) == 0;
-                    return r(ok, "Allocation " + alloc + " (sum " + String.format("%.2f", depSum) + "), settle " + settle + " (sum " + String.format("%.2f", billSum)
-                            + "); after untick " + alloc0 + " / " + settle0);
-                });
-
-        tc("PAY-12", "List Of Allocation tab and Bill Details (view)", "Open 'List Of Allocation', then the first 'Bill Details'",
-                "Allocation table listed; Bill Details popup shows the bills",
-                () -> {
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{"BLOCKED", why};
-                    pay.openTab("List Of Allocation");
-                    List<String> heads = pay.tableHeaders(0);
-                    int rows = pay.openFirstBillDetails();
-                    pay.dismissModals();
-                    pay.openTab("List of Outstanding Bills");
-                    if (rows < 0) return new String[]{"BLOCKED", "No allocation with 'Bill Details' for this payor; headers " + heads};
-                    return r(heads.contains("Allocation No.") && rows > 0, "Allocation headers " + heads + " | Bill Details rows=" + rows);
-                });
-
-        tc("PAY-13", "Receipt print from Bill Details", "Bill Details popup > Print (URL captured, fetched in the browser)",
-                "BillPaymentReport.aspx returns a PDF",
-                () -> {
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{"BLOCKED", why};
-                    pay.openTab("List Of Allocation");
-                    if (pay.openFirstBillDetails() <= 0) { pay.dismissModals(); return new String[]{"BLOCKED", "No Bill Details row to print"}; }
-                    String url = pay.printFirstReceiptInPopup();
-                    pay.dismissModals();
-                    if (url.isEmpty()) return r(false, "FAILURE REASON - Print opened nothing");
-                    String probe = pay.probeReport(url);
-                    return r(probe.startsWith("200") && probe.contains("PDF"), url + " -> " + probe);
-                });
-
-        tc("PAY-14", "Demand Letter report", "Payor selected and searched, click Demand Letter (URL captured, fetched in the browser)",
-                "CompanyPaymentSettlementReportSummary.aspx answers 200",
-                () -> {
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{"BLOCKED", why};
-                    String url = pay.clickDemandLetter();
-                    if (url.isEmpty()) return r(false, "FAILURE REASON - Demand Letter opened nothing; messages " + pay.alerts());
-                    String probe = pay.probeReport(url);
-                    return r(url.contains("CompanyPaymentSettlementReportSummary") && probe.startsWith("200"), url + " -> " + probe);
-                });
-
-        tc("PAY-15", "MRN lookup validation", "Search MRN blank, then an unknown MRN (ZZ999999)",
-                "Blank -> 'Please Enter MRN'; unknown -> a not-found message",
-                () -> {
-                    pay.reopen();
-                    pay.searchMrn("");
-                    List<String> blank = pay.waitForAlert(2000);
-                    pay.searchMrn("ZZ999999");
-                    List<String> unknown = pay.waitForAlert(3000);
-                    boolean ok = String.valueOf(blank).toLowerCase().contains("mrn") && !unknown.isEmpty();
-                    return r(ok, "Blank: " + blank + " | unknown: " + (unknown.isEmpty() ? "(no message)" : unknown));
-                });
-
-        tc("PAY-16", "Patient Search popup", "Click the patient search icon, then close", "Popup opens and closes",
-                () -> {
-                    pay.reopen();
-                    int n = pay.openPatientPopup();
-                    pay.dismissModals();
-                    return r(n > 0 && pay.openModals() == 0, "Popups opened=" + n + ", open after close=" + pay.openModals());
-                });
-
-        tc("PAY-17", "Settle Bill validation", "Bills selected, no Cash Counter, click Settle Bill",
-                "Validation message; NO payment request",
-                () -> {
-                    if (!pay.guardVerified()) return new String[]{"SKIPPED", "Write guard could not be verified - Settle Bill not clicked"};
-                    String why = loaded(pay);
-                    if (!why.isEmpty()) return new String[]{"BLOCKED", why};
-                    pay.toggleSelectAll("SelectAllPharmacy");
-                    int before = pay.blockedWrites.size();
-                    pay.clickSettleBill();
-                    List<String> a = pay.waitForAlert(3000);
-                    pay.toggleSelectAll("SelectAllPharmacy");
-                    boolean wrote = pay.blockedWrites.size() > before;
-                    return r(!a.isEmpty() && !wrote, "Messages: " + a + " | payment request attempted: " + wrote);
-                });
-
-        tc("PAY-18", "Settle a payment", "Would post INSERTPAYMENT", "(write operation - not executed)",
-                () -> new String[]{"SKIPPED", "Read-only run. Also not possible for this user: the Cash Counter list is empty. Covered as MANUAL."});
-
-        tc("PAY-19", "Add / Edit / Delete / Clear / Pagination / Sorting", "Inspect the screen for these controls",
-                "Present if supported",
-                () -> {
-                    pay.open();
-                    Object found = page.evaluate("() => [...document.querySelectorAll('button, a.btn')].filter(b => b.offsetParent !== null)"
-                            + ".map(b => b.innerText.trim()).filter(t => /^(add|new|edit|delete|clear|reset)$/i.test(t))");
-                    return new String[]{"SKIPPED", "Not offered on this screen (matching buttons: " + found + "; tables have no pager or sortable headers)"};
-                });
-
-        tc("PAY-20", "Console errors and failed API requests", "Everything logged during this run",
-                "No HTTP >= 400, no console / page errors",
-                () -> r(pay.apiFailures.isEmpty() && pay.consoleErrors.isEmpty(),
-                        "HTTP>=400: " + pay.apiFailures + " | console: " + pay.consoleErrors + " | blocked writes: " + pay.blockedWrites
-                                + " | API calls logged: " + pay.apiLog.size()));
-
-        addSummary("Mode", "READ-ONLY (write calls aborted in the browser)");
-        addSummary("Payor / range", PAYOR + " from " + FROM);
-        addSummary("Test cases", (pass + fail + skipped + blocked) + " - PASS " + pass + " / FAIL " + fail + " / SKIPPED " + skipped + " / BLOCKED " + blocked);
-        addSummary("Failed API responses", pay.apiFailures.isEmpty() ? "none" : String.join(" ; ", pay.apiFailures));
-        addSummary("Console errors", pay.consoleErrors.isEmpty() ? "none" : String.join(" ; ", pay.consoleErrors));
-        addSummary("Blocked write calls", pay.blockedWrites.isEmpty() ? "none" : String.join(" ; ", pay.blockedWrites));
-    }
-
-    private static double num(String s) {
-        try { return s == null || s.trim().isEmpty() ? 0 : Double.parseDouble(s.replace(",", "").trim()); } catch (NumberFormatException e) { return Double.NaN; }
+        // ---- a company bill of our own, settled in two payments
+        settleOwn(cs, ui, store, item, code);
     }
 }

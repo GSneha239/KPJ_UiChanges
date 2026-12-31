@@ -11,6 +11,6 @@ public class MaritalStatusUiTest extends GeneralMasterUiBase {
         String code = type("#cm-code", "MST" + stamp), name = type("#cm-desc", "Auto Marital " + stamp);
         check("Enter code and description", "Type the Code and Description", "Both are entered", code + " / " + name, !code.isEmpty() && !name.isEmpty());
         submit();
-        verifyListed(name);
+        verifyStored("Code", code, "Code", code, "Description", name);
     }
 }

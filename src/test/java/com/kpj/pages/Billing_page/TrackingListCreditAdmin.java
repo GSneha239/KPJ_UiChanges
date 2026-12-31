@@ -15,9 +15,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.ByteArrayInputStream;
+import java.nio.file.Path;
 
 /** Billing &gt; Tracking List For Credit Admin of the redesigned nHIS UI (heading "Tracking list for credit admin (self pay)"). */
-public class TrackingListCreditAdmin extends BillingScreen {
+public class TrackingListCreditAdmin extends BillingPageScreen {
 
     public static final String NEW = "Tracking for credit admin", TRACKED = "Tracking list";
 
@@ -195,5 +201,59 @@ public class TrackingListCreditAdmin extends BillingScreen {
             return tab.locator("main").last().innerText().replaceAll("\\s+", " ").trim();
         } catch (Exception e) { System.out.println("helpDesk: " + e.getMessage()); problems.add("the page of the patient did not open"); return ""; }
         finally { if (tab != null) tab.close(); page.bringToFront(); }
+    }
+
+    /** The first worksheet as rows of cell texts (blank rows left out). Throws when the file is not a readable .xlsx. */
+    public static List<List<String>> readXlsx(Path file) throws Exception {
+        byte[] shared = null, sheet = null;
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(file))) {
+            for (ZipEntry e = zip.getNextEntry(); e != null; e = zip.getNextEntry()) {
+                if (e.getName().equals("xl/sharedStrings.xml")) shared = zip.readAllBytes();
+                else if (e.getName().equals("xl/worksheets/sheet1.xml")) sheet = zip.readAllBytes();
+            }
+        }
+        if (sheet == null) throw new IllegalStateException("not an Excel workbook: it has no first worksheet");
+        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+        f.setNamespaceAware(true);
+        f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        List<String> strings = new ArrayList<>();
+        if (shared != null) {
+            NodeList items = f.newDocumentBuilder().parse(new ByteArrayInputStream(shared)).getElementsByTagNameNS("*", "si");
+            for (int i = 0; i < items.getLength(); i++) strings.add(textOf((Element) items.item(i)));
+        }
+        List<List<String>> rows = new ArrayList<>();
+        NodeList rowNodes = f.newDocumentBuilder().parse(new ByteArrayInputStream(sheet)).getElementsByTagNameNS("*", "row");
+        for (int i = 0; i < rowNodes.getLength(); i++) {
+            List<String> row = new ArrayList<>();
+            NodeList cells = ((Element) rowNodes.item(i)).getElementsByTagNameNS("*", "c");
+            for (int k = 0; k < cells.getLength(); k++) {
+                Element c = (Element) cells.item(k);
+                int column = columnOf(c.getAttribute("r"), row.size());
+                while (row.size() < column) row.add("");
+                String type = c.getAttribute("t");
+                NodeList v = c.getElementsByTagNameNS("*", "v");
+                String value = "inlineStr".equals(type) ? textOf(c) : v.getLength() == 0 ? "" : v.item(0).getTextContent();
+                if ("s".equals(type) && !value.isEmpty()) value = strings.get(Integer.parseInt(value.trim()));
+                row.add(value.trim());
+            }
+            if (row.stream().anyMatch(s -> !s.isEmpty())) rows.add(row);
+        }
+        return rows;
+    }
+
+    private static String textOf(Element e) {
+        StringBuilder b = new StringBuilder();
+        NodeList t = e.getElementsByTagNameNS("*", "t");
+        for (int i = 0; i < t.getLength(); i++) {
+            Node n = t.item(i);
+            b.append(n.getTextContent());
+        }
+        return b.toString();
+    }
+
+    private static int columnOf(String ref, int fallback) {
+        int c = 0, i = 0;
+        while (i < ref.length() && Character.isLetter(ref.charAt(i))) c = c * 26 + (Character.toUpperCase(ref.charAt(i++)) - 'A' + 1);
+        return c == 0 ? fallback : c - 1;
     }
 }

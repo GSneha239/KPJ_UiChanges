@@ -1,139 +1,115 @@
 package com.kpj.tests.Inventory_page.Others_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
 
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
-import java.util.List;
-import java.util.Map;
 
-// The page object is also named StockMovementScreen — referenced by its fully-qualified name.
-
-/**
- * Inventory &gt; Others &gt; <b>Stock Movement Screen</b>.
- *
- * <ol>
- *   <li>Select the <b>From Date</b> — between one and two months before the <b>To Date</b> (today): by default exactly two months back ({@code -Dstockmovement.months=1} or {@code 2}).</li>
- *   <li>Select the <b>Store</b> (Pharmacy Main Store).</li>
- *   <li>Click <b>Search</b>.</li>
- *   <li>Verify rows are populated in the <b>List of Stock Movement</b>: the grid has rows, every row names an item and a transaction, and every Transaction Date falls inside the chosen range.</li>
- * </ol>
- *
- * <p>This screen is read-only: the test changes no data. Pin the store with {@code -Dstockmovement.store=}.</p>
- */
+/** Inventory &gt; Others &gt; Stock Movement Screen on the new UI. SAVES ONE REAL stock adjustment (+1) and checks that its movement is listed. */
 public class StockMovementScreen extends DevHisBase {
 
-    static final String STORE = System.getProperty("stockmovement.store", "Pharmacy Main Store");
-    static final int MONTHS = Math.max(1, Math.min(2, Integer.getInteger("stockmovement.months", 2)));
+    static { InventorySteps.useServerClock(); }
+
+    private InventorySteps s;
+    private PurchaseUi ui;
 
     public StockMovementScreen() { super("Inventory_Others_Stock movement"); }
 
-    public static void main(String[] args) {
-        StockMovementScreen t = new StockMovementScreen();
-        try { t.run(); } finally { t.stop(); }
-    }
+    public static void main(String[] args) { StockMovementScreen t = new StockMovementScreen(); try { t.run(); } finally { t.stop(); } }
 
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
-    /** A transaction date as the grid shows it: dd/MM/yyyy, dd-MM-yyyy, dd-MMM-yy(yy) or dd MMM yyyy (a time after it is ignored); null when it is not one of those. */
-    static LocalDate parseDate(String s) {
-        if (s == null) return null;
-        String t = s.trim().split("[ T]")[0].replace('-', '/');
-        String[] p = t.split("/");
-        if (p.length != 3) return null;
-        try {
-            int d = Integer.parseInt(p[0]);
-            int m;
-            if (p[1].matches("\\d+")) m = Integer.parseInt(p[1]);
-            else {
-                m = java.util.Arrays.asList("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec").indexOf(p[1].toLowerCase().substring(0, 3)) + 1;
-                if (m == 0) return null;
-            }
-            int y = Integer.parseInt(p[2]);
-            if (y < 100) y += 2000;
-            return LocalDate.of(y, m, d);
-        } catch (Exception e) { return null; }
-    }
-
     @Override
     protected void body() {
-        meta("Inventory - Others - Stock movement", "Inventory > Others > Stock Movement Screen",
-                "From Date one to two months before the To Date; store " + STORE + "; Search; verify rows are populated in the List of Stock Movement (rows present, item and transaction on every row, "
-                        + "every Transaction Date inside the range). READ-ONLY.");
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
+    }
 
-        new LoginPage(page).login(BASE, USER, PASS);
-        step("Login", USER + " login", "Authenticated; Patient Dashboard", "Logged in", "PASS");
+    private static final String ROUTE = "/inventory/stock-movement";
 
-        com.kpj.pages.Inventory_page.Others_page.StockMovementScreen sm = new com.kpj.pages.Inventory_page.Others_page.StockMovementScreen(page);
-
-        boolean on = sm.navigateViaMenu();
-        step("Open Stock Movement Screen", "Click Inventory -> Others -> Stock Movement Screen", "The Stock Movement Screen is shown",
-                on ? "Opened " + page.url() : "Did NOT reach the screen (" + page.url() + ")", on ? "PASS" : "FAIL");
-        if (!on) { addSummary("Result", "FAILED — Stock Movement Screen not reached"); return; }
-
-        // 1) From Date: one to two months before the To Date
-        String toStr = sm.toDate();
-        LocalDate to = com.kpj.pages.Inventory_page.Others_page.StockMovementScreen.parse(toStr);
-        if (to == null) {
-            step("Select From Date", "Select the From Date", "A date one to two months before the To Date", "The To Date box reads \"" + toStr + "\", which is not a dd/MM/yyyy date", "FAIL");
-            addSummary("Result", "FAILED — To Date unreadable: \"" + toStr + "\""); return;
+    private void steps() {
+        meta("Inventory - Others - Stock movement", "Inventory > Others > Stock Movement Screen (" + ROUTE + ")", "&#9888; Two months of movements, filter, exports, View; SAVES ONE REAL stock adjustment (+1) and looks for its movement.");
+        s.start("Stock Movement Screen", ROUTE);
+        // a real movement is made first, so it is saved even when the list below cannot be read
+        String remark = "Automated movement " + System.currentTimeMillis() % 100000000L;
+        String number = s.adjustmentFor(3, remark);
+        Locator mine = s.adjustment(3, "Pending", number);
+        s.must("[Prepare] The adjustment waits on level 3", "Today, Pending, Search", number + " is listed", mine.count() > 0, mine.count() + " row(s); " + s.lastSearch);
+        String said = s.approveAdjustment(mine.first());
+        s.must("[Prepare] Approve it, the stock changes", "Approve " + number + " at level 3", "A success message is shown", PurchaseUi.isSuccess(said), said + (s.serverSaid.isEmpty() ? "" : "; server: " + s.serverSaid));
+        s.must("Open Stock Movement again", "Open " + ROUTE, "The screen is shown", s.open(ROUTE), page.url());
+        s.dates("sm-from", "sm-to", 2);
+        s.choose("Store", "sm-store", InventorySteps.MAIN);
+        int n = s.clickSearch(), months = 2;
+        s.check("Search two months of movements", InventorySteps.MAIN + ", two months, Search", "The movements are listed", n > 0 && s.lastSearch.startsWith("200"), n + " record(s); " + s.lastSearch + " " + ui.toastNow());
+        if (n == 0) {   // the other steps go on with today only
+            months = 0;
+            s.dates("sm-from", "sm-to", 0);
+            n = s.clickSearch();
         }
-        LocalDate from = to.minusMonths(MONTHS);
-        String picked = sm.pickFromDate(from);
-        boolean fromOk = !picked.isEmpty() && sm.ok();
-        long days = fromOk ? ChronoUnit.DAYS.between(com.kpj.pages.Inventory_page.Others_page.StockMovementScreen.parse(picked), to) : 0;
-        step("Select From Date", "Select the From Date " + MONTHS + " month(s) before the To Date (" + toStr + ")", "From Date is between one and two months before the To Date",
-                fromOk ? "From Date " + picked + ", To Date " + toStr + " — " + days + " days (" + MONTHS + " month(s)) apart" : "Not selected — " + sm.problems, fromOk ? "PASS" : "FAIL");
-        if (!fromOk) { addSummary("Result", "FAILED — From Date: " + sm.problems); return; }
+        if (n == 0) {
+            s.skipped("Rows, filter, exports, View and the movement of " + number, "Read the listed movements", "They are checked on the listed rows", "Search lists nothing, for today either: " + s.lastSearch + " " + ui.toastNow());
+            return;
+        }
+        java.time.LocalDate from = InventorySteps.today().minusMonths(months), to = InventorySteps.today();
+        int complete = 0, outside = 0, other = 0;
+        for (int i = 0; i < Math.min(n, 25); i++) {
+            Locator row = s.rows(0).nth(i);
+            if (!s.cell(0, row, "Item Name").isEmpty() && !s.cell(0, row, "Transaction No").isEmpty()) complete++;
+            java.util.regex.Matcher day = java.util.regex.Pattern.compile("\\d{2}/\\d{2}/\\d{4}").matcher(s.cell(0, row, "Transaction Date"));
+            if (!day.find()) outside++;
+            else { java.time.LocalDate d = java.time.LocalDate.parse(day.group(), InventorySteps.DAY); if (d.isBefore(from) || d.isAfter(to)) outside++; }
+            if (!(s.cell(0, row, "From Store") + s.cell(0, row, "To Store")).contains(InventorySteps.MAIN)) other++;
+        }
+        String first = PurchaseUi.clean(s.rows(0).first().innerText());
+        s.check("Every row names an item and a transaction", "Read the first " + Math.min(n, 25) + " rows", "Item Name and Transaction No are filled", complete == Math.min(n, 25), complete + " complete; first: " + first);
+        s.check("The rows are inside the date range", "Read Transaction Date", "All between the two dates", outside == 0, outside + " row(s) outside the range");
+        s.check("The rows belong to the store", "Read From Store and To Store", "All show " + InventorySteps.MAIN, other == 0, other + " row(s) of other stores only");
 
-        // 2) Store
-        String store = sm.selectStore(STORE);
-        String fromAfter = sm.fromDate(), toAfter = sm.toDate();
-        boolean storeOk = !store.isEmpty() && sm.ok();
-        boolean datesKept = fromAfter.equals(picked) && toAfter.equals(toStr);
-        step("Select store", "Select the Store (" + STORE + ")", "The store is selected and the dates are kept",
-                storeOk ? "Selected \"" + store + "\" (Location \"" + sm.lastLocation + "\"); dates " + (datesKept ? "kept: " : "CHANGED to: ") + fromAfter + " - " + toAfter : "Not selected — " + sm.problems,
-                storeOk && datesKept ? "PASS" : "FAIL");
-        if (!storeOk || !datesKept) { addSummary("Result", "FAILED — store: " + (storeOk ? "the dates changed to " + fromAfter + " - " + toAfter : sm.problems)); return; }
+        Locator filter = page.locator("main input[placeholder*='Filter' i], main input[aria-label*='Filter' i]").first();
+        String code = s.cell(0, s.rows(0).first(), "Item Code");
+        ui.fill(filter, code);
+        ui.pause(1500);
+        int left = s.rows(0).count(), wrong = 0;
+        for (int i = 0; i < Math.min(left, 25); i++) if (!PurchaseUi.clean(s.rows(0).nth(i).innerText()).contains(code)) wrong++;
+        s.check("Filter rows", "Type " + code, "Only rows with it are left", left > 0 && wrong == 0, left + " row(s) left, " + wrong + " without " + code);
+        ui.fill(filter, "");
+        ui.pause(1000);
+        for (String export : new String[]{"Copy", "CSV", "Excel", "PDF", "Print"}) {
+            String got = ui.reaction(ui.button(export));
+            s.check("Export " + export, "Click " + export, "A file, a tab or a message comes", !got.isEmpty(), got);
+            ui.closeOtherTabs();
+        }
+        view(s.rows(0).first());
 
-        // 3) Search
-        int n = sm.clickSearch();
-        boolean searchOk = sm.ok();
-        step("Click Search", "Click Search", "The search answers (rows appear, or a message)",
-                searchOk ? "Search answered after " + sm.lastSearchMs / 1000 + " s: " + n + " row(s) painted in the grid" + (sm.lastNotice.isEmpty() ? "" : "; the screen said \"" + sm.lastNotice + "\"") : "Problem — " + sm.problems,
-                searchOk ? "PASS" : "FAIL");
-        if (!searchOk) { addSummary("Result", "FAILED — Search: " + sm.problems); return; }
+        // the movement made at the start
+        s.open(ROUTE);
+        s.dates("sm-from", "sm-to", 0);
+        s.choose("Store", "sm-store", InventorySteps.MAIN);
+        s.clickSearch();
+        ui.fill(page.locator("main input[placeholder*='Filter' i], main input[aria-label*='Filter' i]").first(), number);
+        ui.pause(1500);
+        Locator moved = s.rows(0).filter(new Locator.FilterOptions().setHasText(number));
+        s.check("The movement of this run is listed", "Today, " + InventorySteps.MAIN + ", Search, filter " + number, "The adjustment is listed with its quantity", moved.count() > 0,
+                moved.count() > 0 ? PurchaseUi.clean(moved.first().innerText()) : number + " is not listed; " + s.lastSearch);
+    }
 
-        // 4) verify rows populated — over ALL rows the grid holds (its data array), not only the ~13 the viewport paints
-        com.google.gson.JsonObject st = sm.stats(picked, toStr, STORE);
-        int total = st == null ? 0 : st.get("total").getAsInt();
-        int inRange = st == null ? 0 : st.get("inRange").getAsInt(), outRange = st == null ? 0 : st.get("outsideRange").getAsInt();
-        int noItem = st == null ? 0 : st.get("noItem").getAsInt(), noNo = st == null ? 0 : st.get("noTransactionNo").getAsInt(), storeMiss = st == null ? 0 : st.get("storeMiss").getAsInt();
-        boolean populated = n > 0 && total > 0 && noItem == 0;
-        String first = st == null ? "" : st.get("first").toString();
-        String types = st == null ? "" : st.get("byType").getAsJsonObject().entrySet().stream()
-                .sorted((x, y) -> y.getValue().getAsInt() - x.getValue().getAsInt()).limit(6).map(e -> e.getKey() + " " + e.getValue()).collect(java.util.stream.Collectors.joining(", "));
-        // The From/To dates do not restrict this list (see the note): say so, without failing the requirement, which is that rows are populated.
-        String note = total == 0 ? "" : " NOTE: " + inRange + " of the " + total + " rows are dated inside " + picked + " - " + toStr + "; the other " + outRange
-                + " are earlier (mostly Opening Balances, but also movements from before the From Date), so the dates do not appear to restrict the list.";
-        step("Verify data rows are populated in List of Stock Movement", "Read the List of Stock Movement grid after Search",
-                "Rows are listed in the grid and every row names an item",
-                populated ? "PASSES because the grid lists " + total + " row(s) (pager: \"" + sm.pagerText() + "\"; " + n + " painted in the viewport; columns: " + sm.headers() + "); every row names an item and "
-                        + (total - noNo) + " carry a Transaction No; all " + (total - storeMiss) + " rows involve " + STORE + "; largest transaction types: " + types + "; first row: " + first + "." + note
-                          : n == 0 && total == 0 ? "FAILS because the grid is empty after Search for " + STORE + ", " + picked + " - " + toStr + " (waited " + sm.lastSearchMs / 1000 + " s)"
-                                     + (sm.lastNotice.isEmpty() ? "" : " — the screen said \"" + sm.lastNotice + "\"") + "; " + sm.searchAnswer()
-                                   : "FAILS because " + (noItem > 0 ? noItem + " of " + total + " rows name no item" : "the grid shows " + n + " painted row(s) but holds " + total + " in its data") + "; first row: " + first,
-                populated ? "PASS" : "FAIL");
-
-        addSummary("Store / location", sm.lastStore + " / " + sm.lastLocation);
-        addSummary("Date range", picked + " - " + toStr + " (" + days + " days)");
-        addSummary("Search time", sm.lastSearchMs / 1000 + " s");
-        addSummary("Rows in the grid", total + " (pager: " + sm.pagerText() + ")");
-        addSummary("Rows dated inside / outside the range", inRange + " / " + outRange);
-        addSummary("Row types", types);
-        addSummary("First row", first);
-        addSummary("Result", populated ? total + " row(s) populated" : (total == 0 ? "No rows" : "Rows present but a check failed"));
+    /** View opens the transaction of the row in a new tab. */
+    private void view(Locator row) {
+        String text = PurchaseUi.clean(row.innerText());
+        int tabs = page.context().pages().size();
+        row.locator("button, a").filter(new Locator.FilterOptions().setHasText("View")).first().click();
+        for (int i = 0; i < 24 && page.context().pages().size() == tabs && ui.toastNow().isEmpty(); i++) ui.pause(500);
+        boolean opened = page.context().pages().size() > tabs;
+        String at = "";
+        if (opened) {
+            com.microsoft.playwright.Page tab = page.context().pages().get(page.context().pages().size() - 1);
+            try { tab.waitForLoadState(); tab.waitForTimeout(2500); at = tab.url(); } catch (Exception e) { at = PurchaseUi.firstLine(e); }
+        }
+        s.check("View a movement", "Click View on " + text, "Its transaction opens in a new tab", opened && !at.isEmpty() && !at.equals("about:blank"), opened ? at : "Nothing opened. " + ui.toastNow());
+        ui.closeOtherTabs();
     }
 }

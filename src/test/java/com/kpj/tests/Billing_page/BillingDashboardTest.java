@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 /** Billing &gt; Billing Dashboard: the totals and the two charts for 1 year. */
@@ -16,7 +16,7 @@ public class BillingDashboardTest extends BillingFlow {
     @Override
     protected void body() {
         meta("Billing - Billing Dashboard", "Billing > Billing Dashboard", "Search the last 1 year and check the bill totals and the payor charts of outpatients and inpatients.");
-        if (!start(new BillingScreen(page, "", "Billing Dashboard", "/billing/dashboard"))) return;
+        if (!start(new BillingPageScreen(page, "", "Billing Dashboard", "/billing/dashboard"))) return;
         String dates = screen.lastYear("bd-from", "bd-to");
         if (!result("Enter From Date and To Date", "Enter a date range of 1 year", "The dates are accepted", screen.ok(), dates, "The dates were not accepted.")) { summary(); return; }
         screen.tapAndWait("Search", 4000);

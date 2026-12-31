@@ -1,38 +1,39 @@
 package com.kpj.tests.Investigation_page.Lab_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
 
-// The page object is also named SampleCollection — referenced by its fully-qualified name.
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Investigation &gt; Lab &gt; <b>Sample Collection</b>.
+ * Investigation &gt; Lab &gt; <b>Sample Collection</b> (/investigation/lab/sample-collection).
  *
  * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists).</li>
- *   <li>Open <b>Investigation</b> → <b>Lab</b> → <b>Sample Collection</b>.</li>
- *   <li>Enter the <b>From Date</b> and <b>To Date</b>.</li>
- *   <li>Click <b>Search</b>.</li>
- *   <li>In the <b>List of Orders</b>, verify records exist.</li>
- *   <li>Click the <b>tick symbol</b> on one order.</li>
- *   <li>In <b>Test Details</b>, click the <b>tick symbol</b> on one test.</li>
- *   <li>Click <b>Collect</b> — the Sample Collection dialog opens.</li>
- *   <li>Enter the <b>Sample Collection Date</b> and <b>Time</b>.</li>
- *   <li>Click <b>Save</b> → verify the barcode is generated and the success toast appears.</li>
+ *   <li>From / To date (two months), Patient Type All, Non Collected, Search; the orders are listed.</li>
+ *   <li>Take the first test that is not collected; find its order by the Order No, select it; select its test in Test Details.</li>
+ *   <li>Collect: Sample Collection Date from the calendar, Time, Save; success message and barcode.</li>
+ *   <li>The test is listed under Collected with its sample number; Print Barcode; Sample Collection Report.</li>
  * </ol>
  *
- * <p>The screen carries TWO grids and each has its own tick, so every selection is scoped to its grid —
- * an unscoped lookup ticks the wrong one. DATA-DEPENDENT: it needs an order whose sample has not been
- * collected, which is the screen's default "Non Collected" filter.</p>
- *
- * <p>Pin values with {@code -Dfrom=}, {@code -Dto=}, {@code -Ddate=}, {@code -Dtime=}.</p>
- *
- * <p>&#9888; A successful run COLLECTS A REAL SAMPLE in the target environment.</p>
+ * <p>&#9888; Each run COLLECTS ONE REAL SAMPLE of a waiting order.</p>
  */
 public class SampleCollection extends DevHisBase {
 
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    static { InventorySteps.useServerClock(); }
+
+    static final String ROUTE = "/investigation/lab/sample-collection";
+    private static final int ORDERS = 0, TESTS = 1;
+
+    private static final Pattern ORDER_NO = Pattern.compile("\\b40\\d{8}\\b");
+
+    private InventorySteps s;
+    private PurchaseUi ui;
 
     public SampleCollection() { super("Investigation_SampleCollection"); }
 
@@ -46,164 +47,115 @@ public class SampleCollection extends DevHisBase {
 
     @Override
     protected void body() {
-        meta("Investigation - Lab - Sample Collection", "Investigation > Lab > Sample Collection",
-                "&#9888; COLLECTS A REAL SAMPLE: search a date range, tick an order, tick one of its "
-                        + "tests, Collect, enter the collection date and time, Save, then check the "
-                        + "barcode and the toast.");
-
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2020");
-        String to = System.getProperty("to", "31/12/2026");
-        String date = System.getProperty("date",
-                java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
-        String time = System.getProperty("time", "09:00 AM");
-
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
-
-        com.kpj.pages.Investigation_page.Lab_page.SampleCollection sc =
-                new com.kpj.pages.Investigation_page.Lab_page.SampleCollection(page);
-
-        boolean rendered = sc.navigateViaMenu(BASE);
-        if (!rendered) addSummary("Lab submenu offered", sc.lastMenu);
-        step(page, "Open Sample Collection screen",
-                "Click Investigation -> Lab -> Sample Collection",
-                "The Sample Collection screen is shown",
-                rendered ? "Opened " + page.url()
-                           + (sc.lastRoute.isEmpty() ? "" : " (menu route " + sc.lastRoute + ")")
-                         : "Did NOT reach the screen (" + page.url() + ") — see the Lab submenu dump",
-                rendered ? "PASS" : "FAIL");
-        if (!rendered) { addSummary("Result", "FAILED — screen not reached"); return; }
-
-        // Dates
-        String dates = sc.enterDateRange(from, to);
-        boolean datesOk = sc.datesEntered(from, to);
-        step(page, "Enter from date and to date",
-                "Enter the From Date " + from + " and the To Date " + to,
-                "Both dates are entered",
-                (datesOk
-                    ? "PASSES because both boxes KEPT their value: " + dates
-                      + ". These pickers arrive pre-filled and append to what is there, so each box is "
-                      + "cleared before typing."
-                    : "FAILS — a date did not stay in its box: " + dates),
-                datesOk ? "PASS" : "FAIL");
-
-        // Search
-        String search = sc.clickSearch();
-        int orders = sc.orderRows();
-        step(page, "Click Search", "Click Search",
-                "The List of Orders is filled",
-                (orders > 0 ? "PASSES because the search returned orders: " + search
-                            : "FAILS because the search returned nothing: " + search),
-                orders > 0 ? "PASS" : "FAIL");
-
-        // Orders exist
-        String ordersText = sc.describeOrders();
-        step(page, "Verify records exist in the List of Orders",
-                "Read the List of Orders grid",
-                "At least one order is listed",
-                (orders > 0
-                    ? "PASSES because the List of Orders holds " + ordersText
-                    : "FAILS because the List of Orders is empty: " + ordersText
-                      + "  ||  the screen's default filter is \"Non Collected\", so an empty list means "
-                      + "every sample in this window has already been collected — a data gap, not a "
-                      + "fault in the screen."),
-                orders > 0 ? "PASS" : "FAIL");
-        if (orders == 0) { addSummary("Result", "FAILED — no order to collect against"); return; }
-
-        // Tick an order
-        String orderTick = sc.tickFirstOrder();
-        boolean orderOk = sc.orderSelected();
-        step(page, "Click the tick symbol on one order",
-                "Click the tick symbol on the first order",
-                "The order is selected and its tests are listed",
-                (orderOk
-                    ? "PASSES because the order reports itself selected: " + orderTick
-                      + ". The tick is scoped to the ORDERS grid — both grids carry the same control, "
-                      + "so an unscoped lookup would tick the wrong one."
-                    : "FAILS because the order did not become selected: " + orderTick),
-                orderOk ? "PASS" : "FAIL");
-
-        // Tests for that order
-        int tests = sc.testRows();
-        String testsText = sc.describeTests();
-        step(page, "Verify the order's tests are listed in Test Details",
-                "Read the Test Details grid",
-                "At least one test is listed for the selected order",
-                (tests > 0 ? "PASSES because Test Details holds " + testsText
-                           : "FAILS because Test Details is empty for that order: " + testsText),
-                tests > 0 ? "PASS" : "FAIL");
-        if (tests == 0) { addSummary("Result", "FAILED — the selected order has no test to collect"); return; }
-
-        // Tick a test
-        String testTick = sc.tickFirstTest();
-        boolean testOk = sc.testSelected();
-        step(page, "Click the tick symbol on one test",
-                "Click the tick symbol on the first test in Test Details",
-                "The test is selected",
-                (testOk
-                    ? "PASSES because the test reports itself selected: " + testTick
-                    : "FAILS because the test did not become selected: " + testTick),
-                testOk ? "PASS" : "FAIL");
-
-        // Collect
-        String collect = sc.clickCollect();
-        boolean dialogOpen = sc.collectDialogOpen();
-        step(page, "Click Collect", "Click Collect",
-                "The Sample Collection dialog opens",
-                (dialogOpen ? "PASSES because the dialog came up: " + collect
-                            : "FAILS because no dialog appeared: " + collect),
-                dialogOpen ? "PASS" : "FAIL");
-        if (!dialogOpen) { addSummary("Result", "FAILED — the collection dialog never opened"); return; }
-
-        // Date and time
-        String dt = sc.enterCollectionDateTime(date, time);
-        boolean dtOk = sc.dateTimeEntered(date);
-        step(page, "Enter the sample collection date and time",
-                "Enter the Sample Collection Date " + date + " and the time " + time,
-                "Both are entered",
-                (dtOk
-                    ? "PASSES because both controls read their value back: " + dt
-                    : "FAILS — the date or the time did not take: " + dt),
-                dtOk ? "PASS" : "FAIL");
-
-        // Save
-        int tabsBefore = page.context().pages().size();
-        String toast = sc.saveAndGetToast();
-        boolean ok = com.kpj.pages.Investigation_page.Lab_page.SampleCollection.isSuccess(toast);
-        addSummary("What the screen put on screen after Save", sc.lastSave);
-
-        // Barcode
-        String barcode = sc.captureBarcode(tabsBefore);
-        boolean barcodeOk = !sc.barcodeBlank;
-        addSummary("Barcode", barcode);
-        step(sc.barcodePng, "Verify the barcode is generated",
-                "Saving the collection should produce the sample barcode",
-                "A barcode document is produced and carries content",
-                (barcodeOk
-                    ? "PASSES because a barcode document was produced with content in it: " + barcode
-                    : "FAILS — " + barcode),
-                barcodeOk ? "PASS" : "FAIL");
-
-        step(page, "Click Save & success toast", "Click Save; wait for the success toast",
-                "'... saved successfully' toast",
-                (ok ? "PASSES because the screen answered with a success message: " + toast
-                    : "FAILS — " + (toast == null || toast.isEmpty()
-                        ? "no message appeared: " + sc.lastSave
-                        : "the screen answered: \"" + toast + "\""))
-                    + (sc.toastFromObserver
-                        ? "  ||  HOW THE MESSAGE WAS READ: these toasts live about five seconds, so it "
-                          + "was recorded by a mutation observer as the screen showed it."
-                        : ""),
-                ok ? "PASS" : "FAIL");
-
-        addSummary("Date range", from + " to " + to);
-        addSummary("List of Orders", sc.lastOrders);
-        addSummary("Selected order", sc.lastOrderTick);
-        addSummary("Test Details", sc.lastTests);
-        addSummary("Selected test", sc.lastTestTick);
-        addSummary("Collection date/time", sc.lastDialog);
-        addSummary("Result", ok ? toast : "Not confirmed (\"" + toast + "\")");
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
     }
+
+    private void steps() {
+        meta("Investigation - Lab - Sample Collection", "Investigation > Lab > Sample Collection (" + ROUTE + ")", "&#9888; COLLECTS ONE REAL SAMPLE of a waiting order.");
+        s.start("Sample Collection", ROUTE);
+        s.dates("scFrom", "scTo", 2);
+        s.radio("All").click();   // Patient Type is the first group with an "All"
+        s.radio("Non Collected").click();
+        s.clickSearch();
+        s.must("Click Search and verify the List of Orders", "Two months, Patient Type All, Non Collected, Search", "The orders are listed", count(ORDERS) > 0 && s.lastSearch.startsWith("200"),
+                count(ORDERS) + " order(s) on the page; " + s.lastSearch + " " + ui.toastNow() + (count(ORDERS) > 0 ? "; first: " + row(ORDERS, 0) : ""));
+        Matcher m = ORDER_NO.matcher(count(TESTS) > 0 ? row(TESTS, 0) : "");
+        int orderAt = -1;   // the row shows the Sample No first and the Order No last
+        while (m.find()) orderAt = m.start();
+        s.must("Verify Test Details", "Read Test Details", "A test waiting for collection is listed", orderAt >= 0, count(TESTS) + " test(s) on the page" + (count(TESTS) > 0 ? "; first: " + row(TESTS, 0) : ""));
+        String orderNo = row(TESTS, 0).substring(orderAt, orderAt + 10);
+        collect(orderNo);
+
+        s.radio("Collected").click();
+        s.clickSearch();
+        String line = count(TESTS) > 0 ? row(TESTS, 0) : "";
+        s.check("The test is listed under Collected with its sample number", "Status Collected, Order No " + orderNo + ", Search", "Order " + orderNo + " with a sample number",
+                line.contains(orderNo) && Pattern.compile("\\b40\\d{8}\\b").matcher(line.replace(orderNo, "")).find(), line.isEmpty() ? "Not listed; " + s.lastSearch : line);
+        if (!line.isEmpty()) {
+            tick(0);
+            barcode();
+            com.kpj.pages.PdfReport.Result paper = null;
+            for (int i = 0; i < 3 && (paper == null || paper.url.isEmpty() || paper.blank); i++) {   // the report server answers with an error page now and then
+                if (paper != null) ui.pause(5000);
+                ui.closeOtherTabs();
+                int tabs = page.context().pages().size();
+                ui.button("Sample Collection Report").click();
+                paper = com.kpj.pages.PdfReport.capture(page, tabs, 25000);
+            }
+            s.check("Click Sample Collection Report", "Click Sample Collection Report", "The report is generated", !paper.url.isEmpty() && !paper.blank, paper.diagnostics);
+            ui.closeOtherTabs();
+        }
+        addSummary("Sample collected", line.isEmpty() ? "Order " + orderNo : line);
+    }
+
+    private void collect(String orderNo) {
+        ui.fill(page.locator("#scOn"), orderNo);
+        s.clickSearch();
+        s.must("Find the order and select it", "Order No " + orderNo + ", Search, click the order", "The order is listed", count(ORDERS) > 0 && row(ORDERS, 0).contains(orderNo),
+                count(ORDERS) > 0 ? row(ORDERS, 0) : "Not listed; " + s.lastSearch + " " + ui.toastNow());
+        cells(ORDERS, 0).first().click();
+        ui.pause(1500);
+        tick(0);
+        s.must("Select the test in Test Details", "Tick the first test of the order", "1 test selected", count(TESTS) > 0 && row(TESTS, 0).contains(orderNo) && "1".equals(ticked()),
+                count(TESTS) + " test(s), " + ticked() + " selected: " + (count(TESTS) > 0 ? row(TESTS, 0) : ""));
+        ui.button("Collect").click();
+        for (int i = 0; i < 20 && page.locator("#scCd:visible").count() == 0; i++) ui.pause(300);
+        s.must("Click Collect", "Click Collect", "The Sample Collection popup opens", page.locator("#scCd:visible").count() > 0, page.locator("#scCd:visible").count() > 0 ? "Popup open" : ui.toastNow());
+        String date = InventorySteps.today().format(InventorySteps.DAY), time = LocalTime.now(ZoneId.of("Asia/Kuala_Lumpur")).format(DateTimeFormatter.ofPattern("HH:mm"));
+        String shown = ui.pickDate("scCd", date);
+        page.locator("#scCt").fill(time);
+        s.must("Enter the sample collection date and time", "Pick " + date + " in the calendar, Time " + time, "Both are entered", shown.equals(date) && time.equals(page.locator("#scCt").inputValue()),
+                shown + " " + page.locator("#scCt").inputValue());
+        int tabs = page.context().pages().size();
+        String said = s.pressAndRead(s.dialogButton("Save"));
+        s.must("Click Save and verify the success message", "Click Save", "The sample is collected", PurchaseUi.isSuccess(said), (said.isEmpty() ? "No message" : said) + "; server: " + s.serverSaid);
+        ui.pause(2500);
+        System.out.println("[" + testId + "] after Save: tabs " + (page.context().pages().size() - tabs) + ", popup: " + (s.dialogOpen() ? PurchaseUi.clean(s.dialog().innerText()) : "none"));
+        if (page.context().pages().size() > tabs) {
+            com.kpj.pages.PdfReport.Result auto = com.kpj.pages.PdfReport.capture(page, tabs, 15000);
+            s.check("Verify the barcode is generated", "Wait for the barcode after Save", "The barcode label is generated", auto.diagnostics.contains("HTTP 200"), auto.diagnostics);
+            ui.closeOtherTabs();
+        }
+        ui.closeOtherTabs();
+        if (s.dialogOpen() && s.dialogButton("Close").count() > 0) { s.dialogButton("Close").click(); ui.pause(800); }
+    }
+
+    /** Clicks a print button; the label is shown in a new tab or in a popup. */
+    private void barcode() {
+        com.kpj.pages.PdfReport.Result label = null;
+        String said = "";
+        for (int i = 0; i < 3 && (label == null || !label.diagnostics.contains("HTTP 200")); i++) {   // the report server answers with an error page now and then
+            if (label != null) ui.pause(5000);
+            ui.closeOtherTabs();
+            int tabs = page.context().pages().size();
+            ui.button("Print Barcode").click();
+            for (int k = 0; k < 30 && page.context().pages().size() == tabs; k++) { ui.pause(500); if (said.isEmpty()) said = ui.toastNow(); }
+            label = com.kpj.pages.PdfReport.capture(page, tabs, 15000);
+        }
+        s.check("Click Print Barcode", "Click Print Barcode", "The barcode label of the sample is generated", label.diagnostics.contains("HTTP 200"), said + "; " + label.diagnostics);
+        ui.closeOtherTabs();
+    }
+
+    // ---- lists ---------------------------------------------------------------------------------------------------
+
+    private void tick(int index) {
+        Locator box = page.locator("main ag-grid-angular").nth(TESTS).locator(".ag-row[row-index='" + index + "'] input[type=checkbox]").first();
+        if (!box.isChecked()) box.click();
+        ui.pause(500);
+    }
+
+    /** The number in the "n test(s) selected" line. */
+    private String ticked() {
+        Locator line = page.getByText(Pattern.compile("\\d+ test\\(s\\) selected")).first();
+        return line.count() == 0 ? "0" : line.innerText().replaceAll("\\D.*$", "");
+    }
+
+    /** The cells of a row; a row is split over the fixed and the moving part of the grid. */
+    private Locator cells(int grid, int index) { return page.locator("main ag-grid-angular").nth(grid).locator(".ag-row[row-index='" + index + "'] .ag-cell"); }
+
+    private String row(int grid, int index) { return PurchaseUi.clean(String.join(" ", cells(grid, index).allInnerTexts())); }
+
+    private int count(int grid) { int n = 0; while (cells(grid, n).count() > 0) n++; return n; }
 }

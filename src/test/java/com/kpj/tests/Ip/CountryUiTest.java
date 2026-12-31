@@ -14,6 +14,6 @@ public class CountryUiTest extends GeneralMasterUiBase {
         String code = type("#cm-code", "Z" + stamp), name = type("#cm-desc", "Auto Country " + stamp);
         check("Enter code and description", "Type the Country Code and Description", "Both are entered", code + " / " + name, !code.isEmpty() && !name.isEmpty());
         submit();
-        verifyListed(name);
+        verifyStored("Code", code, "Code", code, "Description", name);
     }
 }

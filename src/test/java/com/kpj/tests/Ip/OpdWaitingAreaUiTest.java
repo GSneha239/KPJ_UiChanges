@@ -23,6 +23,6 @@ public class OpdWaitingAreaUiTest extends GeneralMasterUiBase {
         if (modality >= 0) boxes.nth(modality).check();
         check("Tick a modality", "Tick a modality", "A modality is ticked", modality >= 0 ? labels.get(modality) : "No modality can be ticked", modality >= 0);
         submit("Save");
-        verifyListed(code);
+        verifyStored("Code", code, "Code", code, "Description", name);
     }
 }

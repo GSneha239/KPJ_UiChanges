@@ -1,13 +1,13 @@
 package com.kpj.pages.Billing_page.Cancellation_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 
 import java.time.LocalDate;
 
 /** Billing &gt; Cancellation &gt; Bill of the redesigned nHIS UI (heading "Bill cancellation"). */
-public class BillCancellation extends BillingScreen {
+public class BillCancellation extends BillingPageScreen {
 
     private static final String CANCEL_REQUEST = "**/bill-cancellation/cancel";
 

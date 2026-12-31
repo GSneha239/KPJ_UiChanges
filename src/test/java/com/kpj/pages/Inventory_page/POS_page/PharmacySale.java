@@ -324,4 +324,126 @@ public class PharmacySale extends BasePage {
         Locator row = page.locator("main table").first().locator("tbody tr").filter(new Locator.FilterOptions().setHasText(mrn));
         return row.count() == 0 ? "" : PurchaseUi.clean(row.first().innerText());
     }
+    // ---- a quick sale, for the screens that need one -----------------------------------------------------------------------
+
+    /** The MRN used by the last {@link #quickSale}, and the sale number the server gave ("" when it gave none). */
+    public String saleMrn = "", saleNo = "";
+
+    private boolean loadForSale(String mrn) {
+        Outcome found = searchMrn(mrn);
+        if (found == Outcome.MARK_VISIT_CONFIRM && yesToMarkVisit()) {
+            chooseDepartmentWithDoctor("PHYSICIAN", 5);
+            clickMarkVisit();
+            if (!visitMarked()) { closeMarkVisit(); return false; }
+            ui.pause(2500);
+        } else if (found != Outcome.LOADED) { dismissConfirm(); return false; }
+        if (!shows(mrn)) { closeMarkVisit(); return false; }     // left open, the window covers the menu
+        saleMrn = mrn;
+        return true;
+    }
+
+    /** Loads the MRN, or another test patient when that one's visit cannot be marked today; "" when none could be loaded. */
+    public String loadAnyPatient(String store, String mrn) {
+        saleMrn = "";
+        if (loadForSale(mrn)) return saleMrn;
+        reopen(store);
+        List<String> others = new ArrayList<>();
+        for (String name : new String[]{"Linda Carter", "Emma Watson", "Test User"}) others.addAll(candidateMrns(name));
+        others.remove(mrn);
+        for (int i = 0; i < Math.min(8, others.size()); i++) { reopen(store); if (loadForSale(others.get(i))) return saleMrn; }
+        return "";
+    }
+
+    /** Saves a sale of one item (see {@link #saleMrn} and {@link #saleNo}); returns the message shown. */
+    public String quickSale(String store, String mrn, String item, String code, String qty) {
+        if (!navigateViaMenu()) return "Pharmacy Sale did not open";
+        selectStore(store);
+        if (loadAnyPatient(store, mrn).isEmpty()) return "No test patient could be loaded: " + lastMessage;
+        if (ui.chosen("ps-payor").toLowerCase().contains("select")) ui.choose("ps-payor", 0, "SELFPAY");
+        pickItem(item, code);
+        if (enterQuantity(qty) == 0) return "The item was not added: " + lastMessage;
+        return saveSale();
+    }
+
+    /** Saves a Credit In Bill sale of one item for exactly this MRN and payor; its charge is billed later in Billing &gt; OPD Bill. Returns the message shown. */
+    public String saleTo(String store, String mrn, String payor, String item, String code, String qty) {
+        if (!navigateViaMenu()) return "Pharmacy Sale did not open";
+        selectStore(store);
+        if (!loadForSale(mrn)) {
+            // sometimes only the visit comes and the name stays empty: open the screen again and find the patient once more
+            reopen(store);
+            if (!loadForSale(mrn)) return "MRN " + mrn + " could not be loaded: " + (lastMessage.isEmpty() ? "the name stayed empty and no message was shown" : lastMessage);
+        }
+        if (!ui.chosen("ps-payor").contains(payor) && !ui.choose("ps-payor", 0, payor).contains(payor)) return "MRN " + mrn + " has no payor " + payor;
+        pickItem(item, code);
+        if (enterQuantity(qty) == 0) return "The item was not added: " + lastMessage;
+        return saveSale();
+    }
+
+    /**
+     * Retailer Pharmacy Sale &gt; Sale: sells one item for cash and takes the money in the Payment window, which makes a bill at once
+     * (Pharmacysale itself only offers Credit In Bill here). The till must be open. Returns the message shown.
+     */
+    public String cashSale(String store, String mrn, String code, String qty) {
+        saleNo = "";
+        RetailerPharmacySale retailer = new RetailerPharmacySale(page);
+        if (!retailer.open()) return "Retailer Pharmacy Sale did not open";
+        retailer.selectStore(store);
+        String typed = code.substring(0, code.length() - 1);
+        int batches = 1;
+        String batch = "";
+        for (int i = 0; i < Math.min(12, batches) && retailer.totalCount() == 0; i++) {
+            retailer.pickItem(false, typed, code);
+            batches = retailer.openBatches().size();
+            if (batches == 0) return "No batch is listed for " + code;
+            batch = retailer.chooseBatch(i);
+            if (!(number(ui.value("main #rs-mrp")) > 0)) continue;      // a batch without a selling price cannot be sold
+            retailer.addLine(qty);
+        }
+        if (retailer.totalCount() == 0) return "No batch of " + code + " with a selling price could be added: " + retailer.lastMessage;
+        System.out.println("PharmacySale: cash sale from batch " + batch);
+        String sent = retailer.send(0, "Sale");
+        if (!retailer.onSaleScreen() || lineCount() == 0) return "Pharmacy Sale did not open with the item: " + sent;
+        closeMimsBanner();
+        if (!loadForSale(mrn)) return "MRN " + mrn + " could not be loaded: " + lastMessage;
+        if (ui.chosen("ps-payor").toLowerCase().contains("select")) ui.choose("ps-payor", 0, "SELFPAY");
+        List<com.microsoft.playwright.Response> answers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.function.Consumer<com.microsoft.playwright.Response> listen = r -> { if (r.url().contains("/api/pharmacy/sale/save")) answers.add(r); };
+        page.onResponse(listen);
+        String toast;
+        try {
+            toast = save();
+            SettlementPayment window = new SettlementPayment(page, ui);
+            if (!window.opened()) return "The Payment window did not open: " + toast;
+            window.chooseMode("Cash");
+            String added = window.add();
+            if (window.lines() == 0) { window.cancel(); return "The payment was not added: " + added; }
+            toast = window.ok();
+            ui.pause(3000);
+        } finally { page.offResponse(listen); }
+        for (com.microsoft.playwright.Response r : answers) try {
+            String text = r.text();
+            System.out.println("PharmacySale: cash sale -> " + r.status() + " " + text.substring(0, Math.min(400, text.length())));
+            Matcher m = Pattern.compile("SALE\\d{6,}").matcher(text);
+            if (m.find()) saleNo = m.group();
+        } catch (Exception ignore) { }
+        ui.closeOtherTabs();
+        return toast;
+    }
+
+    /** Saves the sale on the screen and keeps its number in {@link #saleNo}; the report tab is closed. */
+    public String saveSale() {
+        saleNo = "";
+        List<com.microsoft.playwright.Response> answers = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.function.Consumer<com.microsoft.playwright.Response> listen = r -> { if (r.url().contains("/api/pharmacy/sale/save")) answers.add(r); };
+        page.onResponse(listen);
+        String toast;
+        try { toast = save(); ui.pause(3000); } finally { page.offResponse(listen); }
+        for (com.microsoft.playwright.Response r : answers) try {
+            Matcher m = Pattern.compile("SALE\\d{6,}").matcher(r.text());
+            if (m.find()) saleNo = m.group();
+        } catch (Exception ignore) { }
+        ui.closeOtherTabs();
+        return toast;
+    }
 }

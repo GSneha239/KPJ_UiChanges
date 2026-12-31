@@ -1,194 +1,137 @@
 package com.kpj.tests.Inventory_page.POS_page;
 
 import com.kpj.core.DevHisBase;
-import com.kpj.pages.LoginPage;
-import com.kpj.pages.PdfReport;
+import com.kpj.pages.newui.InventorySteps;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
 
-// The page object is also named SaleWorkOrder — referenced by its fully-qualified name.
-
-/**
- * Inventory &gt; POS &gt; <b>Sale Work Order</b>.
- *
- * <ol>
- *   <li>Login (shared {@link LoginPage}, on an OPD counter so the menu exists).</li>
- *   <li>Open <b>Inventory</b> → <b>POS</b> → <b>Sale Work Order</b>.</li>
- *   <li>Enter the <b>From Date</b> and <b>To Date</b>.</li>
- *   <li>Click <b>Search</b>.</li>
- *   <li>In <b>Sale Work Order Details</b>, tick the checkbox for any one item to be chosen.</li>
- *   <li>In <b>Drug Details</b>, tick the checkbox for the item added.</li>
- *   <li><b>[Print]</b> Open <b>Print</b>; click <b>Print</b>; verify PDF generation.</li>
- *   <li><b>[Print Drug Label]</b> Same page, a second tab: open <b>Print Drug Label</b>; click
- *       <b>Print Drug Label</b>; verify the PDF drug label is generated. Reuses the same selected row
- *       and Drug Details tick — both actions are read-only report generation, so there is no need to
- *       search again between them.</li>
- * </ol>
- *
- * <p>Sibling of {@link com.kpj.pages.Inventory_page.POS_page.ItemSaleList} in the same
- * {@code Inventory_page.POS_page} submodule — a search/report screen with no New/Save, so both tabs end
- * at PDF generation rather than a success toast. It has not been inspected live and every control is
- * found by FUZZY matching, applying fixes proven on that sibling screen from the start: "Add a
- * [new/another] tab" is handled the same defensive way every other such step in this module has been
- * (none turned out to be a real tab), both Print buttons are matched on EXACT text only (a wildcard
- * ng-click fallback caused two button collisions between these exact same two buttons on the sibling
- * screen), and PDF generation is judged with {@link PdfReport}, the same helper already proven on the
- * Radiology report screens and on that sibling. {@code describeControls()} is dumped into the report at
- * each stage so anything still fuzzy can be pinned exactly once this has run against the live screen.</p>
- *
- * <p>Pin values with {@code -Dfrom=}, {@code -Dto=}.</p>
- */
+/** Inventory &gt; POS &gt; Sale Work Order on the new UI (/pharmacy/sale-work-order). SAVES ONE REAL SALE ORDER, dispenses it and bills it in Pharmacy Sale. */
 public class SaleWorkOrder extends DevHisBase {
 
-    /** DevHIS only builds the nav menu for an outpatient counter. Override with {@code -Dcounter=}. */
-    public static final String COUNTER_FOR_MENU = "OPD-B-01";
+    static { InventorySteps.useServerClock(); }
+
+    private InventorySteps s;
+    private PurchaseUi ui;
 
     public SaleWorkOrder() { super("Inventory_POS_SaleWorkOrder"); }
 
-    public static void main(String[] args) {
-        SaleWorkOrder t = new SaleWorkOrder();
-        try { t.run(); } finally { t.stop(); }
-    }
+    public static void main(String[] args) { SaleWorkOrder t = new SaleWorkOrder(); try { t.run(); } finally { t.stop(); } }
 
     @org.junit.jupiter.api.Test
     void execute() { try { run(); } finally { stop(); } }
 
     @Override
     protected void body() {
-        meta("Inventory - POS - Sale Work Order", "Inventory > POS > Sale Work Order",
-                "Search by date range, select a Sale Work Order row, tick the Drug Details item, then "
-                        + "[Print] click Print and verify PDF generation, then [Print Drug Label] click "
-                        + "Print Drug Label and verify the drug label PDF is generated.");
+        s = new InventorySteps(this);
+        ui = s.ui;
+        s.run(this::steps);
+    }
 
-        String counter = System.getProperty("counter", COUNTER_FOR_MENU);
-        String from = System.getProperty("from", "01/01/2020");
-        String to = System.getProperty("to", "31/12/2026");
+    private void steps() {
+        meta("Inventory - POS - Sale Work Order", "Inventory > POS > Sale Work Order (/pharmacy/sale-work-order)", "&#9888; Saves ONE REAL sale order for a test patient, finds it here, prints it, dispenses it and saves the sale.");
+        s.start("Sale Work Order", "/pharmacy/sale-work-order");
+        ui.choose("wo-store", 0, InventorySteps.MAIN);
+        s.refused("Dispense before searching", "Dispense", "sale work order");
+        s.dates("wo-from", "wo-to", 12);
+        s.searchStep();
+        s.selectAndVerify(s.rows(0).first());
+        tickDrug();
+        s.report("Click Print and verify the PDF", "Print");
+        s.report("Click Print Drug Label and verify the PDF", "Print Drug Label");
+        filters();
 
-        new LoginPage(page).login(BASE, USER, PASS, counter);
-        step("Login", USER + " login (counter " + counter + ")",
-                "Authenticated; Patient Dashboard with the navigation menu", "Logged in", "PASS");
+        // the test's own order: nothing of another patient is dispensed
+        s.must("[Prepare] Open Pharmacy Sale Order", "Open /pharmacy/sale-order", "The screen is shown", s.open("/pharmacy/sale-order"), page.url());
+        s.sellOneItem("so", System.getProperty("pharmacysaleorder.mrn", "1100339490"), "Panadol", "2");
+        String mrn = page.locator("#so-mrn").inputValue().trim();
+        if (!s.save("[Prepare] Save a sale order", "Save", false)) return;
 
-        com.kpj.pages.Inventory_page.POS_page.SaleWorkOrder swo =
-                new com.kpj.pages.Inventory_page.POS_page.SaleWorkOrder(page);
-
-        // 1) Navigate
-        boolean rendered = swo.navigateViaMenu(BASE);
-        if (!rendered) addSummary("Inventory menu offered", swo.lastMenu);
-        step(page, "Open Sale Work Order screen",
-                "Click Inventory -> POS -> Sale Work Order",
-                "The Sale Work Order screen is shown",
-                rendered ? "Opened " + page.url()
-                           + (swo.lastRoute.isEmpty() ? "" : " (menu route " + swo.lastRoute + ")")
-                         : "Did NOT reach the screen (" + page.url() + ") — see the Inventory menu dump",
-                rendered ? "PASS" : "FAIL");
-        if (!rendered) { addSummary("Result", "FAILED — screen not reached"); return; }
-
-        boolean contentLoaded = swo.waitForRealContent(15000);
-        addSummary("Content loaded", contentLoaded ? "yes" : "NO — still just the header shell after 15s");
-
-        addSummary("Screen controls", swo.describeControls());
-
-        // 2) Date range
-        String dates = swo.enterDateRange(from, to);
-        boolean datesOk = swo.datesEntered(from, to);
-        step(page, "Enter from date and to date",
-                "Enter the From Date " + from + " and the To Date " + to,
-                "Both dates are entered",
-                datesOk ? "PASSES: " + dates : "FAILS: " + dates,
-                datesOk ? "PASS" : "FAIL");
-
-        addSummary("Store", swo.selectStore());
-
-        // 3) Search
-        String search = swo.clickSearch();
-        boolean rowsOk = swo.rowsFound();
-        step(page, "Click Search", "Click Search",
-                "Results appear in Sale Work Order Details",
-                rowsOk ? "PASSES: " + search : "FAILS: " + search,
-                rowsOk ? "PASS" : "FAIL");
-        if (!rowsOk) { addSummary("Result", "FAILED — no Sale Work Order to select"); return; }
-
-        addSummary("Results", swo.describeRows());
-
-        // 4) In Sale Work Order Details, in select row, tick checkbox to choose any one item
-        String rowTick = swo.tickFirstRowCheckbox();
-        boolean rowTickOk = swo.rowChecked();
-        step(page, "In select row, tick checkbox to choose any one of the item",
-                "Tick the checkbox to choose one of the items",
-                "The row is selected and Drug Details populates",
-                rowTickOk ? "PASSES: " + rowTick : "FAILS: " + rowTick,
-                rowTickOk ? "PASS" : "FAIL");
-        if (!rowTickOk) { addSummary("Result", "FAILED — no row was selected"); return; }
-
-        addSummary("Controls after selecting the row", swo.describeControls());
-
-        // 5) In Drug Details, tick the checkbox for the item added
-        boolean drugDetailsOk = swo.drugDetailsPopulated();
-        addSummary("Drug Details rows", drugDetailsOk ? swo.drugDetailsRowCount() + " row(s)" : "0 rows appeared");
-        String drugTick = swo.tickDrugDetailsCheckbox();
-        boolean drugTickOk = swo.drugDetailsTicked();
-        step(page, "In drug details, tick the checkbox for item added",
-                "Tick the checkbox for the item added in Drug Details",
-                "The item is selected",
-                drugTickOk ? "PASSES: " + drugTick : "FAILS: " + drugTick,
-                drugTickOk ? "PASS" : "FAIL");
-
-        // ==================== [Print] tab ====================
-
-        // 6) "Add a new tab - Print" — reported plainly; not assumed to be a real tab.
-        String printTab = swo.clickPrintTab();
-        addSummary("\"Add a new tab - Print\"", printTab);
-
-        // 7) Click Print; verify PDF generation
-        int tabsBefore = swo.clickPrint();
-        boolean printClickedOk = swo.printClicked();
-        step(page, "[Print] Click Print", "Click Print",
-                "The Print action fires",
-                printClickedOk ? "PASSES: " + swo.lastPrint : "FAILS: " + swo.lastPrint,
-                printClickedOk ? "PASS" : "FAIL");
-        if (!printClickedOk) { addSummary("Result", "FAILED — the Print button was not found"); return; }
-
-        PdfReport.Result pdf = PdfReport.capture(page, tabsBefore, 15000);
-        if (pdf.png != null && pdf.png.length > 0) {
-            // Chrome's PDF viewer screenshots blank, so the screenshot is the PDF's first page rendered from the file.
-            step(pdf.png, "[Print] Verify pdf generation", "Wait for the report to open",
-                    "A non-blank PDF is generated",
-                    pdf.diagnostics + (pdf.blank ? "" : " The screenshot is the PDF's first page rendered from the file itself."),
-                    pdf.blank ? "FAIL" : "PASS");
-        } else {
-            step(page, "[Print] Verify pdf generation", "Wait for the report to open",
-                    "A non-blank PDF is generated", pdf.diagnostics, pdf.blank ? "FAIL" : "PASS");
+        String number = findOrder(mrn);
+        s.refused("[Dispense] Without ticking a drug", "Dispense", "drug");
+        tickDrug();
+        for (int i = 0; i < 20 && s.rows(2).count() == 0; i++) ui.pause(500);
+        s.must("[Dispense] The drug's batches are listed", "Tick the drug", "Batch Details shows its batches", s.rows(2).count() > 0, s.rows(2).count() + " batch(es) " + ui.toastNow());
+        s.refused("[Dispense] Without ticking a batch", "Dispense", "batch");
+        int before = s.rows(2).count();
+        if (before > 1) {
+            s.rows(2).last().locator("button").first().click();
+            ui.pause(900);
+            s.check("[Dispense] Remove a batch from the list", "Click Delete on the last batch", "The line is gone", s.rows(2).count() == before - 1, before + " -> " + s.rows(2).count());
         }
+        Locator batch = s.rows(2).first();
+        batch.locator("input[type=checkbox]").first().click();
+        ui.pause(700);
+        s.check("[Dispense] Tick a batch", "Tick the first batch", "It is ticked", batch.locator("input[type=checkbox]").first().isChecked(), PurchaseUi.clean(batch.innerText()));
+        dispense(number, mrn);
+    }
 
-        addSummary("Row selected", swo.lastRowTick);
-        addSummary("Drug Details ticks", swo.lastDrugTick);
-        addSummary("Print PDF result", pdf.diagnostics);
+    private void tickDrug() {
+        Locator box = s.rows(1).first().locator("input[type=checkbox]").first();
+        box.click();
+        ui.pause(1000);
+        s.check("Tick the drug in Drug Details", "Tick the first drug", "The drug is ticked", box.isChecked(), PurchaseUi.clean(s.rows(1).first().innerText()));
+    }
 
-        // ==================== [Print Drug Label] tab (same page, a second tab) ====================
-
-        // 8) "Add another tab - Print Drug Label" — reported plainly; not assumed to be a real tab.
-        String printDrugLabelTab = swo.clickPrintDrugLabelTab();
-        addSummary("\"Add another tab - Print Drug Label\"", printDrugLabelTab);
-
-        // 9) Click Print Drug Label; verify PDF generation
-        int tabsBeforeDrugLabel = swo.clickPrintDrugLabel();
-        boolean printDrugLabelClickedOk = swo.printDrugLabelClicked();
-        step(page, "[Print Drug Label] Click Print Drug Label", "Click Print Drug Label",
-                "The Print Drug Label action fires",
-                printDrugLabelClickedOk ? "PASSES: " + swo.lastPrintDrugLabel : "FAILS: " + swo.lastPrintDrugLabel,
-                printDrugLabelClickedOk ? "PASS" : "FAIL");
-        if (!printDrugLabelClickedOk) { addSummary("Result", "FAILED — the Print Drug Label button was not found"); return; }
-
-        PdfReport.Result drugLabelPdf = PdfReport.capture(page, tabsBeforeDrugLabel, 15000);
-        if (drugLabelPdf.png != null && drugLabelPdf.png.length > 0) {
-            step(drugLabelPdf.png, "[Print Drug Label] Verify pdf generated of drug label", "Wait for the drug label PDF to open",
-                    "A non-blank PDF drug label is generated",
-                    drugLabelPdf.diagnostics + (drugLabelPdf.blank ? "" : " The screenshot is the PDF's first page rendered from the file itself."),
-                    drugLabelPdf.blank ? "FAIL" : "PASS");
-        } else {
-            step(page, "[Print Drug Label] Verify pdf generated of drug label", "Wait for the drug label PDF to open",
-                    "A non-blank PDF drug label is generated", drugLabelPdf.diagnostics,
-                    drugLabelPdf.blank ? "FAIL" : "PASS");
+    /** The three filter boxes above the list, each with a value of the first row. */
+    private void filters() {
+        Locator first = s.rows(0).first();
+        String[][] all = { {"Sale Work Order No", "1"}, {"MRN", "3"}, {"Patient Name", "4"} };
+        for (String[] f : all) {
+            String value = PurchaseUi.clean(first.locator("td").nth(Integer.parseInt(f[1])).innerText());
+            if (value.isEmpty()) { s.skipped("Filter by " + f[0], "Type a value", "Only matching rows", f[0] + " is empty on the first record"); continue; }
+            Locator box = page.locator("main input[aria-label='Filter " + f[0] + "']");
+            box.fill(value);
+            ui.pause(900);
+            int shown = s.rows(0).count(), hits = s.rows(0).filter(new Locator.FilterOptions().setHasText(value)).count();
+            s.check("Filter by " + f[0], "Type " + value, "Only matching rows stay", shown > 0 && shown == hits, hits + " of " + shown + " row(s) match");
+            box.fill("");
+            ui.pause(600);
         }
+    }
 
-        addSummary("Print Drug Label PDF result", drugLabelPdf.diagnostics);
+    /** Finds the order just saved for the patient (the newest pending one), ticks it and returns its number. */
+    private String findOrder(String mrn) {
+        s.must("[Own order] Open Sale Work Order", "Open /pharmacy/sale-work-order", "The screen is shown", s.open("/pharmacy/sale-work-order"), page.url());
+        ui.choose("wo-store", 0, InventorySteps.MAIN);
+        s.dates("wo-from", "wo-to", 0);
+        s.clickSearch();
+        page.locator("main input[aria-label='Filter MRN']").fill(mrn);
+        ui.pause(1000);
+        Locator pending = s.rows(0).filter(new Locator.FilterOptions().setHasText("Pending"));
+        s.must("[Own order] The saved order is listed", "Today, Search, filter MRN " + mrn, "It is listed as Pending", pending.count() > 0,
+                pending.count() > 0 ? PurchaseUi.clean(pending.first().innerText()) : "No pending order of this patient among " + s.rows(0).count() + " record(s); " + s.lastSearch);
+        String number = "";
+        Locator newest = pending.first();
+        for (int i = 0; i < pending.count(); i++) {
+            String no = PurchaseUi.clean(pending.nth(i).locator("td").nth(1).innerText());
+            if (no.length() > number.length() || (no.length() == number.length() && no.compareTo(number) > 0)) { number = no; newest = pending.nth(i); }
+        }
+        s.selectAndVerify(newest);
+        return number;
+    }
+
+    /** Dispense opens Pharmacy Sale with the drug filled in; saving that sale completes the order. */
+    private void dispense(String number, String mrn) {
+        ui.button("Dispense").click();
+        String said = "";
+        for (int i = 0; i < 60 && !page.url().endsWith("/pharmacy/sale"); i++) { ui.pause(500); s.answerYes(); if (said.isEmpty()) said = ui.toastNow(); }
+        s.must("[Dispense] Click Dispense", "Click Dispense on order " + number, "Pharmacy Sale opens to bill it", page.url().endsWith("/pharmacy/sale"), page.url() + " " + said);
+        Locator line = page.locator("main tbody tr").filter(new Locator.FilterOptions().setHas(page.locator("button[aria-label*='Delete' i]")));
+        for (int i = 0; i < 40 && line.count() == 0; i++) { ui.pause(500); s.answerYes(); }
+        ui.pause(2500);
+        com.kpj.pages.Inventory_page.POS_page.PharmacySale sale = new com.kpj.pages.Inventory_page.POS_page.PharmacySale(page);
+        s.check("[Sale] The patient and the drug are filled in", "Look at Pharmacy Sale", "MRN " + mrn + " with the Panadol line, quantity 2", sale.shows(mrn) && line.count() > 0 && "2".equals(sale.lineValue("Quantity")),
+                "Patient " + sale.patientName() + ", " + line.count() + " line(s), quantity " + sale.lineValue("Quantity") + ", net " + sale.netAmount() + " " + ui.toastNow());
+        if (line.count() == 0) return;
+        String toast = sale.saveSale();
+        if (!s.check("[Sale] Save the sale", "Click Save", "A success message is shown", PurchaseUi.isSuccess(toast), toast + " " + sale.saleNo + " [" + sale.ui.lastHttp + "]")) return;
+
+        s.open("/pharmacy/sale-work-order");
+        ui.choose("wo-store", 0, InventorySteps.MAIN);
+        s.dates("wo-from", "wo-to", 0);
+        s.clickSearch();
+        Locator row = s.rows(0).filter(new Locator.FilterOptions().setHasText(number));
+        String text = row.count() > 0 ? PurchaseUi.clean(row.first().innerText()) : "";
+        s.check("[Own order] It is completed", "Today, Search, look at " + number, "Status Completed", text.contains("Completed"), text.isEmpty() ? number + " is not listed" : text);
     }
 }

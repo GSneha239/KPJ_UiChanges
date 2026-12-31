@@ -63,6 +63,29 @@ public class PurchaseUi {
         return page.url().contains(route);
     }
 
+    /** Opens a screen that sits deeper in the menu: expands each level that is closed (the menu closes itself after a click), then clicks the link. */
+    public boolean openNested(String route, String... levels) {
+        dismissPrompt();
+        Locator link = page.locator("aside a[href='" + route + "']");
+        try {
+            for (String level : levels) {
+                if (link.count() > 0 && link.first().isVisible()) break;
+                Locator group = page.locator("aside button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*" + level + "\\s*\\d*\\s*$"))).first();
+                group.waitFor(new Locator.WaitForOptions().setTimeout(6000));
+                if (!"true".equals(group.getAttribute("aria-expanded"))) group.click(new Locator.ClickOptions().setTimeout(6000));
+                pause(900);
+            }
+            link.first().click(new Locator.ClickOptions().setTimeout(6000));
+            page.waitForURL(u -> u.contains(route), new Page.WaitForURLOptions().setTimeout(15000));
+        } catch (Exception e) {
+            System.out.println("PurchaseUi: menu -> " + String.join(" > ", levels) + " failed: " + firstLine(e));
+            return false;
+        }
+        dismissPrompt();
+        pause(2500);
+        return page.url().contains(route);
+    }
+
     /** "Reload page — you will be logged out?" can appear on navigation: always No. */
     public void dismissPrompt() {
         try {
@@ -440,6 +463,7 @@ List<String> texts, int index, String... wanted) {
 
     /** Clicks a button that writes (Save / Approve), answers a Yes confirmation and returns the screen's message. */
     public String submit(Locator button) {
+        watchToasts();
         final List<String> http = new java.util.concurrent.CopyOnWriteArrayList<>();
         final Consumer<Response> listen = r -> {
             try {
@@ -467,7 +491,8 @@ List<String> texts, int index, String... wanted) {
                 Locator yes = confirmYes();
                 if (!confirmed && yes.count() > 0) { yes.click(); confirmed = true; continue; }
                 String t = popups();
-                if (t.toLowerCase().matches(".*(success|saved|generated|created|approved|rejected|fail|error|please|mandatory|already|cannot|invalid|select).*")) { toast = t; break; }
+                if (!t.toLowerCase().matches(ANSWER)) t = watchedToasts();
+                if (t.toLowerCase().matches(ANSWER)) { toast = t; break; }
             }
         } catch (Exception e) {
             problem = "; the button could not be clicked: " + firstLine(e);
@@ -481,21 +506,46 @@ List<String> texts, int index, String... wanted) {
         return toast;
     }
 
+    private static final String ANSWER = ".*(success|saved|generated|created|approved|rejected|fail|error|please|mandatory|already|cannot|invalid|select).*";
+
+    /** A message is only shown for 3 seconds and can be gone before the next look: the page itself notes every message from now on. */
+    private void watchToasts() {
+        page.evaluate("() => { window.__said = []; if (window.__saidWatch) return; const css = 'app-toast-host .toast, .p-toast-message';"
+                + " window.__saidWatch = new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) { if (n.nodeType !== 1) continue;"
+                + " for (const t of [...(n.matches(css) ? [n] : []), ...n.querySelectorAll(css)]) window.__said.push(t.innerText || t.textContent || ''); } });"
+                + " window.__saidWatch.observe(document.body, { childList: true, subtree: true }); }");
+    }
+
+    private String watchedToasts() {
+        try {
+            java.util.Set<String> out = new java.util.LinkedHashSet<>();
+            if (page.evaluate("() => window.__said || []") instanceof List<?> said) for (Object s : said) {
+                String t = clean(String.valueOf(s));
+                if (!t.isEmpty() && !t.startsWith("MIMS Service Unavailable")) out.add(t);
+            }
+            return String.join(" | ", out);
+        } catch (RuntimeException e) { return ""; }
+    }
+
     // ---- toasts, list search answers, export buttons -------------------------------------------------------------------
 
     /** Clicks nothing: the toast messages on screen now. */
     public String toastNow() {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
-        for (String t : page.locator("app-toast-host .toast:visible, .p-toast-message:visible").allInnerTexts()) if (!clean(t).isEmpty()) out.add(clean(t));
+        for (String t : page.locator("app-toast-host .toast:visible, .p-toast-message:visible").allInnerTexts()) if (!clean(t).isEmpty() && !clean(t).startsWith("MIMS Service Unavailable")) out.add(clean(t));
         return String.join(" | ", out);
     }
 
     /** Clicks, answers a Yes confirmation, and returns the toast(s) shown within {@code millis}. */
     public String act(Locator button, int millis) {
+        Locator mims = page.locator("app-toast-host .toast:visible").filter(new Locator.FilterOptions().setHasText("MIMS Service Unavailable")).locator("button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*close\\s*$", Pattern.CASE_INSENSITIVE)));
+        if (mims.count() > 0) try { mims.first().click(new Locator.ClickOptions().setTimeout(3000)); pause(400); } catch (Exception ignore) { }
         for (int i = 0; i < 12 && !toastNow().isEmpty(); i++) pause(500);   // an older message must not be read as this one's
         final List<String> http = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final List<Response> writes = new java.util.concurrent.CopyOnWriteArrayList<>();
         final Consumer<Response> listen = r -> {
             String m = r.request().method();
+            if (r.url().contains("/api/") && !"GET".equals(m) && !r.url().matches(".*(notifications|/mims/|partial-freeze|/fetch).*")) writes.add(r);
             if (r.url().contains("/api/") && !r.url().contains("notifications") && !r.url().contains("/mims/") && (!"GET".equals(m) || r.status() >= 400))
                 http.add(r.status() + " " + m + " " + r.url().replaceFirst("^https?://[^/]+", ""));
         };
@@ -523,8 +573,15 @@ List<String> texts, int index, String... wanted) {
             page.offResponse(listen);
         }
         lastHttp = String.join(" | ", http);
+        // the screen shows only "Error" or "Failed": what the server said goes to the report
+        if (seen.matches("(?i)\\s*(error|failed)\\s*") && !writes.isEmpty()) lastHttp += "; server said: " + bodyOf(writes.get(writes.size() - 1));
         System.out.println("PurchaseUi: act -> \"" + seen + "\"" + (lastConfirm.isEmpty() ? "" : " after \"" + lastConfirm + "\"") + " " + lastHttp);
         return seen;
+    }
+
+    private static String bodyOf(Response r) {
+        try { String b = clean(r.text()); return b.isEmpty() ? "(empty answer)" : b.substring(0, Math.min(400, b.length())); }
+        catch (Exception e) { return "(no answer to read)"; }
     }
 
     /** The confirmation answered during the last {@link #act}. */
@@ -611,5 +668,48 @@ List<String> texts, int index, String... wanted) {
         pick.click();
         pause(2500);
         return chosen;
+    }
+    // ---- patient box shared by the Point Of Sale screens ---------------------------------------------------------------
+
+    /** The button beside the MRN box named {@code name} by its title or its aria-label. */
+    private Locator iconButton(String name) {
+        return page.locator("main button[title='" + name + "' i]:visible, main button[aria-label='" + name + "' i]:visible").first();
+    }
+
+    /** Enters the MRN and clicks Find Patient; returns the message shown, "" when there was none (the patient was found). */
+    public String findPatient(String box, String mrn) {
+        page.locator(box).fill(mrn);
+        return act(iconButton("Find patient"), 7000);
+    }
+
+    /** Search Patient popup: types a name, clicks Search, counts the patients listed and closes it; -1 when it did not open. */
+    public int patientPopup(String name) {
+        try {
+            iconButton("Search patient").click(new Locator.ClickOptions().setTimeout(6000));
+            Locator popup = dialog("#ps-uuid");
+            popup.waitFor(new Locator.WaitForOptions().setTimeout(15000));
+            popup.locator("#ps-name").fill(name);
+            popup.locator("button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*Search\\s*$"))).last().click();
+            Locator hits = popup.locator("tbody tr").filter(new Locator.FilterOptions().setHasText(Pattern.compile(Pattern.quote(name).replace("\\Q", "").replace("\\E", ""), Pattern.CASE_INSENSITIVE)));
+            for (int i = 0; i < 40 && hits.count() == 0; i++) pause(700);
+            int found = hits.count();
+            popup.locator("button").filter(new Locator.FilterOptions().setHasText(Pattern.compile("^\\s*Close\\s*$"))).last().click();
+            pause(900);
+            return found;
+        } catch (Exception e) {
+            System.out.println("PurchaseUi: patient popup - " + firstLine(e));
+            page.keyboard().press("Escape");
+            pause(600);
+            return -1;
+        }
+    }
+
+    /** Clicks the radio / checkbox with this caption inside the group (a fieldset or radiogroup) named {@code group}; "" group = anywhere. */
+    public boolean option(String group, String caption) {
+        String scope = group.isEmpty() ? "main" : "main fieldset:has(legend:text-is('" + group + "')), main [aria-label='" + group + "']";
+        Locator label = page.locator(scope).first().locator("label, button").filter(new Locator.FilterOptions()
+                .setHasText(Pattern.compile("^\\s*" + caption + "\\s*$", Pattern.CASE_INSENSITIVE))).first();
+        try { label.click(new Locator.ClickOptions().setTimeout(6000)); pause(700); return true; }
+        catch (Exception e) { System.out.println("PurchaseUi: option " + group + " / " + caption + " - " + firstLine(e)); return false; }
     }
 }

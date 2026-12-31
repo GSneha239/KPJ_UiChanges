@@ -6,7 +6,7 @@ import com.microsoft.playwright.Page;
 import java.util.List;
 
 /** Billing &gt; Service Tracking Dashboard of the redesigned nHIS UI: today's cases, read only. */
-public class ServiceTrackingDashboard extends BillingScreen {
+public class ServiceTrackingDashboard extends BillingPageScreen {
 
     public ServiceTrackingDashboard(Page page) { super(page, "", "Service Tracking Dashboard", "/billing/service-tracking"); }
 

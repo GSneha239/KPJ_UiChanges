@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.pages.Billing_page.TrackingListCreditAdmin.Bill;
 import com.kpj.tests.BillingFlow;
 
@@ -112,11 +112,11 @@ public class TrackingListCreditAdmin extends BillingFlow {
         String bill = tracked.get(0).number();
         for (String[] w : new String[][]{{"Remark", "Remark"}, {"Reminder letter", "Reminder"}, {"Demand letter", "Demand letter"}}) action(w[1], () -> {
             tc.openTabNamed(TRACKED);
-            if (!result(w[1] + " - open the window", "Select bill " + bill + " and click " + w[1], "The window opens with the patient's details", tc.open(w[0], bill) && tc.windowText().contains(tracked.get(0).mrn()), "The window opened: " + BillingScreen.cut(tc.windowText(), 150), "The window did not open, or it does not show the patient.")) return;
+            if (!result(w[1] + " - open the window", "Select bill " + bill + " and click " + w[1], "The window opens with the patient's details", tc.open(w[0], bill) && tc.windowText().contains(tracked.get(0).mrn()), "The window opened: " + BillingPageScreen.cut(tc.windowText(), 150), "The window did not open, or it does not show the patient.")) return;
             int before = tc.stopped.size();
             String said = tc.written().isEmpty() ? tc.saveEmpty() : "the window already has a text";
             result(w[1] + " - save without a text", "Leave the text empty and click Save", "A message asks to enter the text", tc.stopped.size() == before && !said.isEmpty(), "Message shown: \"" + said + "\"", tc.stopped.size() > before ? "The empty text is sent to be saved. This test stopped it." : "Nothing happens and no message is shown.");
-            if (w[0].equals("Remark")) result("Remark - View remark", "Click View remark", "The saved remarks are shown", tc.windowTab("View remark"), BillingScreen.cut(tc.windowText(), 200), "View remark did not open.");
+            if (w[0].equals("Remark")) result("Remark - View remark", "Click View remark", "The saved remarks are shown", tc.windowTab("View remark"), BillingPageScreen.cut(tc.windowText(), 200), "View remark did not open.");
             tc.closeWindow();
             result(w[1] + " - Close", "Click Close", "The window closes", tc.windowText().isEmpty(), "The window closed", "The window is still open.");
         });
@@ -126,7 +126,7 @@ public class TrackingListCreditAdmin extends BillingFlow {
         tc.openTabNamed(TRACKED);
         Bill b = tracked.get(0);
         String shown = tc.helpDesk(b.number());
-        result("Patient help desk", "Select bill " + b.number() + " and click Patient help desk", "The page of the patient opens in a new tab", shown.contains(b.mrn()), "A new tab opened: " + BillingScreen.cut(shown, 170), "The page of the patient " + b.mrn() + " did not open.");
+        result("Patient help desk", "Select bill " + b.number() + " and click Patient help desk", "The page of the patient opens in a new tab", shown.contains(b.mrn()), "A new tab opened: " + BillingPageScreen.cut(shown, 170), "The page of the patient " + b.mrn() + " did not open.");
     }
 
     private void exports() {
@@ -136,7 +136,7 @@ public class TrackingListCreditAdmin extends BillingFlow {
             List<List<String>> file = tc.export();
             String have = file == null ? "" : file.stream().filter(r -> r.size() > 10 && !r.contains("Bill No")).map(r -> r.get(1) + " " + num(r.get(9))).collect(Collectors.joining(", "));
             String want = list.stream().map(b -> b.number() + " " + num(String.valueOf(b.net()))).collect(Collectors.joining(", "));
-            result("Export to Excel - " + tab, "Open the tab " + tab + " and click Export to Excel", "The file has the same bills and net amounts as the list", file != null && have.equals(want), "The file has the same " + list.size() + " bill(s)", file == null ? "No file was downloaded." : "The file has other bills than the list. In the file: " + BillingScreen.cut(have, 200) + ". In the list: " + BillingScreen.cut(want, 200) + ".");
+            result("Export to Excel - " + tab, "Open the tab " + tab + " and click Export to Excel", "The file has the same bills and net amounts as the list", file != null && have.equals(want), "The file has the same " + list.size() + " bill(s)", file == null ? "No file was downloaded." : "The file has other bills than the list. In the file: " + BillingPageScreen.cut(have, 200) + ". In the list: " + BillingPageScreen.cut(want, 200) + ".");
         }
     }
 
@@ -158,7 +158,7 @@ public class TrackingListCreditAdmin extends BillingFlow {
         tc.mrn("");
         boolean open = tc.pressOnScreen("Search patient");
         String found = open ? tc.pickPatient(mrn) : "";
-        result("Search patient", "Click Search patient, enter MRN " + mrn + ", click Search and select the patient", "The patient is filled in", !found.isEmpty() && tc.value("cat-mrn").equals(mrn), "Selected: " + BillingScreen.cut(found, 120), "The MRN box shows \"" + tc.value("cat-mrn") + "\".");
+        result("Search patient", "Click Search patient, enter MRN " + mrn + ", click Search and select the patient", "The patient is filled in", !found.isEmpty() && tc.value("cat-mrn").equals(mrn), "Selected: " + BillingPageScreen.cut(found, 120), "The MRN box shows \"" + tc.value("cat-mrn") + "\".");
         if (bills.isEmpty()) return;
         boolean ok = tc.searchBills();
         List<Bill> all = new ArrayList<>(tc.bills); all.addAll(tc.tracked);

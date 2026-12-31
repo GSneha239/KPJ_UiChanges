@@ -1,12 +1,12 @@
 package com.kpj.tests.Billing_page;
 
 import com.google.gson.JsonObject;
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 import java.util.List;
 
-import static com.kpj.pages.Billing_page.BillingScreen.of;
+import static com.kpj.pages.Billing_page.BillingPageScreen.of;
 
 /**
  * Billing &gt; Debit Note List of the redesigned nHIS UI: searches, filters, pages, the approval buttons, Print, and the form behind Add.
@@ -160,7 +160,7 @@ public class DebitNoteList extends BillingFlow {
         dn.tap("Save");
         for (int i = 0; i < 24 && dn.windowText().isEmpty(); i++) page.waitForTimeout(250);
         String asked = dn.windowText();
-        if (!result(step + "Save", "Click Save", "The question to validate the cost centres is shown, so that the debit note can be saved", asked.contains("Validated"), "Question shown: \"" + BillingScreen.cut(asked, 150) + "\"", "Nothing happens: no question and no message is shown, and the debit note is not saved.")) {
+        if (!result(step + "Save", "Click Save", "The question to validate the cost centres is shown, so that the debit note can be saved", asked.contains("Validated"), "Question shown: \"" + BillingPageScreen.cut(asked, 150) + "\"", "Nothing happens: no question and no message is shown, and the debit note is not saved.")) {
             manual("Save, verify, approve, decline and reject a debit note", "Save a debit note, then use Verify / reject and Approve / decline with Confirm", "A success message appears each time and the decision is stored", "Not tested: the app does not save a debit note, so this test has none of its own. The debit notes of others are not changed.");
             return null;
         }
@@ -168,7 +168,7 @@ public class DebitNoteList extends BillingFlow {
         dn.letSave = true;
         try { dn.closeWindowWith("Validated"); page.waitForTimeout(3000); } finally { dn.letSave = false; }
         String shown = dn.windowText().isEmpty() ? dn.lastToast : dn.windowText();
-        result(step + "Save - verify success message", "Click Validated and read the message shown", "A success message appears", shown.toLowerCase().contains("success"), "Message shown: \"" + BillingScreen.cut(shown, 150) + "\"", "Message shown: \"" + BillingScreen.cut(shown, 150) + "\".");
+        result(step + "Save - verify success message", "Click Validated and read the message shown", "A success message appears", shown.toLowerCase().contains("success"), "Message shown: \"" + BillingPageScreen.cut(shown, 150) + "\"", "Message shown: \"" + BillingPageScreen.cut(shown, 150) + "\".");
         dn.closeWindow();
         dn.navigateViaMenu();
         JsonObject mine = year().stream().filter(o -> of(o, "mrno").equals(PATIENT) && of(o, "remark").equals("Automation " + dn.stamp) && of(o, "verifiedby").isEmpty()).findFirst().orElse(null);

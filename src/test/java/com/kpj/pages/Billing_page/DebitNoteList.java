@@ -7,7 +7,7 @@ import com.microsoft.playwright.Page;
 import java.util.List;
 
 /** Billing &gt; Debit Note List of the redesigned nHIS UI, and the form "OP/IP debit note" that its Add button opens. */
-public class DebitNoteList extends BillingScreen {
+public class DebitNoteList extends BillingPageScreen {
 
     public DebitNoteList(Page page) { super(page, "", "Debit Note List", "/billing/debit-notes"); }
 

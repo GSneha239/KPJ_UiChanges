@@ -1,204 +1,147 @@
 package com.kpj.pages.Inventory_page.POS_page;
 
-import com.kpj.pages.Inventory_page.ReadOnlyScreen;
+import com.kpj.pages.BasePage;
+import com.kpj.pages.newui.PurchaseUi;
+import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
-import com.microsoft.playwright.Response;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
+/** Inventory &gt; Point Of Sale &gt; CDR Dispense Process in the new nHIS UI: search of the prescriptions, their drugs, labels and lists. */
+public class CDRDispenseProcess extends BasePage {
 
-/**
- * Inventory &gt; POS &gt; <b>CDR Dispense Process</b> — Page Object (read-only use).
- *
- * <p>Locators from the live DOM (hisdemo v2026.11.13.455, manual test 13/11/2026). Route {@code #/CDRDispenseProcess},
- * controllers MedicationOrderController + MIMSInfoController (template {@code Load/MedicationOrder}).</p>
- * <ul>
- *   <li>Filters: {@code #txtFromDate}/{@code #txtToDate} ({@code MedicationOrder.FromDate/ToDate}), {@code #txtMRNo} +
- *       {@code SearchPatientByMRNo();}, Progress {@code MedicationOrder.Progress} (mandatory for Search), Prescription Type,
- *       Reg. Type radios {@code MedicationOrder.OPDIPD} (0 OPD, 1 IPD, 2 ALL), Doctor, advanced filters.</li>
- *   <li>Search = {@code Getprescriptionlistsearch();} → {@code api/MedicationOrder/fetch} ExecFlag GetPrescriptionList;
- *       Clear = {@code ClearFilter();}; list search box {@code cdrSearch}; page size {@code cdrPageSize}; pager
- *       {@code selectPage(...)}; "Showing a–b of n item(s)".</li>
- *   <li>Row selection = the row checkbox {@code GetprescriptionDruglistsearch(Pl)} (loads banner and drugs).</li>
- * </ul>
- *
- * <p><b>Safety:</b> every prescription row also carries workflow cells (Prepared, Packed, Verify, Checked, Dispensed,
- * Collected, Acknowledged, TCA, MHD ...). This page object only ever clicks the row's selection checkbox - never any
- * other cell - and never toggles the column picker (that saves a user preference via
- * {@code api/ColumnSetting/SaveAdminColumn}).</p>
- */
-public class CDRDispenseProcess extends ReadOnlyScreen {
+    public static final String ROUTE = "/pharmacy/cdr-dispense";
+    private static final String API = "/api/pharmacy/medication-order/fetch";
 
-    public static final String ROUTE = "#/CDRDispenseProcess";
-    public static final String READY = "[ng-click='Getprescriptionlistsearch();']";
-    public static final String LIST_API = "api/MedicationOrder/fetch";
-    public static final String PROGRESS = "MedicationOrder.Progress";
+    public final PurchaseUi ui;
 
-    /** console.log lines from the screen's column-setting debug output ("BW-360 ..."). */
-    public final AtomicInteger debugLogLines = new AtomicInteger();
-    private final AtomicInteger listResponses = new AtomicInteger();
-    public String lastListRequest = "";
+    public CDRDispenseProcess(Page page) { super(page); this.ui = new PurchaseUi(page); }
 
-    public CDRDispenseProcess(Page page) {
-        super(page);
-        page.onConsoleMessage(m -> { if (m.text() != null && m.text().contains("BW-360")) debugLogLines.incrementAndGet(); });
-        page.onResponse(r -> {
-            try {
-                if (r.url().contains(LIST_API) && String.valueOf(r.request().postData()).contains("GetPrescriptionList")) listResponses.incrementAndGet();
-            } catch (Exception ignore) { }
-        });
-    }
+    public boolean open() { return ui.open("Inventory", "Point Of Sale", ROUTE) && ui.ready("Search"); }
 
-    public boolean open() { return openViaMenuPath(ROUTE, READY, "^\\s*Inventory\\s*$", "^\\s*POS\\s*$"); }
+    /** Search with a mandatory field empty: the message shown. */
+    public String searchMessage() { return ui.act(ui.button("Search"), 6000); }
 
-    public boolean reopen() { goHome(); return open(); }
-
-    public void setDates(String from, String to) {
-        setNgInput("MedicationOrder.FromDate", from);
-        setNgInput("MedicationOrder.ToDate", to);
-    }
-
-    public void clickRegType(String value) {
-        page.locator("input[type='radio'][ng-model='MedicationOrder.OPDIPD'][value='" + value + "']").click();
-        waitForAngular(500);
-    }
-
-    public String regType() {
-        Object r = page.evaluate("() => { const e = document.querySelector('input[ng-model=\"MedicationOrder.OPDIPD\"]');"
-                + " const s = e && angular.element(e).scope(); return s && s.MedicationOrder ? String(s.MedicationOrder.OPDIPD) : ''; }");
-        return String.valueOf(r);
-    }
-
-    /**
-     * Search and wait for the prescription list. Returns {status, number of GetPrescriptionList responses this click
-     * produced} (status 0 = no request, e.g. validation stopped it).
-     */
-    public int[] search() {
-        clearCaptured();
-        int before = listResponses.get();
-        Response r = null;
+    /** Clicks Search and waits for the server; false when it gave no answer. */
+    public boolean search() {
+        ui.searchUrl = "";
+        ui.searchStatus = 0;
         try {
-            r = page.waitForResponse(x -> x.url().contains(LIST_API) && String.valueOf(x.request().postData()).contains("GetPrescriptionList"),
-                    new Page.WaitForResponseOptions().setTimeout(30000), () -> clickNg("Getprescriptionlistsearch();"));
+            com.microsoft.playwright.Response r = page.waitForResponse(x -> x.url().contains(API), new Page.WaitForResponseOptions().setTimeout(60000), () -> ui.button("Search").click());
+            ui.searchUrl = r.url();
+            ui.searchStatus = r.status();
         } catch (Exception e) {
-            System.out.println("CDR.search: no list response - " + trim(e.getMessage(), 120));
+            System.out.println("CDRDispenseProcess: Search - " + PurchaseUi.firstLine(e));
         }
-        waitForAngular(3500);   // let any duplicate request land before counting
-        if (r == null) { lastListRequest = ""; return new int[]{0, listResponses.get() - before}; }
-        try { lastListRequest = String.valueOf(r.request().postData()); } catch (Exception e) { lastListRequest = ""; }
-        return new int[]{r.status(), listResponses.get() - before};
+        ui.pause(2500);
+        return ui.searchStatus == 200;
     }
 
-    public void clickSearchOnly() { clearCaptured(); clickNg("Getprescriptionlistsearch();"); waitForAngular(1500); }
-
-    /** "Showing a–b of n item(s)" for the prescription list (first occurrence). */
-    public String listInfo() {
-        Object r = page.evaluate("() => (document.body.innerText.match(/Showing [^\\n]*item\\(s\\)/) || [''])[0]");
-        return String.valueOf(r);
+    /** False when the screen does not answer for that long: a frozen page would otherwise block the test for good. */
+    public boolean responds(int millis) {
+        long end = System.currentTimeMillis() + millis;
+        do {
+            try { page.locator("main h1").first().innerText(new Locator.InnerTextOptions().setTimeout(15000)); return true; }
+            catch (Exception e) { System.out.println("CDRDispenseProcess: no answer from the screen - " + PurchaseUi.firstLine(e)); }
+        } while (System.currentTimeMillis() < end);
+        return false;
     }
 
-    public int listTotal() {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("of\\s+(\\d+)\\s+item").matcher(listInfo());
-        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    public Locator rows() { return page.locator("main tbody tr").filter(new Locator.FilterOptions().setHas(page.locator("input[aria-label^='Select prescription']"))); }
+
+    /** "Showing 1–25 of 40 item(s)" under the prescriptions. */
+    public String count() {
+        Locator t = page.locator("main").getByText(java.util.regex.Pattern.compile("Showing .* item"));
+        return t.count() == 0 ? "" : PurchaseUi.clean(t.first().innerText());
     }
 
-    /** PrescriptionDate of every prescription in the controller's list (not just the visible page). */
-    @SuppressWarnings("unchecked")
-    public List<String> prescriptionDates() {
-        Object r = page.evaluate("() => { const t = document.querySelector('[ng-click=\"GetprescriptionDruglistsearch(Pl)\"]');"
-                + " let s = t && angular.element(t).scope(); while (s && !Array.isArray(s.PrescriptionList)) s = s.$parent;"
-                + " return s ? s.PrescriptionList.map(x => String(x.PrescriptionDate || '')) : []; }");
-        return r instanceof List ? (List<String>) r : new ArrayList<>();
+    public String prescription(int row) { return String.valueOf(rows().nth(row).locator("input[aria-label^='Select prescription']").first().getAttribute("aria-label")).replace("Select prescription", "").trim(); }
+
+    /** Ticks a prescription and waits for its drugs; true when the server sent them. */
+    public boolean tick(int row) {
+        try {
+            page.waitForResponse(x -> x.url().contains(API), new Page.WaitForResponseOptions().setTimeout(40000),
+                    () -> rows().nth(row).locator("input[aria-label^='Select prescription']").first().check());
+        } catch (Exception e) { System.out.println("CDRDispenseProcess: tick - " + PurchaseUi.firstLine(e)); return false; }
+        ui.pause(2500);
+        return true;
     }
 
-    /** Visible header labels of the prescription table. */
-    @SuppressWarnings("unchecked")
-    public List<String> visiblePrescriptionHeaders() {
-        Object r = page.evaluate("() => { const t = [...document.querySelectorAll('table')].filter(x => x.offsetParent !== null)[0];"
-                + " return t ? [...t.querySelectorAll('thead th')].filter(h => h.offsetParent !== null).map(h => h.innerText.replace(/\\s+/g, ' ').trim()).filter(x => x) : []; }");
-        return r instanceof List ? (List<String>) r : new ArrayList<>();
+    public String press(String button) { return ui.act(ui.action(button), 5000); }
+
+    /** Picks the language of the drug label, English when it is offered; returns it. */
+    public String labelLanguage() {
+        Locator list = page.locator("main .lang select:visible").first();
+        if (list.count() == 0) return "";
+        java.util.List<String> all = list.locator("option").allInnerTexts();
+        if (all.size() < 2) return "";
+        int pick = 1;
+        for (int i = 1; i < all.size(); i++) if (all.get(i).toLowerCase().contains("english")) pick = i;
+        list.selectOption(new com.microsoft.playwright.options.SelectOption().setIndex(pick));
+        ui.pause(600);
+        return PurchaseUi.clean(all.get(pick));
     }
 
-    /** Typed like a user into the "Search prescriptions" box. */
-    public void typeListSearch(String text) {
-        page.locator("input[ng-model='cdrSearch']").fill("");
-        page.locator("input[ng-model='cdrSearch']").type(text, new com.microsoft.playwright.Locator.TypeOptions().setDelay(60));
-        waitForAngular(1200);
+    public boolean enabled(String button) { return ui.action(button).count() > 0 && ui.action(button).isEnabled(); }
+
+    public Locator advanced() { return page.locator("main button").filter(new Locator.FilterOptions().setHasText("Advanced Filter")).first(); }
+
+    public boolean advancedShown() { return page.locator("main p-select:has(#mo-dstore)").count() > 0 && page.locator("main p-select:has(#mo-dstore)").first().isVisible(); }
+
+    /** Dispense Process of the same menu: a prescription written in the EMR is dispensed there. */
+    public static final String DISPENSE = "/pharmacy/medication-order";
+
+    public boolean openDispense() { return ui.open("Inventory", "Point Of Sale", DISPENSE) && ui.ready("Search"); }
+
+    private Locator box(String label) { return page.locator("main input[aria-label='" + label + "']:visible").first(); }
+
+    /** Searches the MRN in a stage ("Screening", "Dispensing", "Dispense Process Completed"); true when the prescription is listed. */
+    public boolean listed(String mrn, String stage, String prescription) {
+        page.locator("#mo-mrn").fill(mrn);
+        ui.choose("mo-progress", 0, stage);
+        ui.pause(2500);
+        search();
+        if (box("Select prescription " + prescription).count() > 0) return true;
+        // the server's clock runs ahead of this computer: near midnight it already dates the prescription tomorrow, and To Date (this computer's today) leaves it out
+        ui.pickDate("mo-to", java.time.LocalDate.now().plusDays(1).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")));
+        search();
+        return box("Select prescription " + prescription).count() > 0;
     }
 
-    public void setPageSize(String size) { pickOption("cdrPageSize", size); waitForAngular(1200); }
-
-    public boolean goToPage(String number) {
-        Object r = page.evaluate("(n) => { const a = [...document.querySelectorAll('[ng-click=\"selectPage(page.number, $event)\"]')].find(x => x.offsetParent !== null && x.innerText.trim() === n);"
-                + " if (!a) return false; a.click(); return true; }", number);
-        waitForAngular(1200);
-        return Boolean.TRUE.equals(r);
+    /** Ticks a prescription by its number and waits for its drugs. */
+    public boolean tick(String prescription) {
+        Locator b = box("Select prescription " + prescription);
+        if (b.count() == 0) return false;
+        if (!b.isChecked()) {
+            try { page.waitForResponse(x -> x.url().contains(API), new Page.WaitForResponseOptions().setTimeout(40000), b::click); }
+            catch (Exception e) { System.out.println("CDRDispenseProcess: tick " + prescription + " - " + PurchaseUi.firstLine(e)); return false; }
+        }
+        ui.pause(2500);
+        return box("Screened").count() > 0;
     }
 
-    /** Index (on the visible page) of the prescription with the oldest PrescriptionDate, or -1. */
-    public int oldestRowIndex() {
-        Object r = page.evaluate("() => { const boxes = [...document.querySelectorAll('[ng-click=\"GetprescriptionDruglistsearch(Pl)\"]')].filter(b => b.offsetParent !== null);"
-                + " const p = d => { const m = String(d).match(/(\\d{2})\\/(\\d{2})\\/(\\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1]).getTime() : Infinity; };"
-                + " let best = -1, bt = Infinity; boxes.forEach((b, i) => { const pl = angular.element(b).scope().Pl; const t = p(pl && pl.PrescriptionDate); if (t < bt) { bt = t; best = i; } });"
-                + " return best; }");
-        return r instanceof Number ? ((Number) r).intValue() : -1;
+    /** True when the drug's own box "Screened", "Packed", "Checked" or "Dispensed" is ticked. */
+    public boolean done(String stage) { return box(stage).count() > 0 && box(stage).isChecked(); }
+
+    /** Ticks "Screened", "Packed", "Checked" or "Dispensed" on the drug; returns the message shown. */
+    public String stage(String stage, String prescription) {
+        for (int i = 0; i < 12 && !(box(stage).count() > 0 && box(stage).isEnabled()); i++) {
+            if (i == 4) tick(prescription);
+            ui.pause(700);
+        }
+        if (box(stage).count() == 0 || !box(stage).isEnabled()) return stage + " is locked";
+        Locator drug = page.locator("main tr:has(input[aria-label='Screened']) input[aria-label^='Select ']:visible").first();     // the drug itself must be ticked first: "Please Select Item"
+        if (drug.count() > 0 && drug.isEnabled() && !drug.isChecked()) { drug.click(); ui.pause(800); }
+        String said = ui.act(box(stage), 15000);
+        ui.pause(1500);
+        return said;
     }
 
-    /** Tick the selection checkbox of visible row {@code index} (ONLY that checkbox). */
-    public void selectRow(int index) {
-        clearCaptured();
-        page.locator("[ng-click='GetprescriptionDruglistsearch(Pl)']").nth(index).click();
-        waitForAngular(5000);
+    /** Ticks every drug and clicks Save; returns the message shown. */
+    public String saveAll() {
+        Locator all = box("Select all drugs");
+        if (all.count() > 0 && !all.isChecked()) { all.click(); ui.pause(1000); }
+        return save();
     }
 
-    /** Untick whatever row is ticked (selection only - no data change). */
-    public void unselectRows() {
-        page.evaluate("() => { [...document.querySelectorAll('[ng-click=\"GetprescriptionDruglistsearch(Pl)\"]')].filter(b => b.checked).forEach(b => b.click()); }");
-        waitForAngular(1500);
-    }
+    public String save() { return ui.act(ui.button("Save"), 20000); }
 
-    public boolean patientBannerShown() {
-        return Boolean.TRUE.equals(page.evaluate("() => /ALLERGY DESCRIPTION/.test(document.body.innerText)"));
-    }
-
-    /** Drugs loaded for the selected prescription (controller data, independent of column visibility). */
-    public int drugCount() {
-        Object r = page.evaluate("() => { const rows = [...document.querySelectorAll('tr')].filter(t => { try { return !!angular.element(t).scope().PDl; } catch (e) { return false; } });"
-                + " return rows.length; }");
-        return r instanceof Number ? ((Number) r).intValue() : -1;
-    }
-
-    /** First drug's name / quantity, from the row scope. */
-    public String firstDrug() {
-        Object r = page.evaluate("() => { const tr = [...document.querySelectorAll('tr')].find(t => { try { return !!angular.element(t).scope().PDl; } catch (e) { return false; } });"
-                + " if (!tr) return ''; const d = angular.element(tr).scope().PDl; return (d.serviceitemcode || '') + ' ' + (d.serviceitemname || '') + ' qty ' + (d.quantity || ''); }");
-        return String.valueOf(r);
-    }
-
-    /** Text of a visible ngConfirm / custom modal message (e.g. "This prescription has expired ..."), or "". */
-    public String visibleMessageBox() {
-        Object r = page.evaluate("() => { const c = [...document.querySelectorAll('.jconfirm-box, .modal.in .modal-body, .sweet-alert, .bootbox-body, .custom-alert, .modal-content')]"
-                + ".filter(e => e.getBoundingClientRect().height > 0).map(e => e.innerText.replace(/\\s+/g, ' ').trim()).filter(t => t);"
-                + " const exp = [...document.querySelectorAll('div')].filter(e => e.getBoundingClientRect().height > 0 && /has expired on/i.test(e.innerText) && e.children.length < 6).map(e => e.innerText.replace(/\\s+/g, ' ').trim());"
-                + " return (exp[0] || c[0] || ''); }");
-        return String.valueOf(r);
-    }
-
-    /** Close an "OK" message box if one is open. */
-    public void closeMessageBox() {
-        page.evaluate("() => { const b = [...document.querySelectorAll('button, a.btn')].find(x => x.getBoundingClientRect().height > 0 && /^\\s*ok\\s*$/i.test(x.innerText)); if (b) b.click(); }");
-        waitForAngular(800);
-    }
-
-    public boolean buttonDisabled(String ngClick) {
-        return Boolean.TRUE.equals(page.evaluate("(n) => { const b = document.querySelector('[ng-click=\"' + n + '\"]'); return !!b && b.disabled; }", ngClick));
-    }
-
-    public void click(String ngClick) { clearCaptured(); clickNg(ngClick); waitForAngular(2500); }
-
-    public String fieldValue(String css) {
-        Object r = page.evaluate("(s) => { const e = document.querySelector(s); return e ? e.value : null; }", css);
-        return String.valueOf(r);
-    }
 }

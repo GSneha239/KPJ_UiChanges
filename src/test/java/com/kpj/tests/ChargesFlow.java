@@ -1,6 +1,6 @@
 package com.kpj.tests;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 
 /** The flows that OPD Charges, OPD Bill, IPD Charges and IPD Bill have in common. */
 public abstract class ChargesFlow extends BillingFlow {
@@ -54,7 +54,7 @@ public abstract class ChargesFlow extends BillingFlow {
             times.nth(1).press("Tab");
             page.waitForTimeout(1000);
             String shown = screen.windowText();
-            result(button + " - enter the details", "Search the service " + service + " and enter 10:00 to 12:00", "The duration and the amount are calculated", screen.ok() && shown.contains("120 mins"), service + ", 120 mins, amount " + shown.replaceAll("(?s).*120 mins\\s*([\\d.,]+).*", "$1"), "The duration is not calculated: " + BillingScreen.cut(shown, 200));
+            result(button + " - enter the details", "Search the service " + service + " and enter 10:00 to 12:00", "The duration and the amount are calculated", screen.ok() && shown.contains("120 mins"), service + ", 120 mins, amount " + shown.replaceAll("(?s).*120 mins\\s*([\\d.,]+).*", "$1"), "The duration is not calculated: " + BillingPageScreen.cut(shown, 200));
             screen.pressInWindow("Ok");
             page.waitForTimeout(1800);
             added(button, service, before);
@@ -87,7 +87,7 @@ public abstract class ChargesFlow extends BillingFlow {
 
     private void added(String name, String service, int before) {
         java.util.List<String> lines = screen.rows();
-        if (!result(name + " - add to the charges", "Click Ok", "The service is added to the charges", screen.windowText().isEmpty() && lines.size() > before && lines.stream().anyMatch(l -> l.contains(service)), (lines.size() - before) + " line(s) added: " + service, "The service was not added. " + BillingScreen.cut(screen.windowText(), 150))) return;
+        if (!result(name + " - add to the charges", "Click Ok", "The service is added to the charges", screen.windowText().isEmpty() && lines.size() > before && lines.stream().anyMatch(l -> l.contains(service)), (lines.size() - before) + " line(s) added: " + service, "The service was not added. " + BillingPageScreen.cut(screen.windowText(), 150))) return;
         while (screen.rows().size() > before && screen.deleteLine(service)) System.out.println("deleted " + service);
         result(name + " - delete the new line", "Click Delete for the new line and confirm", "The line is removed", screen.rows().size() == before, "The line was removed", "The line is still in the list.");
     }

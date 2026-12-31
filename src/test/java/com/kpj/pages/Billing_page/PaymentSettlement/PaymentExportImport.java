@@ -1,6 +1,6 @@
 package com.kpj.pages.Billing_page.PaymentSettlement;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.microsoft.playwright.Download;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
@@ -17,7 +17,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /** Billing &gt; Payment Export Import of the redesigned nHIS UI (heading "Payment export import"). */
-public class PaymentExportImport extends BillingScreen {
+public class PaymentExportImport extends BillingPageScreen {
 
     public static final String HEADER = "Payor Name,Date,Bank Transaction No,Receipt Amount,Invoice No,Total Bill Amount,Bill Balance Before Settlement,Amount to be settled,Paymode,Remark";
     private static final Pattern INVOICE = Pattern.compile("\"tranno\"\\s*:\\s*\"([^\"]*)\"");

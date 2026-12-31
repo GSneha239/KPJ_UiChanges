@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.zip.ZipInputStream;
 
 /** Billing &gt; Accounting Data of the redesigned nHIS UI (heading "Accounting data"). */
-public class AccountingDataPage extends BillingScreen {
+public class AccountingDataPage extends BillingPageScreen {
 
     /** One ledger line of the last search. */
     public record Line(String ledger, double debit, double credit, String number, String date, String type, String visit) {}

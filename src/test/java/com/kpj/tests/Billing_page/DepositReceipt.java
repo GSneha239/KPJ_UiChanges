@@ -1,6 +1,6 @@
 package com.kpj.tests.Billing_page;
 
-import com.kpj.pages.Billing_page.BillingScreen;
+import com.kpj.pages.Billing_page.BillingPageScreen;
 import com.kpj.tests.BillingFlow;
 
 /** Billing &gt; Deposit / Receipt (menu entry "Advance"): the list with its filters, a new deposit in cash, printing, and the payment window (never paid by card). */
@@ -16,7 +16,7 @@ public class DepositReceipt extends BillingFlow {
     @Override
     protected void body() {
         meta("Billing - Official receipt details", "Billing > Advance", "Search the deposits of 1 year with every filter, save a cash deposit of 1.00 for the test patient " + INPATIENT + ", check it is stored, and print its receipt.");
-        if (!start(new BillingScreen(page, "", "Advance", "/billing/advance"))) return;
+        if (!start(new BillingPageScreen(page, "", "Advance", "/billing/advance"))) return;
         action("search", () -> {
             screen.box("Date range", true);
             String dates = screen.lastYear("ad-from", "ad-to");
